@@ -3,7 +3,7 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync } from 'node:fs'
 import { request } from 'node:http'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Duplex } from 'node:stream'
@@ -70,6 +70,14 @@ interface LimitsModule {
     log: (event: string, fields?: Record<string, unknown>) => void,
     options?: { perWindow?: number; windowMs?: number; now?: () => number },
   ): (event: string, fields?: Record<string, unknown>) => void
+}
+
+interface SandboxModule {
+  dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
+}
+
+interface ConfigModule {
+  loadConfig(env: Record<string, string>): Record<string, unknown>
 }
 
 interface TestServer {
@@ -513,6 +521,64 @@ describe('websocket reference server: limits module', () => {
       'refused {"index":1}',
       'refused-suppressed {"count":3}',
       'refused {"index":5}',
+    ])
+  })
+})
+
+describe('websocket reference server: docker sandbox arguments', () => {
+  let sandbox: SandboxModule
+  let config: ConfigModule
+
+  beforeAll(async () => {
+    sandbox = (await import(pathToFileURL(`${serverDir}sandbox.mjs`).href)) as SandboxModule
+    config = (await import(pathToFileURL(`${serverDir}config.mjs`).href)) as ConfigModule
+  })
+
+  it('creates an isolated container whose output is never logged on the host', () => {
+    expect(sandbox.dockerCreateArgs(config.loadConfig({}), 'docsterm-test')).toEqual([
+      'create',
+      '--rm',
+      '-i',
+      '-t',
+      '--pull',
+      'never',
+      '--network',
+      'none',
+      '--log-driver',
+      'none',
+      '--memory',
+      '256m',
+      '--memory-swap',
+      '256m',
+      '--cpus',
+      '0.5',
+      '--pids-limit',
+      '128',
+      '--read-only',
+      '--tmpfs',
+      '/work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700',
+      '--tmpfs',
+      '/tmp:rw,size=16m,uid=65534,gid=65534,mode=1777',
+      '-w',
+      '/work',
+      '--user',
+      '65534:65534',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '-e',
+      'HOME=/work',
+      '-e',
+      'TERM=xterm-256color',
+      '--label',
+      'docsterm.sandbox=1',
+      '--label',
+      `docsterm.owner=${hostname()}/${process.pid}`,
+      '--name',
+      'docsterm-test',
+      'alpine:3',
+      'sh',
     ])
   })
 })

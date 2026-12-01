@@ -38,8 +38,8 @@ If the image is not present locally, the server pulls it once at startup. Every 
 Each connection creates a container and then attaches to it through node-pty:
 
 ```text
-docker create --rm -i -t --pull never --network none --memory 256m --memory-swap 256m --cpus 0.5
-  --pids-limit 128 --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
+docker create --rm -i -t --pull never --network none --log-driver none --memory 256m --memory-swap 256m
+  --cpus 0.5 --pids-limit 128 --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
   --tmpfs /tmp:rw,size=16m,uid=65534,gid=65534,mode=1777 -w /work --user 65534:65534
   --cap-drop ALL --security-opt no-new-privileges -e HOME=/work -e TERM=xterm-256color
   --label docsterm.sandbox=1 --label docsterm.owner=<host>/<server pid> --name docsterm-<random> <IMAGE> sh
@@ -48,6 +48,7 @@ docker start --attach --interactive --detach-keys ctrl-^,ctrl-_ <container id>
 
 - The shell runs as the unprivileged user 65534 (`nobody`), not as root; `SANDBOX_USER` changes it.
 - `--memory-swap` equals `--memory`, so the sandbox cannot swap.
+- `--log-driver none`: Docker keeps no log of the container's output, so a program that prints without end cannot fill the host disk. The server reads the output from the pty and never needs `docker logs`.
 - `/work` is the home directory and the only large writable place, owned by the sandbox user. It allows `exec` so that tutorials can run `./script.sh`; Docker mounts tmpfs `noexec` by default.
 - `/tmp` is a small writable tmpfs, because many tools expect it.
 - `--detach-keys` moves Docker's detach sequence away from Ctrl+P, which `vi`, `less` and shells use.

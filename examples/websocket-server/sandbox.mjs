@@ -158,7 +158,7 @@ export async function dockerSecurityWarnings() {
   ]
 }
 
-const dockerCreateArgs = (config, name) => {
+export const dockerCreateArgs = (config, name) => {
   const [uid, gid] = config.sandboxUser.split(':')
   return [
     'create',
@@ -168,6 +168,8 @@ const dockerCreateArgs = (config, name) => {
     '--pull',
     'never',
     '--network',
+    'none',
+    '--log-driver',
     'none',
     '--memory',
     config.memory,

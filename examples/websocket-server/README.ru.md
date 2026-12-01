@@ -38,8 +38,8 @@ const backend = createWebSocketBackend({ url: 'ws://127.0.0.1:8080' })
 Для каждого подключения сервер создаёт контейнер и затем подключается к нему через node-pty:
 
 ```text
-docker create --rm -i -t --pull never --network none --memory 256m --memory-swap 256m --cpus 0.5
-  --pids-limit 128 --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
+docker create --rm -i -t --pull never --network none --log-driver none --memory 256m --memory-swap 256m
+  --cpus 0.5 --pids-limit 128 --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
   --tmpfs /tmp:rw,size=16m,uid=65534,gid=65534,mode=1777 -w /work --user 65534:65534
   --cap-drop ALL --security-opt no-new-privileges -e HOME=/work -e TERM=xterm-256color
   --label docsterm.sandbox=1 --label docsterm.owner=<host>/<server pid> --name docsterm-<random> <IMAGE> sh
@@ -48,6 +48,7 @@ docker start --attach --interactive --detach-keys ctrl-^,ctrl-_ <container id>
 
 - Оболочка работает от непривилегированного пользователя 65534 (`nobody`), а не от root; изменить можно через `SANDBOX_USER`.
 - `--memory-swap` равен `--memory`, поэтому песочница не может уходить в своп.
+- `--log-driver none`: Docker не ведёт журнал вывода контейнера, поэтому программа, которая печатает без конца, не заполнит диск хоста. Сервер читает вывод из pty, и `docker logs` ему не нужен.
 - `/work` — домашний каталог и единственное большое место для записи, он принадлежит пользователю песочницы. На нём разрешён `exec`, чтобы в учебных примерах работал `./script.sh`: по умолчанию Docker монтирует tmpfs с `noexec`.
 - `/tmp` — маленький tmpfs для записи: многие утилиты его ожидают.
 - `--detach-keys` уводит последовательность отсоединения Docker с Ctrl+P, которой пользуются `vi`, `less` и оболочки.
