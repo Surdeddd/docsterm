@@ -415,6 +415,7 @@ export const providers = [claude, openRouter, localModel, gateway]
 | `tokenParam` | по пресету | `'max_tokens'` или `'max_completion_tokens'` |
 | `jsonMode` | по пресету | `'schema'` (строгая JSON-схема), `'object'` (`json_object`) или `'off'` |
 | `stream` | `true` | Получать объяснения потоком через SSE |
+| `maxRetries` | `2` | Повторы после сетевой ошибки или ответа 408, 409, 429 или 5xx; пауза — сколько велит `retry-after` (не больше 10 с) или растущая задержка; отмена прерывает ожидание |
 | `headers` | нет | Дополнительные заголовки запроса |
 | `id` | имя пресета | Идентификатор провайдера |
 | `fetchImpl` | `fetch` | Свой `fetch` |

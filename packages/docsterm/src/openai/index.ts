@@ -51,6 +51,7 @@ export interface OpenAIProviderOptions {
   headers?: Record<string, string>
   jsonMode?: OpenAIJsonMode
   stream?: boolean
+  maxRetries?: number
   id?: string
   fetchImpl?: typeof fetch
 }
@@ -91,6 +92,9 @@ const HOSTED_ENDPOINTS = new Set<string>(
 )
 
 const DEFAULT_MAX_TOKENS = 4096
+const DEFAULT_MAX_RETRIES = 2
+const MAX_RETRY_DELAY_MS = 10_000
+const RETRY_STATUSES = new Set([408, 409, 429])
 
 const hostOf = (baseURL: string): string => {
   try {
@@ -291,6 +295,31 @@ const transportError = (error: unknown, signal?: AbortSignal): Error => {
   return new AIProviderError('network', error instanceof Error ? error.message : String(error), { cause: error })
 }
 
+const isRetryable = (status: number): boolean => RETRY_STATUSES.has(status) || status >= 500
+
+const retryDelay = (response: Response | null, attempt: number): number => {
+  const header = response?.headers.get('retry-after')?.trim()
+  if (header) {
+    const seconds = Number(header)
+    const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now()
+    if (Number.isFinite(delay)) return Math.min(Math.max(delay, 0), MAX_RETRY_DELAY_MS)
+  }
+  return Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25)
+}
+
+const sleep = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+
 const bodyMessage = (root: unknown): string => {
   if (!isFields(root)) return messageOf(root)
   if (root.error !== undefined) return messageOf(root.error)
@@ -386,6 +415,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
   const keyName = options.keyName ?? defaultKeyName(options)
   const keyOptional = (preset !== undefined && LOCAL_PRESETS.includes(preset)) || !HOSTED_ENDPOINTS.has(baseURL)
   const useStream = options.stream ?? true
+  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES
   const doFetch = options.fetchImpl ?? globalThis.fetch
 
   const resolveKey = (): string | null => {
@@ -397,20 +427,29 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
 
   const post = async (body: Fields, signal?: AbortSignal): Promise<Response> => {
     const key = resolveKey()
-    if (signal?.aborted) throw abortError()
-    try {
-      return await doFetch(`${baseURL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(key ? { authorization: `Bearer ${key}` } : {}),
-          ...options.headers,
-        },
-        body: JSON.stringify(body),
-        signal,
-      })
-    } catch (error) {
-      throw transportError(error, signal)
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) throw abortError()
+      let response: Response
+      try {
+        response = await doFetch(`${baseURL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(key ? { authorization: `Bearer ${key}` } : {}),
+            ...options.headers,
+          },
+          body: JSON.stringify(body),
+          signal,
+        })
+      } catch (error) {
+        const failure = transportError(error, signal)
+        if (isAbortError(failure) || attempt >= maxRetries) throw failure
+        await sleep(retryDelay(null, attempt), signal)
+        continue
+      }
+      if (!isRetryable(response.status) || attempt >= maxRetries) return response
+      void response.body?.cancel().catch(() => undefined)
+      await sleep(retryDelay(response, attempt), signal)
     }
   }
 

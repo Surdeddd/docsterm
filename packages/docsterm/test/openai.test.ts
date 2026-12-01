@@ -149,7 +149,7 @@ const fakeFetch = (...replies: Array<() => Response | Promise<Response>>) => {
 
 const provider = (options: Partial<OpenAIProviderOptions>, ...replies: Array<() => Response | Promise<Response>>) => {
   const { fetchImpl, calls } = fakeFetch(...replies)
-  const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl, ...options })
+  const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl, maxRetries: 0, ...options })
   return { ai, calls }
 }
 
@@ -711,6 +711,68 @@ describe('createOpenAIProvider errors', () => {
       status: undefined,
       message: 'Failed to fetch',
     })
+  })
+
+  it('retries a 429 after retry-after and stops retrying on abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const limited = () => jsonResponse({ error: { message: 'Rate limit reached' } }, 429)
+      const later = () => {
+        const response = limited()
+        response.headers.set('retry-after', '1')
+        return response
+      }
+      const { ai, calls } = provider({ maxRetries: 2 }, later, () => chatResponse('{"command":"ls","explanation":""}'))
+      const answer = ai.suggestCommand(suggestInput)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(answer).resolves.toEqual({ command: 'ls', explanation: '' })
+      expect(calls).toHaveLength(2)
+
+      const controller = new AbortController()
+      const busy = provider({ maxRetries: 2 }, later)
+      const aborted = busy.ai.suggestCommand({ ...suggestInput, signal: controller.signal }).then(
+        () => null,
+        (reason: unknown) => reason,
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      controller.abort()
+      expect(isAbortError(await aborted)).toBe(true)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect([busy.calls.length, vi.getTimerCount()]).toEqual([1, 0])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries network failures and 5xx twice by default, then reports the last error, and never retries a 400', async () => {
+    vi.useFakeTimers()
+    try {
+      const { fetchImpl, calls } = fakeFetch(
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => jsonResponse({ error: { message: 'overloaded' } }, 503),
+      )
+      const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl })
+      const answer = ai.suggestCommand(suggestInput).then(
+        () => null,
+        (reason: unknown) => reason,
+      )
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(outcome((await answer) as AIProviderError)).toEqual({ code: 'http', status: 503, message: '503: overloaded' })
+      expect(calls).toHaveLength(3)
+
+      const bad = fakeFetch(() => jsonResponse({ error: { message: 'model not found' } }, 400))
+      const once = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl: bad.fetchImpl })
+      expect(outcome(await rejection(once.suggestCommand(suggestInput)))).toEqual({
+        code: 'http',
+        status: 400,
+        message: '400: model not found',
+      })
+      expect(bad.calls).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('maps refusals, cut-off answers and empty answers to their codes', async () => {
