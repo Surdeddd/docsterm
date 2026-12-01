@@ -596,6 +596,36 @@ describe('DocsTerminal react component with the real widget', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('renders without a backend and mounts once one arrives, and survives a backend whose dispose throws', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('dispose blew up')
+    const fragile: Backend = {
+      ...createMockBackend({ script: {} }),
+      dispose: () => {
+        throw failure
+      },
+    }
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const view = render(
+      <section>
+        <DocsTerminal backend={undefined} onReady={onReady} onError={onError} />
+      </section>,
+    )
+    await sleep(20)
+    expect([view.container.querySelectorAll('.xterm').length, onError.mock.calls]).toEqual([0, []])
+    view.rerender(
+      <section>
+        <DocsTerminal backend={fragile} onReady={onReady} onError={onError} />
+      </section>,
+    )
+    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    expect(view.container.querySelectorAll('.xterm')).toHaveLength(1)
+    view.rerender(<section />)
+    expect(view.container.innerHTML).toBe('<section></section>')
+    expect([onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [[failure]], []])
+  })
+
   it('reports command durations from the performance clock', async () => {
     let clock = 0
     const timed: Backend = {

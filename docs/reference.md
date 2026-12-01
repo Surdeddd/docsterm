@@ -599,6 +599,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 - Props are the [widget options](#widget-options) plus `onReady(terminal)`, `onError(error)` and the container attributes `id`, `title`, `role`, `className`, `style`, `aria-*` and `data-*`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. A backend created inline in render remounts on every re-render.
+- `backend` may be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
 - `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update live; `welcome` applies at mount.
 - The ref handle has `run`, `insert`, `focus` and `clear`. `run()` rejects with an `AbortError` while no terminal is mounted.
 - StrictMode's mount, unmount, mount sequence leaves exactly one working terminal.

@@ -381,6 +381,35 @@ describe('<docs-terminal> lifecycle', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('a throwing backend dispose on disconnect still rejects queued runs', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('dispose blew up')
+    const fragile = () =>
+      backend({
+        dispose: vi.fn(() => {
+          throw failure
+        }),
+      })
+    const swapped = create()
+    swapped.backend = fragile()
+    host.append(swapped)
+    await prompt(swapped)
+    expect(() => {
+      swapped.backend = undefined
+    }).not.toThrow()
+    const queued = swapped.run('ls')
+    const removed = create()
+    removed.backend = fragile()
+    host.append(removed)
+    await prompt(removed)
+    swapped.remove()
+    removed.remove()
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' })
+    await sleep(0)
+    expect([swapped.terminal, removed.terminal, removed.querySelector('.xterm')]).toEqual([null, null, null])
+    expect([consoleError.mock.calls, unhandled]).toEqual([[[failure], [failure]], []])
+  })
+
   it('keeps one terminal when it is moved to another place in the page', async () => {
     const mount = vi.spyOn(DocsTerminal.prototype, 'mount')
     const dispose = vi.spyOn(DocsTerminal.prototype, 'dispose')

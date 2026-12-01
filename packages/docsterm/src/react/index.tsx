@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import type { AriaAttributes, ForwardRefExoticComponent, HTMLAttributes, RefAttributes } from 'react'
 import { DocsTerminal as DocsTerminalWidget } from '../index.js'
-import type { DocsTerminalOptions, RunReport } from '../index.js'
+import type { Backend, DocsTerminalOptions, RunReport } from '../index.js'
 
 type DataAttributes = { [attribute: `data-${string}`]: string | number | boolean | undefined }
 
@@ -10,7 +10,11 @@ type HostAttributes = Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'title' | 'rol
 
 type LiveOptions = Parameters<DocsTerminalWidget['setOptions']>[0]
 
-export interface DocsTerminalProps extends DocsTerminalOptions, HostAttributes, AriaAttributes, DataAttributes {
+type WidgetOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
+
+export interface DocsTerminalProps
+  extends Omit<DocsTerminalOptions, 'backend'>, HostAttributes, AriaAttributes, DataAttributes {
+  backend?: Backend
   onReady?: (terminal: DocsTerminalWidget) => void
   onError?: (error: unknown) => void
 }
@@ -50,13 +54,13 @@ function splitProps(props: Omit<DocsTerminalProps, 'onReady' | 'onError'>) {
     else options[name] = value
   }
   if (options.ariaLabel === undefined && props['aria-label'] !== undefined) options.ariaLabel = props['aria-label']
-  return { host: host as HTMLAttributes<HTMLDivElement>, options: options as unknown as DocsTerminalOptions }
+  return { host: host as HTMLAttributes<HTMLDivElement>, options: options as WidgetOptions }
 }
 
 const valueKey = (value: unknown): unknown =>
   typeof value === 'object' && value !== null ? JSON.stringify(value) : value
 
-function changedOptions(next: DocsTerminalOptions, applied: DocsTerminalOptions): LiveOptions | null {
+function changedOptions(next: WidgetOptions, applied: WidgetOptions): LiveOptions | null {
   const patch: Record<string, unknown> = {}
   let changed = false
   for (const name of LIVE_OPTIONS) {
@@ -111,8 +115,9 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
 
     useEffect(() => {
       const element = container.current
-      if (!element) return
-      const instance = new DocsTerminalWidget(latest.current.options)
+      const { backend } = latest.current.options
+      if (!element || !backend) return
+      const instance = new DocsTerminalWidget({ ...latest.current.options, backend })
       let active = true
       widget.current = instance
       applied.current = latest.current.options
@@ -130,7 +135,11 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
       return () => {
         active = false
         widget.current = null
-        instance.dispose()
+        try {
+          instance.dispose()
+        } catch (error) {
+          console.error(error)
+        }
       }
     }, [options.backend])
 

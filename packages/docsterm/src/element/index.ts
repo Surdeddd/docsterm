@@ -299,7 +299,11 @@ function createElementClass(): CustomElementConstructor {
       const widget = this.#widget
       this.#widget = null
       this.#mounted = null
-      widget?.dispose()
+      try {
+        widget?.dispose()
+      } catch (error) {
+        console.error(error)
+      }
     }
 
     #close(): void {
