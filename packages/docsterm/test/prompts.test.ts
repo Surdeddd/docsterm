@@ -96,6 +96,37 @@ describe('suggestion request', () => {
   })
 })
 
+describe('prompt size', () => {
+  it('bounds page context, history commands, the request and the explained command', () => {
+    const big: PageContext = {
+      title: 't'.repeat(50_000),
+      url: 'https://example.test/docs',
+      description: 'd'.repeat(50_000),
+      headings: Array.from({ length: 20 }, () => 'h'.repeat(50_000)),
+    }
+    const history = Array.from({ length: 5 }, () => ({ command: 'c'.repeat(100_000), output: '', exitCode: 0 }))
+    const recent = `Recent commands:\n${Array.from({ length: 5 }, () => `$ ${'c'.repeat(299)}… (exit 0)`).join('\n')}`
+    expect(buildSuggestSystem(big, 'shell').split('\n\n').slice(-1)[0]).toBe(
+      [
+        `Page title: ${'t'.repeat(199)}…`,
+        `Page description: ${'d'.repeat(499)}…`,
+        `Page headings: ${Array.from({ length: 15 }, () => `${'h'.repeat(119)}…`).join('; ')}`,
+      ].join('\n'),
+    )
+    expect(renderSuggestUser(suggestInput({ request: 'r'.repeat(100_000), history }))).toBe(
+      `Request: ${'r'.repeat(1999)}…\n\n${recent}\n\nAnswer in English.`,
+    )
+    expect(renderExplainUser(explainInput({ command: 'x'.repeat(100_000), history }))).toBe(
+      `Command: ${'x'.repeat(1999)}…\n\nExit code: 1\n\nOutput:\nboom\n\n${recent}\n\nAnswer in English.`,
+    )
+  })
+
+  it('never cuts a character in half when it shortens text', () => {
+    const request = `${'r'.repeat(1998)}😀😀`
+    expect(renderSuggestUser(suggestInput({ request }))).toBe(`Request: ${'r'.repeat(1998)}…\n\nAnswer in English.`)
+  })
+})
+
 describe('explanation request', () => {
   it('adds the environment details, the history and the answer language', () => {
     const text = renderExplainUser(

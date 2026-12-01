@@ -11,16 +11,33 @@ const envHints: Readonly<Record<string, string>> = {
   mock: 'a scripted demo shell with a fixed set of commands',
 }
 
+const MAX_TITLE = 200
+const MAX_DESCRIPTION = 500
+const MAX_HEADING = 120
+const MAX_HISTORY_COMMAND = 300
+const MAX_INPUT = 2000
+
 const hintFor = (backendId: string): string =>
   Object.hasOwn(envHints, backendId) ? envHints[backendId] : 'a command-line environment'
 
 const join = (blocks: string[]): string => blocks.filter(Boolean).join('\n\n')
 
+const clip = (text: string, limit: number): string => {
+  if (text.length <= limit) return text
+  const cut = text.slice(0, limit - 1)
+  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`
+}
+
 const pageBlock = (context: PageContext): string =>
   [
-    context.title ? `Page title: ${context.title}` : '',
-    context.description ? `Page description: ${context.description}` : '',
-    context.headings.length > 0 ? `Page headings: ${context.headings.slice(0, 15).join('; ')}` : '',
+    context.title ? `Page title: ${clip(context.title, MAX_TITLE)}` : '',
+    context.description ? `Page description: ${clip(context.description, MAX_DESCRIPTION)}` : '',
+    context.headings.length > 0
+      ? `Page headings: ${context.headings
+          .slice(0, 15)
+          .map((heading) => clip(heading, MAX_HEADING))
+          .join('; ')}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -34,7 +51,7 @@ const historyBlock = (history: readonly HistoryEntry[]): string =>
   history.length === 0
     ? ''
     : `Recent commands:\n${history
-        .map((entry) => `$ ${sanitizeProse(entry.command)} (exit ${entry.exitCode})`)
+        .map((entry) => `$ ${clip(sanitizeProse(entry.command), MAX_HISTORY_COMMAND)} (exit ${entry.exitCode})`)
         .join('\n')}`
 
 const answerLine = (locale: Locale | undefined): string =>
@@ -52,7 +69,7 @@ export function buildSuggestSystem(context: PageContext, backendId: string): str
 export function renderSuggestUser(input: SuggestInput): string {
   return join([
     environmentBlock(input.backendDescription),
-    `Request: ${input.request}`,
+    `Request: ${clip(input.request, MAX_INPUT)}`,
     historyBlock(input.history),
     answerLine(input.locale),
   ])
@@ -68,7 +85,7 @@ export function buildExplainSystem(context: PageContext, backendId: string): str
 export function renderExplainUser(input: ExplainInput): string {
   return join([
     environmentBlock(input.backendDescription),
-    `Command: ${input.command}`,
+    `Command: ${clip(input.command, MAX_INPUT)}`,
     `Exit code: ${input.exitCode}`,
     `Output:\n${input.output || '(no output)'}`,
     historyBlock(input.history),

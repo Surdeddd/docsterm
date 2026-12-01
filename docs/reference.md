@@ -384,6 +384,8 @@ const gateway = createOpenAIProvider({ baseURL: 'https://gateway.example.com/v1'
 export const providers = [claude, openRouter, localModel, gateway]
 ```
 
+Both providers build the same prompts, with bounded input: the page title is cut to 200 characters, the description to 500, each of the first 15 headings to 120, each recent command to 300, and the request or the failed command to 2000; a cut ends with `…`.
+
 ### Anthropic
 
 `createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request.

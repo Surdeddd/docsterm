@@ -384,6 +384,8 @@ const gateway = createOpenAIProvider({ baseURL: 'https://gateway.example.com/v1'
 export const providers = [claude, openRouter, localModel, gateway]
 ```
 
+Оба провайдера строят одинаковые промпты с ограниченным входом: заголовок страницы обрезается до 200 символов, описание — до 500, каждый из первых 15 подзаголовков — до 120, каждая недавняя команда — до 300, а запрос или упавшая команда — до 2000; обрезанный текст кончается на `…`.
+
 ### Anthropic
 
 `createAnthropicProvider(options)` работает через официальный SDK в браузерном режиме; SDK загружается при первом запросе.
