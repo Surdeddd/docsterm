@@ -971,6 +971,22 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await rated.stop()
     }
   })
+
+  it('tells the reader once when input to a running command is dropped by a limit', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(rated.url)
+      const run = client.start(1, 'stty -echo; printf ready; sleep 1; echo end')
+      await run.waitFor('ready')
+      for (let index = 0; index < 40; index += 1) run.stdin('x')
+      expect(await run.done).toMatchObject({
+        output: 'ready\r\ndocsterm-server: too much input at once; some of it was dropped\r\nend\r\n',
+        code: 0,
+      })
+    } finally {
+      await rated.stop()
+    }
+  })
 })
 
 describe('websocket reference server: slow sandbox start', () => {

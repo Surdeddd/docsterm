@@ -840,9 +840,39 @@ describe('createWebSocketBackend protocol v2', () => {
     await expect(run.done).resolves.toEqual({ output: '', exitCode: 0 })
     run.onKey('x')
     expect(written).toEqual(['\x1b[?2004hname? ', 'Ad\x08 \x08\r\n'])
-    expect(ofType(socket(), 'stdin')).toEqual(
-      ['A', 'd', '\x7f', '\x1b[D', '\x03', '\r'].map((data) => ({ type: 'stdin', id: 1, data })),
-    )
+    expect(ofType(socket(), 'stdin')).toEqual([{ type: 'stdin', id: 1, data: 'Ad\x7f\x1b[D\x03\r' }])
+  })
+
+  it('sends the keys of one tick as one stdin message, in order with resize and cancel', async () => {
+    const { socket, backend } = await connectedV2(['pty', 'resize'])
+    const run = await interactive(backend.run('cat', runContext().context))
+    for (const key of ['l', 'ine 1', '\r', 'line 2', '\r']) run.onKey(key)
+    expect(ofType(socket(), 'stdin')).toEqual([])
+    await flush()
+    run.onKey('a')
+    run.resize?.(100, 30)
+    run.onKey('\x04')
+    run.cancel?.()
+    expect(socket().messages()).toEqual([
+      { type: 'run', id: 1, command: 'cat', columns: 80, rows: 24 },
+      { type: 'stdin', id: 1, data: 'line 1\rline 2\r' },
+      { type: 'stdin', id: 1, data: 'a' },
+      { type: 'resize', columns: 100, rows: 30 },
+      { type: 'stdin', id: 1, data: '\x04' },
+      { type: 'cancel', id: 1 },
+    ])
+  })
+
+  it('splits a long paste into stdin messages of at most 4096 characters without breaking a character', async () => {
+    const { socket, backend } = await connectedV2(['pty'])
+    const run = await interactive(backend.run('cat', runContext().context))
+    run.onKey(`${'x'.repeat(4095)}🙂${'y'.repeat(5000)}`)
+    await flush()
+    expect(ofType(socket(), 'stdin')).toEqual([
+      { type: 'stdin', id: 1, data: 'x'.repeat(4095) },
+      { type: 'stdin', id: 1, data: `🙂${'y'.repeat(4094)}` },
+      { type: 'stdin', id: 1, data: 'y'.repeat(906) },
+    ])
   })
 
   it('passes the exit code of a pty run through, Ctrl+C included', async () => {
@@ -992,8 +1022,7 @@ describe('createWebSocketBackend protocol v2', () => {
     await sleeping
     expect(socket().messages()).toEqual([
       { type: 'run', id: 1, command: 'read name; cd app', columns: 100, rows: 30, locale: 'en' },
-      { type: 'stdin', id: 1, data: 'A' },
-      { type: 'stdin', id: 1, data: '\r' },
+      { type: 'stdin', id: 1, data: 'A\r' },
       { type: 'resize', columns: 120, rows: 40 },
       { type: 'run', id: 2, command: 'sleep 100', columns: 100, rows: 30, locale: 'en' },
       { type: 'stdin', id: 2, data: '\x03' },

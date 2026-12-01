@@ -109,6 +109,12 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     output(run, `${run.atLineStart ? '' : '\r\n'}${noticeText(run.locale, key, params)}\r\n`)
   }
 
+  const inputDropped = () => {
+    if (!active || active.dropped) return
+    active.dropped = true
+    notice(active, 'inputDropped')
+  }
+
   const answer = (request, key, params, code) => {
     send({ type: 'output', id: request.id, chunk: `${noticeText(request.locale, key, params)}\r\n` })
     const exit = { type: 'exit', id: request.id, code }
@@ -152,6 +158,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       bytes: 0,
       atLineStart: true,
       discarding: false,
+      dropped: false,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -461,6 +468,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!isId(id) || typeof data !== 'string' || data.length > config.maxStdinLength || !data) return
     if (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data))) {
       limitedLog('stdin-dropped', { id })
+      inputDropped()
       return
     }
     if (queued?.id === id) {
@@ -503,6 +511,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
+      inputDropped()
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {

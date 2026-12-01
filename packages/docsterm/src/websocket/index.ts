@@ -88,6 +88,7 @@ const MISSED_PONGS = 2
 const RETRY_ATTEMPTS = 5
 const RETRY_FIRST_MS = 500
 const RETRY_LAST_MS = 8_000
+const STDIN_CHUNK = 4096
 
 type Timer = ReturnType<typeof setTimeout>
 type Interval = ReturnType<typeof setInterval>
@@ -113,6 +114,8 @@ const limitOf = (value: number): number | null =>
   value > 0 && Number.isFinite(value) ? Math.min(value, MAX_DELAY) : null
 
 const abortError = (): Error => new DOMException('The operation was aborted.', 'AbortError')
+
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff
 
 const secondsText = (milliseconds: number, locale: Locale): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(milliseconds / 1000)
@@ -191,15 +194,35 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   let missed = 0
   let retrying = false
   let retryTimer: Timer | undefined
+  let keys = ''
+  let keysId = 0
 
   const localeFor = (locale?: Locale): Locale => locale ?? host?.locale ?? 'en'
   const messagesFor = (locale?: Locale): Messages => getMessages(localeFor(locale))
   const supports = (feature: string): boolean => features.has(feature)
 
   const send = (message: ClientMessage): boolean => {
+    if (keys !== '') flushKeys()
     if (!socket || !open) return false
     socket.send(JSON.stringify(message))
     return true
+  }
+
+  const flushKeys = (): void => {
+    const data = keys
+    keys = ''
+    for (let start = 0; start < data.length; ) {
+      let end = Math.min(start + STDIN_CHUNK, data.length)
+      if (end < data.length && isHighSurrogate(data.charCodeAt(end - 1))) end -= 1
+      send({ type: 'stdin', id: keysId, data: data.slice(start, end) })
+      start = end
+    }
+  }
+
+  const queueKeys = (id: number, data: string): void => {
+    if (keys === '') queueMicrotask(flushKeys)
+    keysId = id
+    keys += data
   }
 
   const finish = (run: PendingRun, notice: string, exitCode: number): void => {
@@ -511,7 +534,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       return {
         done,
         onKey: (data: string) => {
-          if (!run.done) send({ type: 'stdin', id, data })
+          if (!run.done && data !== '') queueKeys(id, data)
         },
         resize: (columns: number, rows: number) => {
           if (!run.done && supports('resize')) send({ type: 'resize', columns, rows })
