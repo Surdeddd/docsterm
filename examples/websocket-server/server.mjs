@@ -141,11 +141,11 @@ server.on('upgrade', (request, socket, head) => {
   } catch {
     return refuse(socket, 400, 'url', ip)
   }
+  if (!connectAllowed(key)) return refuse(socket, 429, 'connection rate', ip)
   const queryToken = url.searchParams.get('token')
   if (config.token !== null && queryToken !== null && !verifyToken(queryToken)) {
     return refuse(socket, 401, 'token', ip)
   }
-  if (!connectAllowed(key)) return refuse(socket, 429, 'connection rate', ip)
   if (connections >= config.maxConnections) return refuse(socket, 503, 'connection limit', ip)
   if ((perClient.get(key) ?? 0) >= config.maxConnectionsPerIp) return refuse(socket, 429, 'per-ip limit', ip)
   wss.handleUpgrade(request, socket, head, (ws) => {

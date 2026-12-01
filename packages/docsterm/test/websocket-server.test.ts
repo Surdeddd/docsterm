@@ -1083,6 +1083,18 @@ describe('websocket reference server: token and origin allowlist', () => {
     expect((await client.ready()).type).toBe('ready')
   })
 
+  it('counts wrong query tokens against CONNECTS_PER_MINUTE_PER_IP', async () => {
+    const rated = await startServer({ TOKEN: token, CONNECTS_PER_MINUTE_PER_IP: '3' })
+    try {
+      const statuses: number[] = []
+      for (let index = 0; index < 5; index += 1) statuses.push(await upgrade(rated.port, `/?token=guess${index}`, {}))
+      statuses.push(await upgrade(rated.port, `/?token=${token}`, {}))
+      expect(statuses).toEqual([401, 401, 401, 429, 429, 429])
+    } finally {
+      await rated.stop()
+    }
+  })
+
   it('accepts the token as the first message and refuses anything else', async () => {
     const good = await connect(server.url)
     good.send({ type: 'auth', token })
