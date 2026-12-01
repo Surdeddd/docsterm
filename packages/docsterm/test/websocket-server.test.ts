@@ -730,6 +730,14 @@ describe('websocket reference server: sessions', () => {
     })
   })
 
+  it('pauses a background job that floods the terminal between commands until the next command', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
+    await poll(() => server.logs().includes(' paused-idle-output '), 'the idle output pause')
+    expect((await client.run(2, 'wait; echo two')).output.endsWith('two\r\n')).toBe(true)
+    expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+  })
+
   it('reports exit N and continues in a fresh sandbox', async () => {
     const client = await connectReady(server.url)
     await client.run(1, 'export MARK=old; mkdir -p sub; cd sub')

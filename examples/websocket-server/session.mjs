@@ -27,6 +27,7 @@ const SIZE_LIMIT = 1000
 const SMALL_STDIN = 16
 const PONG_INTERVAL_MS = 500
 const RESIZE_COALESCE_MS = 50
+const IDLE_OUTPUT_BYTES = 64 * 1024
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -69,11 +70,13 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let resizeTimer
   let resizePending = false
   let throttled = false
+  let idlePaused = false
   let lastPong = 0
   let creation = null
   const destroyings = new Set()
   const stdinBucket = createTokenBucket({ capacity: config.stdinBurstBytes, perSecond: config.stdinBytesPerSecond })
   const messageBucket = createTokenBucket({ capacity: config.messageBurst, perSecond: config.messagesPerSecond })
+  const idleOutputBucket = createTokenBucket({ capacity: IDLE_OUTPUT_BYTES, perSecond: IDLE_OUTPUT_BYTES })
   const limitedLog = createLogLimiter(log, { perWindow: 1, windowMs: 10_000 })
 
   const currentPrompt = () => promptFor(pwd || home, home)
@@ -167,6 +170,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     active = run
     shell = 'running'
     clearTimeout(idleTimer)
+    if (idlePaused) {
+      idlePaused = false
+      if (!throttled) sandbox.resume()
+    }
     flushResize()
     armTimeout(run)
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
@@ -238,10 +245,18 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     finish(event.code)
   }
 
+  const holdIdleOutput = (text) => {
+    if (shell !== 'prompt' || idlePaused || idleOutputBucket.take(Buffer.byteLength(text))) return
+    idlePaused = true
+    sandbox.pause()
+    log('paused-idle-output')
+  }
+
   const onData = (data) => {
     for (const event of scanner.push(data)) {
       if (event.kind === 'data') {
         if (shell === 'running') forward(event.text)
+        else holdIdleOutput(event.text)
       } else if (event.kind === 'prompt') onPrompt()
       else onBoundary(event)
     }
@@ -252,6 +267,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     sandbox = null
     scanner = null
     shell = 'down'
+    idlePaused = false
     clearTimeout(promptTimer)
     if (!current) return Promise.resolve()
     const destroying = current.destroy().catch(() => undefined)
@@ -420,7 +436,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (throttled === on) return
     throttled = on
     if (on) sandbox?.pause()
-    else sandbox?.resume()
+    else if (!idlePaused) sandbox?.resume()
   }
 
   const commandProblem = (command) => {
