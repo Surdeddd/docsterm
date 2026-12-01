@@ -474,11 +474,11 @@ describe('createOpenAIProvider request shape', () => {
     await ai.suggestCommand(suggest)
     await ai.explainError(explain, () => undefined)
     expect(call(calls, 0).body.messages).toEqual([
-      { role: 'system', content: `${buildSuggestSystem(context, 'mock')}\n\n${JSON_INSTRUCTION}` },
+      { role: 'system', content: `${buildSuggestSystem('mock')}\n\n${JSON_INSTRUCTION}` },
       { role: 'user', content: renderSuggestUser(suggest) },
     ])
     expect(call(calls, 1).body.messages).toEqual([
-      { role: 'system', content: buildExplainSystem(context, 'mock') },
+      { role: 'system', content: buildExplainSystem('mock') },
       { role: 'user', content: renderExplainUser(explain) },
     ])
   })

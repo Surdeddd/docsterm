@@ -139,16 +139,16 @@ const rejection = async (promise: Promise<unknown>): Promise<AIProviderError> =>
 const suggestParams = (fields: Record<string, unknown>) => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: expect.stringContaining('Orbit docs'),
-  messages: [{ role: 'user', content: expect.stringContaining('deploy the app') }],
+  system: expect.stringContaining('a scripted demo shell'),
+  messages: [{ role: 'user', content: expect.stringMatching(/Title: Orbit docs[\s\S]*deploy the app/) }],
   ...fields,
 })
 
 const explainParams = (fields: Record<string, unknown>) => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: expect.stringContaining('Orbit docs'),
-  messages: [{ role: 'user', content: expect.stringContaining('orbit destroy') }],
+  system: expect.stringContaining('a scripted demo shell'),
+  messages: [{ role: 'user', content: expect.stringMatching(/Title: Orbit docs[\s\S]*orbit destroy/) }],
   ...fields,
 })
 
@@ -208,7 +208,7 @@ const sdkProvider = (...replies: Array<() => Response>) => {
 
 const JSON_INSTRUCTION = 'Reply with a JSON object shaped {"command": string, "explanation": string} and nothing else.'
 
-const SUGGEST_SYSTEM = buildSuggestSystem(context, 'mock')
+const SUGGEST_SYSTEM = buildSuggestSystem('mock')
 
 const exactSuggest = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
@@ -221,7 +221,7 @@ const exactSuggest = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
 const exactExplain = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: buildExplainSystem(context, 'mock'),
+  system: buildExplainSystem('mock'),
   messages: [{ role: 'user', content: renderExplainUser(explainInput) }],
   ...fields,
 })
@@ -364,8 +364,8 @@ describe('createAnthropicProvider', () => {
     await ai.suggestCommand(suggest)
     await ai.explainError(explain)
     expect(calls.map((recorded) => [recorded.params.system, recorded.params.messages])).toEqual([
-      [buildSuggestSystem(context, 'mock'), [{ role: 'user', content: renderSuggestUser(suggest) }]],
-      [buildExplainSystem(context, 'mock'), [{ role: 'user', content: renderExplainUser(explain) }]],
+      [buildSuggestSystem('mock'), [{ role: 'user', content: renderSuggestUser(suggest) }]],
+      [buildExplainSystem('mock'), [{ role: 'user', content: renderExplainUser(explain) }]],
     ])
   })
 

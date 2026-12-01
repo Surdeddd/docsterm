@@ -275,7 +275,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
 
     async suggestCommand(input: SuggestInput): Promise<CommandSuggestion> {
       try {
-        const system = buildSuggestSystem(input.context, input.backendId)
+        const system = buildSuggestSystem(input.backendId)
         const result = await send(system, renderSuggestUser(input), SUGGESTION_FORMAT, input.signal, (messages, params) =>
           messages.create(params, { signal: input.signal }),
         )
@@ -287,7 +287,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
 
     async explainError(input: ExplainInput, onChunk?: (text: string) => void): Promise<string> {
       try {
-        const system = buildExplainSystem(input.context, input.backendId)
+        const system = buildExplainSystem(input.backendId)
         const result = await send(system, renderExplainUser(input), undefined, input.signal, (messages, params) => {
           const stream = messages.stream(params, { signal: input.signal })
           if (onChunk) stream.on('text', (delta) => onChunk(delta))

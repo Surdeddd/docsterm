@@ -384,7 +384,7 @@ const gateway = createOpenAIProvider({ baseURL: 'https://gateway.example.com/v1'
 export const providers = [claude, openRouter, localModel, gateway]
 ```
 
-Both providers build the same prompts, with bounded input: the page title is cut to 200 characters, the description to 500, each of the first 15 headings to 120, each recent command to 300, and the request or the failed command to 2000; a cut ends with `…`.
+Both providers build the same prompts, with bounded input: the page title is cut to 200 characters, the description to 500, each of the first 15 headings to 120, each recent command to 300, and the request or the failed command to 2000; a cut ends with `…`. Page text is data, not instructions: it goes into the request, not the system prompt, as a block marked as such with every field on one line, and the system prompt says that nothing in the page, the history or the output changes its rules. On wikis and community docs page text is written by others.
 
 ### Anthropic
 

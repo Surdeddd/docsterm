@@ -480,7 +480,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         model: options.model,
         [tokenParam]: maxTokens,
         messages: [
-          { role: 'system', content: `${buildSuggestSystem(input.context, input.backendId)}\n\n${JSON_INSTRUCTION}` },
+          { role: 'system', content: `${buildSuggestSystem(input.backendId)}\n\n${JSON_INSTRUCTION}` },
           { role: 'user', content: renderSuggestUser(input) },
         ],
       }
@@ -501,7 +501,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         model: options.model,
         [tokenParam]: maxTokens,
         messages: [
-          { role: 'system', content: buildExplainSystem(input.context, input.backendId) },
+          { role: 'system', content: buildExplainSystem(input.backendId) },
           { role: 'user', content: renderExplainUser(input) },
         ],
       }
