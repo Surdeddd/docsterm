@@ -4,10 +4,11 @@ import * as xterm from '@xterm/xterm'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRef, StrictMode, type ForwardRefExoticComponent, type RefAttributes } from 'react'
+import { createRef, StrictMode, useLayoutEffect, type ForwardRefExoticComponent, type RefAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { DocsTerminal as RealDocsTerminal } from '../src/docs-terminal.js'
 import { createMockBackend } from '../src/mock/index.js'
+import { attachRunButtons } from '../src/run-buttons.js'
 import type { AIProvider, Backend, BackendHost, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../src/types.js'
 
 type WidgetSurface = Pick<RealDocsTerminal, 'mount' | 'dispose' | 'setOptions' | 'run' | 'insert' | 'focus' | 'clear'>
@@ -453,6 +454,7 @@ describe('DocsTerminal react component', () => {
       ForwardRefExoticComponent<DocsTerminalProps & RefAttributes<DocsTerminalHandle>>
     >()
     expectTypeOf<DocsTerminalHandle>().toEqualTypeOf<{
+      readonly element: HTMLElement | null
       run(text: string): Promise<RunReport>
       insert(text: string): void
       focus(): void
@@ -474,6 +476,75 @@ describe('DocsTerminal react component', () => {
       ['clear', undefined],
     ])
     await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('run() called before the mount effect waits for it', async () => {
+    const ref = createRef<DocsTerminalHandle>()
+    const early: Array<Promise<RunReport> | undefined> = []
+    function Page() {
+      useLayoutEffect(() => {
+        early.push(ref.current?.run('ls'))
+        ref.current?.insert('git status')
+        ref.current?.clear()
+        ref.current?.focus()
+      }, [])
+      return <DocsTerminal ref={ref} backend={backend} />
+    }
+    render(<Page />)
+    expect(instances[0]?.calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'git status'],
+      ['clear', undefined],
+    ])
+    await expect(early[0]).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+    instances[0]?.finishMount()
+    await settle()
+    expect(instances[0]?.calls.at(-1)).toEqual(['focus', undefined])
+  })
+
+  it('queues handle calls while the backend is missing and rejects them on unmount', async () => {
+    const ref = createRef<DocsTerminalHandle>()
+    const view = render(<DocsTerminal ref={ref} backend={undefined} />)
+    const first = ref.current?.run('ls')
+    ref.current?.insert('pwd')
+    view.rerender(<DocsTerminal ref={ref} backend={backend} />)
+    await expect(first).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+    expect(instances[0]?.calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'pwd'],
+    ])
+    view.rerender(<DocsTerminal ref={ref} backend={undefined} />)
+    const handle = ref.current as DocsTerminalHandle
+    const waiting = handle.run('whoami')
+    view.unmount()
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+    expect(instances).toHaveLength(1)
+    expect(unhandled).toEqual([])
+  })
+
+  it('run buttons scroll a React terminal into view', () => {
+    const ref = createRef<DocsTerminalHandle>()
+    const view = render(
+      <>
+        <pre data-docsterm-run>
+          <code>$ ls</code>
+        </pre>
+        <DocsTerminal ref={ref} backend={backend} />
+      </>,
+    )
+    const box = view.container.lastElementChild as HTMLElement
+    const scroll = vi.fn()
+    box.scrollIntoView = scroll
+    const handle = ref.current as DocsTerminalHandle
+    expect(handle.element).toBe(box)
+    const detach = attachRunButtons(view.container, handle)
+    view.container.querySelector<HTMLButtonElement>('button.docsterm-run')?.click()
+    expect(scroll.mock.calls).toEqual([[{ block: 'nearest' }]])
+    expect(instances[0]?.calls).toEqual([
+      ['focus', undefined],
+      ['run', 'ls'],
+    ])
+    detach()
   })
 
   it('points the ref at the new widget after a remount', async () => {

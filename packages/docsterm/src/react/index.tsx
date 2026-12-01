@@ -20,10 +20,16 @@ export interface DocsTerminalProps
 }
 
 export interface DocsTerminalHandle {
+  readonly element: HTMLElement | null
   run(text: string): Promise<RunReport>
   insert(text: string): void
   focus(): void
   clear(): void
+}
+
+interface Early {
+  apply(terminal: DocsTerminalWidget): void
+  fail(error: unknown): void
 }
 
 const HOST_ATTRIBUTES = new Set(['id', 'title', 'role', 'className', 'style'])
@@ -91,17 +97,40 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
     const widget = useRef<DocsTerminalWidget | null>(null)
     const applied = useRef(options)
     const latest = useRef({ options, onReady, onError })
+    const early = useRef<Early[]>([])
+    const gone = useRef(false)
+    const focusOnReady = useRef(false)
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        run: (text) => widget.current?.run(text) ?? Promise.reject(notMounted()),
-        insert: (text) => widget.current?.insert(text),
-        focus: () => widget.current?.focus(),
-        clear: () => widget.current?.clear(),
-      }),
-      [],
-    )
+    useImperativeHandle(ref, () => {
+      const later = (item: Early): void => {
+        if (gone.current) item.fail(notMounted())
+        else early.current.push(item)
+      }
+      const act = (action: (terminal: DocsTerminalWidget) => void): void => {
+        const instance = widget.current
+        if (instance) action(instance)
+        else later({ apply: action, fail: () => {} })
+      }
+      return {
+        get element() {
+          return widget.current?.element ?? container.current
+        },
+        run: (text) => {
+          const instance = widget.current
+          if (instance) return instance.run(text)
+          return new Promise<RunReport>((resolve, reject) => {
+            later({ apply: (terminal) => terminal.run(text).then(resolve, reject), fail: reject })
+          })
+        },
+        insert: (text) => act((terminal) => terminal.insert(text)),
+        focus: () => {
+          const instance = widget.current
+          if (instance) instance.focus()
+          else if (!gone.current) focusOnReady.current = true
+        },
+        clear: () => act((terminal) => terminal.clear()),
+      }
+    }, [])
 
     useEffect(() => {
       latest.current = { options, onReady, onError }
@@ -114,16 +143,31 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
     })
 
     useEffect(() => {
+      gone.current = false
+      const leave = (): void => {
+        gone.current = true
+        queueMicrotask(() => {
+          if (!gone.current) return
+          focusOnReady.current = false
+          for (const item of early.current.splice(0)) item.fail(notMounted())
+        })
+      }
       const element = container.current
       const { backend } = latest.current.options
-      if (!element || !backend) return
+      if (!element || !backend) return leave
       const instance = new DocsTerminalWidget({ ...latest.current.options, backend })
       let active = true
       widget.current = instance
       applied.current = latest.current.options
+      for (const item of early.current.splice(0)) item.apply(instance)
       instance.mount(element).then(
         () => {
-          if (active) notify(latest.current.onReady, instance)
+          if (!active) return
+          if (focusOnReady.current) {
+            focusOnReady.current = false
+            instance.focus()
+          }
+          notify(latest.current.onReady, instance)
         },
         (error: unknown) => {
           if (!active) return
@@ -140,6 +184,7 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
         } catch (error) {
           console.error(error)
         }
+        leave()
       }
     }, [options.backend])
 

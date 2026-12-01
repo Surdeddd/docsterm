@@ -604,7 +604,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 - A new `backend` object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. A backend created inline in render remounts on every re-render.
 - `backend` may be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
 - `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update live; `welcome` applies at mount.
-- The ref handle has `run`, `insert`, `focus` and `clear`. `run()` rejects with an `AbortError` while no terminal is mounted.
+- The ref handle has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the container `div`). Calls made before the terminal exists, for example in a parent's layout effect or while `backend` is `undefined`, wait for it, as on `DocsTerminal` and the element; after unmount `run()` rejects with an `AbortError`.
 - StrictMode's mount, unmount, mount sequence leaves exactly one working terminal.
 - The module starts with `'use client'`. In the Next.js App Router, create the backend inside a client component; see [the recipe](./embedding.md#nextjs-app-router).
 
