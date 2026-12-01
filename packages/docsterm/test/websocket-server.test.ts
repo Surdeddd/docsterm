@@ -74,6 +74,7 @@ interface LimitsModule {
 
 interface SandboxModule {
   dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
+  createDetachGuard(): (data: string) => string
 }
 
 interface ConfigModule {
@@ -580,6 +581,12 @@ describe('websocket reference server: docker sandbox arguments', () => {
       'alpine:3',
       'sh',
     ])
+  })
+
+  it("never lets Docker's detach keys Ctrl+^ Ctrl+_ reach the attached CLI as a pair", () => {
+    const guard = sandbox.createDetachGuard()
+    const written = ['a\u001e\u001fb', '\u001e', '\u001f\u001fc', '\u001e\u001e\u001f', '\u001e', '\u001f', 'x\u001f']
+    expect(written.map(guard)).toEqual(['a\u001eb', '\u001e', 'c', '\u001e\u001e', '\u001e', '', 'x\u001f'])
   })
 })
 

@@ -207,6 +207,15 @@ export const dockerCreateArgs = (config, name) => {
   ]
 }
 
+export function createDetachGuard() {
+  let last = ''
+  return (data) => {
+    const safe = (last === '\u001e' ? data.replace(/^\u001f+/, '') : data).replace(/\u001e\u001f+/g, '\u001e')
+    if (safe) last = safe.at(-1)
+    return safe
+  }
+}
+
 const childEnv = () => {
   const env = { ...process.env }
   delete env.TOKEN
@@ -283,6 +292,12 @@ async function createDockerSandbox(config, size) {
     throw error
   }
   const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME })
+  const guard = createDetachGuard()
+  const write = sandbox.write
+  sandbox.write = (data) => {
+    const safe = guard(data)
+    if (safe) write(safe)
+  }
   sandbox.killForeground = async () => {
     await run('docker', ['exec', id, 'sh', '-c', FOREGROUND_KILL], 5000)
   }
