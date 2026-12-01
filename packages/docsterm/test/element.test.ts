@@ -575,6 +575,32 @@ describe('<docs-terminal> without a usable backend', () => {
     cleanup()
   })
 
+  it('an unknown backend shows its error inside the element, reports once, and exposes it after define()', async () => {
+    const message = 'unknown backend "pyodid": use shell, javascript, pyodide or websocket'
+    const element = document.createElement('broken-docs-terminal') as DocsTerminalElement
+    element.setAttribute('backend', 'pyodid')
+    element.setAttribute('locale', 'en')
+    host.append(element)
+    defineDocsTerminal('broken-docs-terminal')
+    const errors = record(element, 'docsterm-error')
+    await sleep(0)
+    expect(errors.map((event) => event.detail)).toEqual([{ type: 'error', phase: 'init', message }])
+    expect([element.error?.message, element.innerHTML]).toEqual([message, `<div class="docsterm-error">${message}</div>`])
+    const other = document.createElement('section')
+    host.append(other)
+    for (const parent of [other, host, other]) parent.append(element)
+    await sleep(10)
+    expect([errors.length, element.querySelectorAll('.docsterm-error').length]).toEqual([1, 1])
+    const started = ready(element)
+    element.setAttribute('backend', 'shell')
+    await started
+    expect([element.error, element.querySelector('.docsterm-error'), element.querySelectorAll('.xterm').length]).toEqual([
+      null,
+      null,
+      1,
+    ])
+  })
+
   it('rejects runs with the error of a failed lazy import', async () => {
     const element = create({ backend: 'javascript' })
     host.append(element)

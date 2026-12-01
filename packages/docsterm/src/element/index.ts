@@ -18,6 +18,7 @@ export interface DocsTerminalElement extends HTMLElement {
   onEvent: ((event: DocsTerminalEvent) => void) | undefined
   theme: ThemePreference | undefined
   readonly terminal: DocsTerminal | null
+  readonly error: Error | null
   run(text: string): Promise<RunReport>
   insert(text: string): void
   clear(): void
@@ -70,7 +71,14 @@ interface Loaded {
   readonly backend: Backend
 }
 
+interface Failure {
+  readonly key: string
+  readonly error: Error
+}
+
 const MARK = 'docsterm-element'
+
+const NOTICE_CLASS = 'docsterm-error'
 
 const ATTRIBUTES = ['backend', 'url', 'locale', 'theme', 'font-size', 'font-family', 'aria-label', 'welcome']
 
@@ -110,7 +118,8 @@ function createElementClass(): CustomElementConstructor {
     #loading: string | null = null
     #early: Early[] = []
     #closed = false
-    #failure: { error: unknown } | null = null
+    #failure: Failure | null = null
+    #notice: HTMLElement | null = null
 
     constructor() {
       super()
@@ -172,6 +181,10 @@ function createElementClass(): CustomElementConstructor {
       return this.#widget
     }
 
+    get error(): Error | null {
+      return this.#failure?.error ?? null
+    }
+
     connectedCallback(): void {
       this.#closed = false
       if (this.style.display === '' && ['', 'inline'].includes(getComputedStyle(this).display)) {
@@ -230,7 +243,6 @@ function createElementClass(): CustomElementConstructor {
 
     #update(): void {
       if (!this.isConnected) return
-      this.#failure = null
       const backend = this.#backend ?? this.#builtIn()
       if (backend === this.#mounted) return
       this.#unmount()
@@ -239,10 +251,15 @@ function createElementClass(): CustomElementConstructor {
 
     #builtIn(): Backend | null {
       const name = this.getAttribute('backend')
-      if (name === null) return null
+      if (name === null) {
+        this.#recover()
+        return null
+      }
       const url = this.getAttribute('url') ?? ''
       const key = `${name}\n${url}`
       if (this.#loaded?.key === key) return this.#loaded.backend
+      if (this.#failure?.key === key) return null
+      this.#recover()
       if (this.#loading !== key) this.#load(name, url, key)
       return null
     }
@@ -251,11 +268,11 @@ function createElementClass(): CustomElementConstructor {
       const messages = getMessages(resolveLocale(this.#locale()))
       this.#loading = null
       if (!isBuiltIn(name)) {
-        this.#fail(formatMessage(messages.elementUnknownBackend, { name }))
+        this.#fail(key, formatMessage(messages.elementUnknownBackend, { name }))
         return
       }
       if (name === 'websocket' && url.trim() === '') {
-        this.#fail(messages.elementNeedsUrl)
+        this.#fail(key, messages.elementNeedsUrl)
         return
       }
       this.#loading = key
@@ -269,12 +286,13 @@ function createElementClass(): CustomElementConstructor {
         (error: unknown) => {
           if (this.#loading !== key) return
           this.#loading = null
-          this.#fail(`${messages.backendFailed}: ${errorText(error)}`, error)
+          this.#fail(key, `${messages.backendFailed}: ${errorText(error)}`, error)
         },
       )
     }
 
     #mount(backend: Backend): void {
+      this.#recover()
       const widget: DocsTerminal = new DocsTerminal({
         backend,
         ai: this.#ai,
@@ -313,11 +331,26 @@ function createElementClass(): CustomElementConstructor {
       for (const item of this.#early.splice(0)) item.fail(error)
     }
 
-    #fail(message: string, cause?: unknown): void {
+    #fail(key: string, message: string, cause?: unknown): void {
       const error = cause instanceof Error ? cause : new Error(message)
-      this.#failure = { error }
+      const failure: Failure = { key, error }
+      this.#failure = failure
       for (const item of this.#early.splice(0)) item.fail(error)
-      this.#emit({ type: 'error', phase: 'init', message })
+      const notice = this.ownerDocument.createElement('div')
+      notice.className = NOTICE_CLASS
+      notice.textContent = message
+      this.#notice?.remove()
+      this.#notice = notice
+      this.append(notice)
+      queueMicrotask(() => {
+        if (this.#failure === failure) this.#emit({ type: 'error', phase: 'init', message })
+      })
+    }
+
+    #recover(): void {
+      this.#failure = null
+      this.#notice?.remove()
+      this.#notice = null
     }
 
     #emit(event: DocsTerminalEvent): void {
