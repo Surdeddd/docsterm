@@ -730,6 +730,25 @@ describe('websocket reference server: sessions', () => {
     })
   })
 
+  it('never runs keys that arrive in the last moments of a command as commands', async () => {
+    const client = await connectReady(server.url)
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'sleep 0.2')
+      let finished = false
+      void run.done.then(() => {
+        finished = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 170))
+      for (let sent = 0; !finished && sent < 150; sent += 1) {
+        run.stdin(`touch STRAY${round}_${sent}\r`)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+      await run.done
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+    expect(await client.run(10, 'ls')).toMatchObject({ output: '', code: 0 })
+  }, 20_000)
+
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
     const client = await connectReady(server.url)
     expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })

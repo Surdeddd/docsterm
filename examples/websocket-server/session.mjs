@@ -6,6 +6,7 @@ import {
   normalizeCommand,
   promptFor,
   recoveryLine,
+  releaseLine,
   runLine,
 } from './boundary.mjs'
 import { createLogLimiter, createTokenBucket } from './limits.mjs'
@@ -52,6 +53,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let size = { columns: 80, rows: 24 }
   let sandbox = null
   let scanner = null
+  let release = ''
   let shell = 'down'
   let home = ''
   let pwd = ''
@@ -230,6 +232,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const onBoundary = (event) => {
+    sandbox.write(release)
     if (shell === 'starting') {
       if (event.seq !== 0) return
       pwd = event.pwd
@@ -325,6 +328,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       const nonce = createNonce()
       sandbox = box
       scanner = createBoundaryScanner(nonce)
+      release = releaseLine(nonce)
       home = box.home
       pwd = box.home
       shell = 'starting'
