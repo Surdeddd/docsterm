@@ -416,7 +416,7 @@ export const providers = [claude, openRouter, localModel, gateway]
 | `jsonMode` | по пресету | `'schema'` (строгая JSON-схема), `'object'` (`json_object`) или `'off'` |
 | `stream` | `true` | Получать объяснения потоком через SSE |
 | `maxRetries` | `2` | Повторы после сетевой ошибки или ответа 408, 409, 429 или 5xx; пауза — сколько велит `retry-after` (не больше 10 с) или растущая задержка; отмена прерывает ожидание |
-| `headers` | нет | Дополнительные заголовки запроса |
+| `headers` | нет | Дополнительные заголовки запроса; имя в любом регистре заменяет стандартный `content-type` или `authorization` |
 | `id` | имя пресета | Идентификатор провайдера |
 | `fetchImpl` | `fetch` | Свой `fetch` |
 

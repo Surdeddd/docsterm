@@ -425,6 +425,10 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
     throw new ProviderKeyMissingError(keyName)
   }
 
+  const customHeaders = Object.fromEntries(
+    Object.entries(options.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
+  )
+
   const post = async (body: Fields, signal?: AbortSignal): Promise<Response> => {
     const key = resolveKey()
     for (let attempt = 0; ; attempt += 1) {
@@ -436,7 +440,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
           headers: {
             'content-type': 'application/json',
             ...(key ? { authorization: `Bearer ${key}` } : {}),
-            ...options.headers,
+            ...customHeaders,
           },
           body: JSON.stringify(body),
           signal,

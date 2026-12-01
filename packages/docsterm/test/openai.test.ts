@@ -367,6 +367,20 @@ describe('createOpenAIProvider request shape', () => {
     ])
   })
 
+  it('custom headers replace defaults regardless of case', async () => {
+    const { ai, calls } = provider(
+      { headers: { Authorization: 'Bearer proxy', 'Content-Type': 'application/json', 'X-Title': 'Docs' } },
+      () => chatResponse('{"command":"ls","explanation":""}'),
+    )
+    await ai.suggestCommand(suggestInput)
+    const sent = new Headers(call(calls).init.headers)
+    expect([...sent]).toEqual([
+      ['authorization', 'Bearer proxy'],
+      ['content-type', 'application/json'],
+      ['x-title', 'Docs'],
+    ])
+  })
+
   it('sends max_completion_tokens and a strict json_schema to OpenAI', async () => {
     const { ai, calls } = provider({}, () => chatResponse('{"command":"ls","explanation":""}'))
     await ai.suggestCommand(suggestInput)

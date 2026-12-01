@@ -416,7 +416,7 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `jsonMode` | per preset | `'schema'` (strict JSON schema), `'object'` (`json_object`) or `'off'` |
 | `stream` | `true` | Stream explanations over SSE |
 | `maxRetries` | `2` | Retries after a network failure or a 408, 409, 429 or 5xx answer, waiting as long as `retry-after` says (at most 10 s) or a growing delay; cancellation stops the wait |
-| `headers` | none | Extra request headers |
+| `headers` | none | Extra request headers; a name in any case replaces the default `content-type` or `authorization` |
 | `id` | the preset | Provider id |
 | `fetchImpl` | `fetch` | Your `fetch` |
 
