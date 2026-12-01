@@ -136,6 +136,9 @@ const isSdkAbort = async (error: Error): Promise<boolean> => {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
 const answerOf = (result: AnthropicMessage): string => {
+  if (!isRecord(result) || !Array.isArray(result.content)) {
+    throw new AIProviderError('invalid', 'the AI service did not answer with a message')
+  }
   if (result.stop_reason === 'refusal') throw new AIProviderError('refused', 'request declined by safety filters')
   if (result.stop_reason === 'max_tokens' || result.stop_reason === 'model_context_window_exceeded') {
     throw new AIProviderError('truncated', `the answer stopped at ${result.stop_reason}`)
@@ -180,7 +183,7 @@ const providerError = async (
   locale: Locale | undefined,
 ): Promise<unknown> => {
   if (signal?.aborted || isAbortError(error)) return abortError()
-  if (error instanceof AIProviderError || !(error instanceof Error) || !('status' in error)) return error
+  if (error instanceof AIProviderError || !(error instanceof Error)) return error
   const status = statusOf(error)
   const body = (error as { error?: unknown }).error
   if (status === undefined && body === undefined) {

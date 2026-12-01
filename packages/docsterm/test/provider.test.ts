@@ -483,6 +483,27 @@ describe('createAnthropicProvider', () => {
     expect([error.code, error.status, error.message]).toEqual(['http', undefined, 'Overloaded'])
   })
 
+  it('maps a cut-off SDK stream, an empty stream, an HTML 200 and a failed SDK import to localized codes', async () => {
+    const eventStream = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    const cut = sdkProvider(eventStream(sse(...STREAM_START)))
+    const chunks: string[] = []
+    const cutError = await rejection(cut.ai.explainError(explainInput, (chunk) => chunks.push(chunk)))
+    const empty = sdkProvider(eventStream(''))
+    const emptyError = await rejection(empty.ai.explainError(explainInput, () => undefined))
+    const portal = sdkProvider(() => new Response('<html><body>Sign in to the Wi-Fi</body></html>', { status: 200 }))
+    const portalError = await rejection(portal.ai.suggestCommand(suggestInput))
+    const missing = new TypeError('Failed to fetch dynamically imported module')
+    const brokenImport = createAnthropicProvider({ apiKey: 'sk-test', clientFactory: () => Promise.reject(missing) })
+    const importError = await rejection(brokenImport.suggestCommand(suggestInput))
+    expect(chunks).toEqual(['The flag '])
+    expect([cutError, emptyError, portalError, importError].map((error) => error.code)).toEqual([
+      'network',
+      'network',
+      'invalid',
+      'network',
+    ])
+  })
+
   it('uses the localized service error when the API sends no error message', async () => {
     const replies: Array<() => Response> = [
       () => new Response('', { status: 529 }),
