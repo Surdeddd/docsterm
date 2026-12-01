@@ -455,7 +455,7 @@ describe('createOpenAIProvider request shape', () => {
     const { ai, calls } = provider(
       {},
       () => chatResponse('{"command":"ls","explanation":""}'),
-      () => streamResponse([sse(delta('ok'))]),
+      () => streamResponse([sse(delta('ok')), 'data: [DONE]\n\n']),
     )
     await ai.suggestCommand(suggest)
     await ai.explainError(explain, () => undefined)
@@ -759,13 +759,17 @@ describe('createOpenAIProvider streaming', () => {
   })
 
   it('handles CRLF split between reads without dispatching early', async () => {
-    const { received, result } = await explain(`data: ${delta('one ')}\r`, `\n\r\ndata: ${delta('two')}\r\n\r\n`)
+    const { received, result } = await explain(
+      `data: ${delta('one ')}\r`,
+      `\n\r\ndata: ${delta('two')}\r\n\r\n`,
+      'data: [DONE]\r\n\r\n',
+    )
     expect(received).toEqual(['one ', 'two'])
     expect(result).toEqual({ text: 'one two' })
   })
 
   it('decodes multi-byte characters split across reads', async () => {
-    const bytes = new TextEncoder().encode(sse(delta('привет')))
+    const bytes = new TextEncoder().encode(`${sse(delta('привет'))}data: [DONE]\n\n`)
     const cut = bytes.findIndex((byte) => byte >= 0x80) + 1
     const { ai } = provider({}, () => byteStreamResponse([bytes.slice(0, cut), bytes.slice(cut)]))
     const received: string[] = []
@@ -829,6 +833,25 @@ describe('createOpenAIProvider streaming', () => {
     expect((result as { error: AIProviderError }).error.code).toBe('truncated')
   })
 
+  it('reports a stream that closes without finish_reason or [DONE] as cut off', async () => {
+    const { received, result } = await explain(sse(delta('The flag --force '), delta('is unkn')))
+    expect(received).toEqual(['The flag --force ', 'is unkn'])
+    expect(outcome((result as { error: AIProviderError }).error)).toEqual({
+      code: 'network',
+      status: undefined,
+      message: 'the stream ended before the answer was complete',
+    })
+    const finished = await explain(sse(delta('The flag '), delta('is unknown', 'stop')))
+    expect(finished.result).toEqual({ text: 'The flag is unknown' })
+  })
+
+  it('ignores events after [DONE]', async () => {
+    const { received, result } = await explain(sse(delta('one ')), 'data: [DONE]\n\n', sse(delta('two')))
+    expect(received).toEqual(['one '])
+    expect(result).toEqual({ text: 'one ' })
+    expect(extractStreamDeltas(`${sse(delta('one '))}data: [DONE]\n\n${sse(delta('two'))}`)).toEqual(['one '])
+  })
+
   it('reports an empty stream as an empty answer', async () => {
     const { result } = await explain('data: [DONE]\n\n')
     expect((result as { error: AIProviderError }).error.code).toBe('empty')
@@ -842,7 +865,10 @@ describe('createOpenAIProvider streaming', () => {
   })
 
   it('reads streamed array deltas', async () => {
-    const { received, result } = await explain(sse(delta([{ type: 'text', text: 'array ' }]), delta([{ type: 'text', text: 'delta' }])))
+    const { received, result } = await explain(
+      sse(delta([{ type: 'text', text: 'array ' }]), delta([{ type: 'text', text: 'delta' }])),
+      'data: [DONE]\n\n',
+    )
     expect(received).toEqual(['array ', 'delta'])
     expect(result).toEqual({ text: 'array delta' })
   })
@@ -854,7 +880,7 @@ describe('createOpenAIProvider cancellation', () => {
     const { ai, calls } = provider(
       {},
       () => chatResponse('{"command":"ls","explanation":""}'),
-      () => streamResponse([sse(delta('ok'))]),
+      () => streamResponse([sse(delta('ok')), 'data: [DONE]\n\n']),
     )
     await ai.suggestCommand({ ...suggestInput, signal: controller.signal })
     await ai.explainError({ ...explainInput, signal: controller.signal }, () => undefined)

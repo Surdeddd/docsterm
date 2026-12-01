@@ -154,20 +154,24 @@ interface SseEvent {
   data: string
 }
 
+const DONE = Symbol('done')
+
 const payloadsOf = (data: string): unknown[] => {
   const whole = tryJson(data)
   if (whole !== NOT_JSON) return [whole]
   return data
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line !== '' && line !== '[DONE]')
-    .map(tryJson)
+    .filter((line) => line !== '')
+    .map((line) => (line === '[DONE]' ? DONE : tryJson(line)))
     .filter((payload) => payload !== NOT_JSON)
 }
 
 const collector = (fallback: string, onText?: (text: string) => void) => {
   let text = ''
   let finish: string | null = null
+  let streamed = false
+  let done = false
   const take = (payload: unknown): void => {
     const step = stepOf(payload, fallback)
     if (step.text !== '') {
@@ -179,16 +183,27 @@ const collector = (fallback: string, onText?: (text: string) => void) => {
   return {
     take,
     event(event: SseEvent): void {
+      if (done) return
+      streamed = true
       if (event.type === 'error') {
         const payload = tryJson(event.data)
         if (payload === NOT_JSON) throw upstreamError(event.data, fallback)
         throw upstreamError(isFields(payload) && payload.error !== undefined ? payload.error : payload, fallback)
       }
-      for (const payload of payloadsOf(event.data)) take(payload)
+      for (const payload of payloadsOf(event.data)) {
+        if (payload === DONE) {
+          done = true
+          return
+        }
+        take(payload)
+      }
     },
     result(): string {
       if (finish === 'length') throw new AIProviderError('truncated', 'the answer hit the token limit')
       if (finish === 'content_filter') throw new AIProviderError('refused', 'the answer was blocked by a content filter')
+      if (streamed && !done && finish === null) {
+        throw new AIProviderError('network', 'the stream ended before the answer was complete')
+      }
       if (text.trim() === '') throw new AIProviderError('empty', 'the model returned no text')
       return text
     },
