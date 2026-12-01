@@ -98,7 +98,7 @@ const traitsOf = (model: string): ModelTraits => {
     case 'mythos':
       return { effort: true, fallbacks: true }
     case 'fable':
-      return { effort: true, fallbacks: major === 5 && minor === 1 }
+      return { effort: true, fallbacks: major >= 5 }
     case 'opus':
       return { effort: since(4, 5), fallbacks: major === 5 }
     case 'sonnet':

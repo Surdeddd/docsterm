@@ -539,12 +539,14 @@ describe('createAnthropicProvider', () => {
       ['claude-opus-4-8', true, false],
       ['claude-sonnet-4-6', true, false],
       ['claude-sonnet-5', true, false],
-      ['claude-fable-5', true, false],
+      ['claude-fable-5', true, true],
       ['claude-sonnet-5-5', true, true],
       ['claude-opus-5', true, true],
       ['claude-opus-5-5', true, true],
       ['claude-fable-5-1', true, true],
+      ['claude-fable-5-2', true, true],
       ['claude-mythos-5-1', true, true],
+      ['claude-mythos-5-2', true, true],
       ['us.anthropic.claude-opus-4-5-20251101-v1:0', true, false],
     ]
     const seen: Array<[string, boolean, boolean]> = []

@@ -395,7 +395,7 @@ export const providers = [claude, openRouter, localModel, gateway]
 | `model` | `claude-opus-5-5` | Модель |
 | `maxTokens` | `8192` | Ограничение ответа |
 | `effort` | `'low'` для моделей с поддержкой effort, иначе не отправляется | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` или `false` |
-| `fallbacks` | включено для Fable 5.1, Mythos, Opus 5.x и Sonnet 5.5 | Запасные модели на стороне сервера (`fallbacks: 'default'` с бета-заголовком `server-side-fallback-2026-07-01`); Bedrock, Vertex AI и Foundry это отвергают, там передавайте `false` |
+| `fallbacks` | включено для Fable 5.x, Mythos, Opus 5.x и Sonnet 5.5 | Запасные модели на стороне сервера (`fallbacks: 'default'` с бета-заголовком `server-side-fallback-2026-07-01`); Bedrock, Vertex AI и Foundry это отвергают, там передавайте `false` |
 | `clientFactory` | клиент SDK в браузерном режиме | `(apiKey) => client` или промис клиента; настоящий экземпляр `Anthropic` подходит без приведения типов. Если ключ не задан, получает `undefined` и тогда не должен отправлять учётные данные |
 
 Модели с поддержкой effort: Opus 4.5 и новее, Sonnet 4.6 и новее, Haiku 5.5 и новее, Fable, Mythos. Подсказки запрашивают структурированный JSON, объяснения приходят потоком. Если API отвечает 400 и называет `effort`, формат ответа или `fallbacks`, провайдер один раз повторяет запрос без этого поля и помнит отказ до перезагрузки страницы. Если отброшен формат, промпт сам описывает нужный JSON. Запомненный отказ может скрыть ошибку настройки, например `effort: 'xhigh'` для модели без такого уровня.

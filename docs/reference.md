@@ -395,7 +395,7 @@ export const providers = [claude, openRouter, localModel, gateway]
 | `model` | `claude-opus-5-5` | Model |
 | `maxTokens` | `8192` | Output limit |
 | `effort` | `'low'` for models with effort support, otherwise not sent | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` or `false` |
-| `fallbacks` | on for Fable 5.1, Mythos, Opus 5.x and Sonnet 5.5 | Server-side fallback models (`fallbacks: 'default'` with the `server-side-fallback-2026-07-01` beta); Bedrock, Vertex AI and Foundry reject it, so pass `false` there |
+| `fallbacks` | on for Fable 5.x, Mythos, Opus 5.x and Sonnet 5.5 | Server-side fallback models (`fallbacks: 'default'` with the `server-side-fallback-2026-07-01` beta); Bedrock, Vertex AI and Foundry reject it, so pass `false` there |
 | `clientFactory` | the SDK client in browser mode | `(apiKey) => client` or a promise of one; a real `Anthropic` instance fits without a cast. It receives `undefined` when no key is configured and must then send no credentials |
 
 Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 and newer, Fable, Mythos. Suggestions request structured JSON output; explanations stream. If the API answers 400 and names `effort`, the output format or `fallbacks`, the provider retries once without that field and remembers the rejection until the page reloads. When the format is dropped, the prompt spells out the JSON shape instead. A remembered rejection can hide a mistake such as `effort: 'xhigh'` on a model without it.
