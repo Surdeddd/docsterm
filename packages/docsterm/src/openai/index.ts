@@ -15,6 +15,7 @@ import {
   NOT_JSON,
   parseSuggestionText,
   SUGGESTION_SCHEMA,
+  thoughtFilter,
   tryJson,
   type Fields,
 } from './suggestion.js'
@@ -176,16 +177,21 @@ const collector = (fallback: string, onText?: (text: string) => void) => {
   let finish: string | null = null
   let streamed = false
   let done = false
+  const thoughts = thoughtFilter()
+  const show = (part: string): void => {
+    if (part === '') return
+    text += part
+    onText?.(part)
+  }
   const take = (payload: unknown): void => {
     const step = stepOf(payload, fallback)
-    if (step.text !== '') {
-      text += step.text
-      onText?.(step.text)
-    }
+    if (step.text !== '') show(thoughts.push(step.text))
     if (step.finish) finish = step.finish
   }
+  const flush = (): void => show(thoughts.end())
   return {
     take,
+    flush,
     event(event: SseEvent): void {
       if (done) return
       streamed = true
@@ -203,6 +209,7 @@ const collector = (fallback: string, onText?: (text: string) => void) => {
       }
     },
     result(): string {
+      flush()
       if (finish === 'length') throw new AIProviderError('truncated', 'the answer hit the token limit')
       if (finish === 'content_filter') throw new AIProviderError('refused', 'the answer was blocked by a content filter')
       if (streamed && !done && finish === null) {
@@ -272,6 +279,7 @@ export function extractStreamDeltas(chunk: string): string[] {
   const parser = sseParser(collect.event)
   parser.push(chunk)
   parser.end()
+  collect.flush()
   return deltas
 }
 

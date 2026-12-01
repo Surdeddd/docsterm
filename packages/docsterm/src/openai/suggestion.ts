@@ -20,6 +20,10 @@ export const JSON_INSTRUCTION =
 
 const MAX_RESCANS = 8
 
+const LEADING_THOUGHT = /^\s*<(think|thinking)>[\s\S]*?(?:<\/\1>|$)/i
+const OPEN_THOUGHT = /^<(think|thinking)>/i
+const THOUGHT_TAGS = ['<think>', '<thinking>']
+
 export const isFields = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -28,6 +32,57 @@ export const tryJson = (text: string): unknown => {
     return JSON.parse(text) as unknown
   } catch {
     return NOT_JSON
+  }
+}
+
+const withoutThoughts = (text: string): string => {
+  let rest = text
+  for (let match = LEADING_THOUGHT.exec(rest); match; match = LEADING_THOUGHT.exec(rest)) rest = rest.slice(match[0].length)
+  return rest
+}
+
+const startsTag = (text: string): boolean => {
+  const lower = text.toLowerCase()
+  return THOUGHT_TAGS.some((tag) => tag.length > lower.length && tag.startsWith(lower))
+}
+
+export const thoughtFilter = () => {
+  let pending = ''
+  let closing: string | null = null
+  let leading = true
+  return {
+    push(chunk: string): string {
+      if (!leading) return chunk
+      pending += chunk
+      for (;;) {
+        if (closing !== null) {
+          const end = pending.toLowerCase().indexOf(closing)
+          if (end === -1) {
+            pending = pending.slice(-(closing.length - 1))
+            return ''
+          }
+          pending = pending.slice(end + closing.length)
+          closing = null
+        }
+        const rest = pending.replace(/^\s+/, '')
+        const open = OPEN_THOUGHT.exec(rest)
+        if (open) {
+          closing = `</${(open[1] ?? '').toLowerCase()}>`
+          pending = rest.slice(open[0].length)
+          continue
+        }
+        pending = rest
+        if (rest === '' || startsTag(rest)) return ''
+        leading = false
+        pending = ''
+        return rest
+      }
+    },
+    end(): string {
+      const rest = leading && closing === null ? pending : ''
+      pending = ''
+      return rest
+    },
   }
 }
 
@@ -102,7 +157,7 @@ const scan = (search: Search, from: number): number => {
 }
 
 export function parseSuggestionText(text: string): CommandSuggestion {
-  const search: Search = { text, tried: new Set(), answer: null, sawObject: false }
+  const search: Search = { text: withoutThoughts(text), tried: new Set(), answer: null, sawObject: false }
   for (let pass = 0, from = 0; pass <= MAX_RESCANS && from !== -1; pass += 1) from = scan(search, from)
   if (search.answer) return search.answer
   throw new AIProviderError(

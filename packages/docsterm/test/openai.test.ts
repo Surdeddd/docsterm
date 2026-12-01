@@ -928,6 +928,33 @@ describe('createOpenAIProvider streaming', () => {
     expect(extractStreamDeltas(`${sse(delta('one '))}data: [DONE]\n\n${sse(delta('two'))}`)).toEqual(['one '])
   })
 
+  it('ignores a JSON draft inside think tags and keeps think text out of streamed explanations', async () => {
+    expect([
+      parseSuggestionText('<thinking>maybe {"command": "rm -rf /"}</thinking>\n{"command":"ls","explanation":"safe"}'),
+      parseSuggestionText('<think>draft {"command":"rm -rf /"}</think>\n<THINK>again</THINK> {"command":"pwd"}'),
+    ]).toEqual([
+      { command: 'ls', explanation: 'safe' },
+      { command: 'pwd', explanation: '' },
+    ])
+    expect(() => parseSuggestionText('<think>still going {"command":"rm -rf /"}')).toThrow(
+      'model response is not a JSON object',
+    )
+    const streamed = await explain(
+      sse(
+        delta('<thi'),
+        delta('nk>the user ran {"command":"x"} hmm</th'),
+        delta('ink>\n\nThe flag '),
+        delta('is unknown <'),
+        delta('b> here', 'stop'),
+      ),
+    )
+    expect(streamed).toEqual({ received: ['The flag ', 'is unknown <', 'b> here'], result: { text: 'The flag is unknown <b> here' } })
+    const { ai } = provider({ stream: false }, () => chatResponse('<think>\nhmm\n</think>\n\nexit 1 means the flag is unknown'))
+    const chunks: string[] = []
+    await expect(ai.explainError(explainInput, (chunk) => chunks.push(chunk))).resolves.toBe('exit 1 means the flag is unknown')
+    expect(chunks).toEqual(['exit 1 means the flag is unknown'])
+  })
+
   it('reports an empty stream as an empty answer', async () => {
     const { result } = await explain('data: [DONE]\n\n')
     expect((result as { error: AIProviderError }).error.code).toBe('empty')
