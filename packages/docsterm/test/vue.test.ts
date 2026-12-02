@@ -446,7 +446,8 @@ describe('DocsTerminal vue component', () => {
     await nextTick()
     const calls = instances[0]?.calls ?? []
     expect(calls).toStrictEqual([['setOptions', { ai: other }]])
-    expect((calls[0]?.[1] as { ai: AIProvider }).ai).toBe(other)
+    const patch = calls[0]?.[1] as { ai?: AIProvider } | undefined
+    expect(patch?.ai).toBe(other)
   })
 
   it('labels the terminal, not the host div, with aria-label', async () => {
