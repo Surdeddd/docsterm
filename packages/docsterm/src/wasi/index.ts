@@ -93,6 +93,15 @@ const download = async (url: string, messages: Messages): Promise<WebAssembly.Mo
   return compileBytes(new Uint8Array(body), url, messages)
 }
 
+const WASI_MODULES = ['wasi_snapshot_preview1', 'wasi_unstable']
+
+const importProblem = (module: WebAssembly.Module, messages: Messages): string | null => {
+  const foreign = WebAssembly.Module.imports(module).find(
+    (entry) => !WASI_MODULES.includes(entry.module) || entry.kind !== 'function',
+  )
+  return foreign ? formatMessage(messages.wasiForeignImport, { name: `${foreign.module}.${foreign.name}` }) : null
+}
+
 const isCommand = (module: WebAssembly.Module) => {
   const exports = WebAssembly.Module.exports(module)
   const has = (name: string, kind: string) => exports.some((entry) => entry.name === name && entry.kind === kind)
@@ -169,6 +178,8 @@ export function createWasiBackend(options: WasiBackendOptions): SimpleBackend {
     if (options.bytes !== undefined) module = await compileBytes(bytesOf(options.bytes), 'options.bytes', messages)
     else if (options.url !== undefined) module = await download(options.url, messages)
     else throw new Error(messages.wasiNoModule)
+    const problem = importProblem(module, messages)
+    if (problem !== null) throw new Error(problem)
     if (!isCommand(module)) throw new Error(messages.wasiNotCommand)
     return module
   }

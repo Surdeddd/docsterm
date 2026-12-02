@@ -223,7 +223,7 @@ The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdo
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `url`, `bytes`, `instantiate` | — | Where the module comes from (one is required). `url` is downloaded and compiled once at start; an HTTP error or an HTML page fails the start (`cannot download …: HTTP 404`, `not a WebAssembly module: …`) |
+| `url`, `bytes`, `instantiate` | — | Where the module comes from (one is required). `url` is downloaded and compiled once at start; an HTTP error or an HTML page fails the start (`cannot download …: HTTP 404`, `not a WebAssembly module: …`), and so does a module that imports anything but WASI preview1 functions (`the module imports env.print, which a WASI preview1 host does not provide`, typical of Emscripten or wasm-bindgen output) |
 | `program` | `main` | The command name readers type |
 | `args` | `[]` | Arguments inserted before the reader's |
 | `env` | `{}` | Environment variables |

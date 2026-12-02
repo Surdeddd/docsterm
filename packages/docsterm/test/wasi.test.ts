@@ -852,6 +852,17 @@ describe('createWasiBackend module loading', () => {
     await expect(streamed.init(quietHost())).rejects.toThrowError(/^cannot compile \/broken\.wasm: \S/)
   })
 
+  it('fails at init when the module imports env functions', async () => {
+    const emscripten = wasmModule({ imports: [['env', 'print', TAKES_I32]], funcs: [[...op.i32(1), ...op.call(0)]] })
+    const backend = createWasiBackend({ bytes: emscripten, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^the module imports env\.print, which a WASI preview1 host does not provide$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^модуль импортирует env\.print, а хост WASI preview1 такого не даёт$/,
+    )
+  })
+
   it('fails at init when the module is not a WASI command', async () => {
     const reactor = wasmCommand({ imports: [], body: [], start: false })
     const backend = createWasiBackend({ bytes: reactor, program: 'lib', worker: false })

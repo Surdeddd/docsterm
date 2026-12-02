@@ -56,6 +56,7 @@ export interface Messages {
   wasiNoWorker: string
   wasiWorkerFailed: string
   wasiTrap: string
+  wasiForeignImport: string
   shellBuiltins: string
   shellPageCommands: string
   shellDescription: string
@@ -166,6 +167,7 @@ const en: Messages = {
   wasiNoWorker: 'WebAssembly programs need a Web Worker, and this environment has none',
   wasiWorkerFailed: 'the WebAssembly worker could not start',
   wasiTrap: 'program aborted (wasm trap: {detail})',
+  wasiForeignImport: 'the module imports {name}, which a WASI preview1 host does not provide',
   shellBuiltins: 'shell builtins: {names}',
   shellPageCommands: 'page commands: {names}',
   shellDescription:
@@ -281,6 +283,7 @@ const ru: Messages = {
   wasiNoWorker: 'программам WebAssembly нужен Web Worker, а в этой среде его нет',
   wasiWorkerFailed: 'WebAssembly-воркер не смог запуститься',
   wasiTrap: 'программа аварийно завершилась (wasm trap: {detail})',
+  wasiForeignImport: 'модуль импортирует {name}, а хост WASI preview1 такого не даёт',
   shellBuiltins: 'встроенные команды оболочки: {names}',
   shellPageCommands: 'команды страницы: {names}',
   shellDescription:
