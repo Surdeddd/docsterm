@@ -178,7 +178,7 @@ What Ctrl+C does depends on cross-origin isolation, that is, whether the page is
 | `await`, asyncio tasks | `KeyboardInterrupt`, variables kept | cancelled in place, variables kept |
 | `time.sleep()` | `KeyboardInterrupt`, variables kept | interrupted in place where the browser supports JSPI (Chromium); elsewhere it restarts like a busy loop |
 
-If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime restarts and prints `runtime restarted, variables were reset`. A bare `run_sync(promise)` cannot be cancelled and always ends this way. Output printed by background tasks of an earlier command appears in whichever command runs at the time, and a partial line printed between commands appears at the end of the next one.
+If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime restarts and prints `runtime restarted, variables were reset along with installed packages and files`. A bare `run_sync(promise)` cannot be cancelled and always ends this way. Output printed by background tasks of an earlier command appears in whichever command runs at the time, and a partial line printed between commands appears at the end of the next one.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

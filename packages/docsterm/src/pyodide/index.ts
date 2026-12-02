@@ -145,7 +145,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
     if (session !== stale) return
     stale.close(130)
     session = open()
-    if (host) host.write(`${getMessages(lastLocale ?? host.locale ?? 'en').runtimeRestarted}\n`)
+    if (host) host.write(`${getMessages(lastLocale ?? host.locale ?? 'en').pyodideRestarted}\n`)
   }
 
   const crash = (stale: WorkerSession, reason: string, status: number | null): void => {

@@ -103,6 +103,7 @@ export interface Messages {
   pyodideCrashed: string
   pyodidePipIgnored: string
   pyodideInitTimedOut: string
+  pyodideRestarted: string
 }
 
 const en: Messages = {
@@ -216,6 +217,7 @@ const en: Messages = {
   pyodideCrashed: 'Python runtime crashed: {reason}',
   pyodidePipIgnored: 'pip: {option} has no effect in the browser, ignored',
   pyodideInitTimedOut: 'the Python runtime did not start within {seconds} s',
+  pyodideRestarted: 'runtime restarted, variables were reset along with installed packages and files',
 }
 
 const ru: Messages = {
@@ -329,6 +331,7 @@ const ru: Messages = {
   pyodideCrashed: 'среда Python аварийно завершилась: {reason}',
   pyodidePipIgnored: 'pip: {option} в браузере ни на что не влияет, пропущен',
   pyodideInitTimedOut: 'среда Python не запустилась за {seconds} с',
+  pyodideRestarted: 'среда перезапущена, переменные сброшены вместе с установленными пакетами и файлами',
 }
 
 const catalogs: Record<Locale, Messages> = { en, ru }
