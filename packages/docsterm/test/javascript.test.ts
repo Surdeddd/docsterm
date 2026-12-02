@@ -346,6 +346,42 @@ describe('createJavaScriptBackend protocol', () => {
     expect(hostWrites).toEqual([])
   })
 
+  it('announces the restart once before a command sent after Ctrl+C dropped a timed-out command [P-2]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const events: string[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker(
+          workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'),
+        )
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init({
+      write: (text) => {
+        hostWrites.push(text)
+        events.push(`notice ${hostWrites.length}`)
+      },
+    })
+    const { controller, context } = session()
+    const stuck = backend.run('await null; while (true) {}', context)
+    await until(() => workers[0]?.received.some((message) => message.type === 'cancel') === true)
+    controller.abort()
+    const during = backend.run('1 + 1').then((result) => {
+      events.push(`result ${result.output}`)
+      return result
+    })
+    await expect(stuck).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    await delay(0)
+    expect(events).toEqual(['notice 1', 'result 2'])
+    expect(hostWrites).toEqual([`${RESTARTED}\n`])
+    expect(workers).toHaveLength(2)
+  })
+
   it('runs a command sent during the grace of an answered cancel on the same runtime [Fix round 4]', async () => {
     const workers: FakeWorker[] = []
     const hostWrites: string[] = []

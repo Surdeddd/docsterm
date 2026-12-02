@@ -435,7 +435,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       const locale = localeOf(run.context)
       finish(run, { output: run.logs.concat(timedOutText(locale), notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
       interruptQueued(queued, notice)
-      pump()
+      if (run.context?.signal.aborted === true) announce(notice(localeOf()), pump)
+      else pump()
       return
     }
     finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
