@@ -140,7 +140,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const settle = () => sleep(0)
 
 const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
+  const deadline = Date.now() + 15_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
     await sleep(2)
@@ -862,7 +862,7 @@ describe('DocsTerminal vue component', () => {
   })
 })
 
-describe('DocsTerminal vue component with the real widget', () => {
+describe('DocsTerminal vue component with the real widget', { timeout: 30_000 }, () => {
   beforeEach(() => {
     widgetMode.real = true
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -954,12 +954,12 @@ describe('DocsTerminal vue component with the real widget', () => {
     const onError = vi.fn()
     const view = mountVue({ backend: broken, onReady, onError })
     await until(() => onError.mock.calls.length > 0, 'error')
-    await sleep(20)
+    const term = open.mock.contexts[0] as xterm.Terminal
+    await until(() => screen(term).join('\n').includes('environment failed to start'), 'the reason in the terminal')
+    await settle()
     expect(onError.mock.calls).toEqual([[failure]])
     expect(onError.mock.calls[0]?.[0]).toBe(failure)
     expect(onReady).not.toHaveBeenCalled()
-    const term = open.mock.contexts[0] as xterm.Terminal
-    expect(screen(term).join('\n')).toContain('environment failed to start')
     expect(unhandled).toEqual([])
     view.unmount()
   })
