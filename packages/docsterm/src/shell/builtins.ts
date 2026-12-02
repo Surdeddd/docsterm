@@ -2140,15 +2140,17 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
 
 type FindTest = (entry: WalkEntry) => boolean
 
-type FindStep = FindTest | { print: true; result: boolean }
-
 interface FindPlan {
   roots: string[]
-  alternatives: FindStep[][]
+  expression: FindTest
   minDepth: number
   maxDepth: number
   prints: boolean
 }
+
+class FindSyntaxError extends Error {}
+
+const FIND_BINARY = new Set(['-o', '-or', '-a', '-and'])
 
 const FIND_VALUES = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-maxdepth', '-mindepth'])
 const FIND_TYPES = new Set(['b', 'c', 'd', 'p', 'f', 'l', 's', 'D'])
@@ -2172,77 +2174,115 @@ const findTest = (ctx: CommandContext, token: string, value: string): FindTest |
   return (entry) => matcher !== null && matcher.test(byName ? displayBase(entry.display) : entry.display)
 }
 
-const parseFind = (ctx: CommandContext, args: readonly string[]): FindPlan | string => {
+const parseFind = (ctx: CommandContext, args: readonly string[], print: (entry: WalkEntry) => void): FindPlan | string => {
   let index = 0
   const roots: string[] = []
-  while (index < args.length && !(args[index] as string).startsWith('-') && args[index] !== '!' && args[index] !== '(') {
+  while (index < args.length && !(args[index] as string).startsWith('-') && !['!', '(', ')'].includes(args[index] as string)) {
     roots.push(args[index] as string)
     index += 1
   }
   const plan: FindPlan = {
     roots: roots.length > 0 ? roots : ['.'],
-    alternatives: [[]],
+    expression: () => true,
     minDepth: 0,
     maxDepth: Infinity,
     prints: false,
   }
-  let negate = false
-  while (index < args.length) {
+  const fail = (message: string): never => {
+    throw new FindSyntaxError(message)
+  }
+  const expectMore = (operator: string): void => {
+    if (index >= args.length || args[index] === ')') fail(`find: expected an expression after '${operator}'`)
+  }
+  const primary = (): FindTest => {
     const token = args[index] as string
     index += 1
-    if (token === '!' || token === '-not') {
-      negate = !negate
-      continue
+    if (token === '(') {
+      if (args[index] === ')') fail('find: invalid expression; empty parentheses are not allowed.')
+      const inner = either()
+      if (args[index] !== ')') fail("find: invalid expression; I was expecting to find a ')' somewhere but did not see one.")
+      index += 1
+      return inner
     }
-    if (token === '-a' || token === '-and') continue
+    if (token === ')') fail("find: you have too many ')'")
+    if (FIND_BINARY.has(token)) {
+      fail(`find: invalid expression; you have used a binary operator '${token}' with nothing before it.`)
+    }
     if (token === '-print') {
-      plan.alternatives[plan.alternatives.length - 1]?.push({ print: true, result: !negate })
       plan.prints = true
-      negate = false
-      continue
+      return (entry) => {
+        print(entry)
+        return true
+      }
     }
-    if (token === '-o' || token === '-or') {
-      plan.alternatives.push([])
-      continue
-    }
-    if (!FIND_VALUES.has(token) && token !== '-empty') return `find: unknown predicate '${token}'`
+    if (!FIND_VALUES.has(token) && token !== '-empty') fail(`find: unknown predicate '${token}'`)
     let value = ''
     if (FIND_VALUES.has(token)) {
-      const next = args[index]
-      if (next === undefined) return `find: missing argument to '${token}'`
-      value = next
+      if (index >= args.length) fail(`find: missing argument to '${token}'`)
+      value = args[index] as string
       index += 1
     }
     if (token === '-maxdepth' || token === '-mindepth') {
-      if (!/^\d+$/.test(value)) return `find: Expected a positive decimal integer argument to ${token}, but got '${value}'`
+      if (!/^\d+$/.test(value)) fail(`find: Expected a positive decimal integer argument to ${token}, but got '${value}'`)
       if (token === '-maxdepth') plan.maxDepth = Number(value)
       else plan.minDepth = Number(value)
-      continue
+      return () => true
     }
     const test = findTest(ctx, token, value)
-    if (typeof test === 'string') return test
-    const negated = negate
-    negate = false
-    plan.alternatives[plan.alternatives.length - 1]?.push(negated ? (entry) => !test(entry) : test)
+    return typeof test === 'string' ? fail(test) : test
+  }
+  const negation = (): FindTest => {
+    const token = args[index] as string
+    if (token !== '!' && token !== '-not') return primary()
+    index += 1
+    expectMore(token)
+    const inner = negation()
+    return (entry) => !inner(entry)
+  }
+  const both = (): FindTest => {
+    let left = negation()
+    for (;;) {
+      const token = args[index]
+      if (token === undefined || token === ')' || token === '-o' || token === '-or') return left
+      if (token === '-a' || token === '-and') {
+        index += 1
+        expectMore(token)
+      }
+      const first = left
+      const second = negation()
+      left = (entry) => first(entry) && second(entry)
+    }
+  }
+  const either = (): FindTest => {
+    let left = both()
+    while (args[index] === '-o' || args[index] === '-or') {
+      index += 1
+      expectMore(args[index - 1] as string)
+      const first = left
+      const second = both()
+      left = (entry) => first(entry) || second(entry)
+    }
+    return left
+  }
+  try {
+    if (index < args.length) plan.expression = either()
+    if (index < args.length) fail("find: you have too many ')'")
+  } catch (error) {
+    if (error instanceof FindSyntaxError) return error.message
+    throw error
   }
   return plan
 }
 
 const find: ShellCommand = (ctx) => {
   const io = new Streams(ctx)
-  const plan = parseFind(ctx, ctx.argv.slice(1))
+  const plan = parseFind(ctx, ctx.argv.slice(1), (entry) => io.out(`${entry.display}\n`))
   if (typeof plan === 'string') {
     io.err(`${plan}\n`)
     return io.result()
   }
-  const passes = (group: readonly FindStep[], entry: WalkEntry): boolean =>
-    group.every((step) => {
-      if (typeof step === 'function') return step(entry)
-      io.out(`${entry.display}\n`)
-      return step.result
-    })
   const evaluate = (entry: WalkEntry): void => {
-    if (plan.alternatives.some((group) => passes(group, entry)) && !plan.prints) io.out(`${entry.display}\n`)
+    if (plan.expression(entry) && !plan.prints) io.out(`${entry.display}\n`)
   }
   for (const root of plan.roots) {
     const located = locate(ctx, root)

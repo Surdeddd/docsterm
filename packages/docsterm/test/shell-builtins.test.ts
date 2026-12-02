@@ -951,6 +951,30 @@ describe('find [sb-11]', () => {
     expect(await sb.sh('find . -bogus')).toEqual(failed("find: unknown predicate '-bogus'\n"))
     expect(await sb.sh('find . -name')).toEqual(failed("find: missing argument to '-name'\n"))
   })
+
+  it('find rejects a dangling -o [SB-34]', async () => {
+    const nothingBefore = (operator: string): string =>
+      `find: invalid expression; you have used a binary operator '${operator}' with nothing before it.\n`
+    expect(await sb.sh('find src -o -name x')).toEqual(failed(nothingBefore('-o')))
+    expect(await sb.sh('find src -and -name x')).toEqual(failed(nothingBefore('-and')))
+    expect(await sb.sh('find src -name x -o')).toEqual(failed("find: expected an expression after '-o'\n"))
+    expect(await sb.sh('find src -name x -a')).toEqual(failed("find: expected an expression after '-a'\n"))
+    expect(await sb.sh('find src !')).toEqual(failed("find: expected an expression after '!'\n"))
+  })
+
+  it('find groups alternatives with \\( \\) [SB-35]', async () => {
+    expect(await sb.sh("find . '(' -name '*.md' -o -name 'c*' ')' -print")).toEqual(ok('./README.md\n./src/config.ts\n'))
+    expect(await sb.sh("find . -name '*.md' -o -name 'c*' -print")).toEqual(ok('./src/config.ts\n'))
+    expect(await sb.sh("find . ! '(' -type d -o -name '*.ts' ')'")).toEqual(
+      ok('./README.md\n./access.log\n./nums.txt\n./regions.csv\n'),
+    )
+    expect(await sb.sh("find . '(' '(' -name src ')' ')' -a -type d")).toEqual(ok('./src\n'))
+    expect(await sb.sh("find src '(' ')'")).toEqual(failed('find: invalid expression; empty parentheses are not allowed.\n'))
+    expect(await sb.sh("find src '(' -name x")).toEqual(
+      failed("find: invalid expression; I was expecting to find a ')' somewhere but did not see one.\n"),
+    )
+    expect(await sb.sh("find src -name x ')'")).toEqual(failed("find: you have too many ')'\n"))
+  })
 })
 
 describe('cp and mv [sb-4, sb-5, sb-7, sb-19, shell-cp-mv-multi, shell-mv-same-path, shell-cp-mv-directories]', () => {
