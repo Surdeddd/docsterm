@@ -4,6 +4,7 @@
     "noEmit": true,
     "rootDir": ".",
     "jsx": "react-jsx",
+    "experimentalDecorators": true,
     "module": "nodenext",
     "moduleResolution": "nodenext"
   },
