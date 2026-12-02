@@ -1,6 +1,16 @@
 type Closer = 'fi' | 'done' | 'esac' | '}' | ')' | '$)'
 
-type Position = 'command' | 'argument' | 'for-name' | 'for-in' | 'for-list' | 'case-word' | 'case-in'
+type Position =
+  | 'command'
+  | 'argument'
+  | 'for-name'
+  | 'for-in'
+  | 'for-list'
+  | 'case-word'
+  | 'case-in'
+  | 'pattern'
+  | 'pattern-next'
+  | 'pattern-end'
 
 interface Heredoc {
   delimiter: string
@@ -52,18 +62,26 @@ export function isShellComplete(source: string): boolean {
   }
 
   const reserved = (value: string): void => {
-    if (inCase()) {
-      if (position === 'case-word') position = 'case-in'
-      else if (position === 'case-in') {
-        if (value === 'in') position = 'command'
-        else unsure = true
-      } else if (position === 'command' && value === 'esac') {
-        blocks.pop()
-        position = 'argument'
-      } else if (position === 'command' && value === 'case') {
-        blocks.push('esac')
-        position = 'case-word'
-      } else position = 'argument'
+    if (position === 'case-word') {
+      position = 'case-in'
+      return
+    }
+    if (position === 'case-in') {
+      if (value === 'in') position = 'pattern'
+      else unsure = true
+      return
+    }
+    if (position === 'pattern' && value === 'esac') {
+      close('esac')
+      position = 'argument'
+      return
+    }
+    if (position === 'pattern' || position === 'pattern-next') {
+      position = 'pattern-end'
+      return
+    }
+    if (position === 'pattern-end') {
+      unsure = true
       return
     }
     if (position === 'for-name') {
@@ -105,11 +123,9 @@ export function isShellComplete(source: string): boolean {
       case 'fi':
       case 'done':
       case '}':
+      case 'esac':
         close(value)
         position = 'argument'
-        return
-      case 'esac':
-        unsure = true
         return
       default:
         position = 'argument'
@@ -130,7 +146,8 @@ export function isShellComplete(source: string): boolean {
   }
 
   const lineBreak = (): void => {
-    if (position !== 'case-word' && position !== 'case-in') position = 'command'
+    if (position === 'pattern-next' || position === 'pattern-end') unsure = true
+    else if (position !== 'case-word' && position !== 'case-in' && position !== 'pattern') position = 'command'
   }
 
   const startWord = (quoted: boolean): void => {
@@ -198,6 +215,11 @@ export function isShellComplete(source: string): boolean {
 
   const operator = (char: string): void => {
     const next = text[index + 1]
+    if (char === '|' && next !== '|' && position === 'pattern-end') {
+      index += 1
+      position = 'pattern-next'
+      return
+    }
     if (char === '|' || char === '&') {
       const doubled = next === char
       dangling = char === '|' || doubled
@@ -207,13 +229,15 @@ export function isShellComplete(source: string): boolean {
     }
     if (char === ';') {
       dangling = false
-      index += next === ';' ? 2 : 1
-      position = 'command'
+      const doubled = next === ';'
+      index += doubled ? 2 : 1
+      position = doubled && inCase() ? 'pattern' : 'command'
       return
     }
     if (char === '(' || char === ')') {
       index += 1
-      if (inCase()) position = 'command'
+      if (char === '(' && position === 'pattern') position = 'pattern-next'
+      else if (char === ')' && position === 'pattern-end') position = 'command'
       else if (char === ')' && blocks.at(-1) === '$)') leaveSubstitution()
       else if (char === ')') {
         close(')')

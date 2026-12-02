@@ -107,6 +107,27 @@ describe('isShellComplete', () => {
     expect(verdicts(rows)).toEqual(rows)
   })
 
+  it('tracks compound commands inside case arms and reads pattern words as patterns', () => {
+    const rows: Array<[string, boolean]> = [
+      ['case $x in\n  a) if true; then case $y in\n       b) echo;;\n     esac', false],
+      ['case $x in\n  a) if true; then case $y in\n       b) echo;;\n     esac\n   fi;;', false],
+      ['case $x in\n  a) if true; then case $y in\n       b) echo;;\n     esac\n   fi;;\nesac', true],
+      ['case $x in\n  a) for i in 1 2; do case $i in\n       1) echo one;;\n     esac\n   done;;\nesac', true],
+      ['case $x in\n  a) if false; then :; else case $y in\n       b) echo;;\n     esac\n   fi;;\nesac', true],
+      ['case $x in\na) { case $y in b) echo;; esac', false],
+      ['case $x in\na) { case $y in b) echo;; esac; };;', false],
+      ['case $x in\na) { case $y in b) echo;; esac; };;\nesac', true],
+      ['case $x in\na) ! case $y in b) false;; esac', false],
+      ['case $x in\na) ! case $y in b) false;; esac;;\nesac', true],
+      ['case $x in case) echo;; esac', true],
+      ['case $x in a|esac) echo;;', false],
+      ['case $x in a|esac) echo;; esac', true],
+      ['case $x in (esac) echo;; esac', true],
+      ['case $x in\na) echo one\nesac', true],
+    ]
+    expect(verdicts(rows)).toEqual(rows)
+  })
+
   it('waits for every here-document to reach its delimiter line', () => {
     const rows: Array<[string, boolean]> = [
       ['cat <<EOF', false],
