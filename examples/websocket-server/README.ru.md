@@ -10,7 +10,7 @@
 
 ## Быстрый старт
 
-Нужны Node.js 22 или новее, Docker и образ с POSIX `sh`, `stty` и `dd` (подходят образы Alpine, BusyBox и Debian).
+Нужны Node.js 22 или новее, Docker и образ с POSIX `sh` и `stty`, который понимает `rows` и `cols`; ещё сервер вызывает `printf` и `kill`, которые встроены в dash, BusyBox ash и bash (подходят образы Alpine, BusyBox и Debian).
 
 ```sh
 pnpm install            # из корня репозитория (пример — пакет рабочего пространства)
