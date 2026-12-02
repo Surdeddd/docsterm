@@ -89,6 +89,18 @@ globalThis.XMLHttpRequest.prototype.open = function (method, url) {
 }
 `
 
+const PAGE_LIKE_CONSTRUCTORS = `
+for (const name of ['EventSource', 'WebSocket', 'Worker']) {
+  globalThis[name] = class {
+    constructor(url, options) {
+      this.url = String(url)
+      this.options = options
+    }
+  }
+}
+globalThis.location = { href: 'blob:https://docs.example/4f1c', toString() { return this.href } }
+`
+
 const CSP_WITHOUT_UNSAFE_EVAL = `
 globalThis.eval = () => {
   throw new EvalError('Evaluating a string as JavaScript violates the Content Security Policy')
@@ -1208,6 +1220,27 @@ describe('page integration', () => {
       output: "[ 'https://docs.example/lib.js' ]",
       exitCode: 0,
     })
+  })
+
+  it('EventSource, WebSocket and Worker resolve relative URLs against the page, and so does new URL based on location [JS-16]', async () => {
+    const { backend } = await start({ prelude: PAGE_LIKE_CONSTRUCTORS })
+    const cases: Array<[string, string]> = [
+      ["new EventSource('/events').url", "'https://docs.example/events'"],
+      ["new WebSocket('/ws').url", "'wss://docs.example/ws'"],
+      ["new WebSocket('ws/live').url", "'wss://docs.example/guide/ws/live'"],
+      ["new WebSocket('wss://other.example/socket').url", "'wss://other.example/socket'"],
+      ["new Worker('./sub.js', { type: 'module' }).url", "'https://docs.example/guide/sub.js'"],
+      ["new Worker('./sub.js', { type: 'module' }).options.type", "'module'"],
+      ["new URL('./data.json', location.href).href", "'https://docs.example/guide/data.json'"],
+      ["new URL('./data.json', location).href", "'https://docs.example/guide/data.json'"],
+      ["URL.canParse('./data.json', location.href)", 'true'],
+      ["new URL('./x', 'https://other.example/a/').href", "'https://other.example/a/x'"],
+      ["[new WebSocket('/ws') instanceof WebSocket, new EventSource('/e') instanceof EventSource]", '[ true, true ]'],
+      ['location.href', "'blob:https://docs.example/4f1c'"],
+    ]
+    for (const [source, output] of cases) {
+      expect(await backend.run(source), source).toEqual({ output, exitCode: 0 })
+    }
   })
 
   it('lets fetch reject a URL it cannot parse, as the real fetch does [js-9]', async () => {

@@ -171,7 +171,7 @@ const en: Messages = {
     'the global "{name}" cannot be passed to the worker: only cloneable data is allowed (no functions or DOM objects)',
   jsInitTimedOut: 'the JavaScript worker did not start within {seconds} s',
   jsReplDescription:
-    'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, top-level await works, declarations persist between commands. console.log, table, dir, count, time and group print to the terminal. No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in fetch, Request, XMLHttpRequest, importScripts and new URL; import() needs an absolute URL.',
+    'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, top-level await works, declarations persist between commands. console.log, table, dir, count, time and group print to the terminal. No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket and Worker; import() needs an absolute URL.',
   jsParserFailed: 'cannot load the JavaScript parser',
   aiDoesNotFit: 'the suggested command does not fit on the screen; ask for a shorter one.',
   noOutputTimeout: 'no output for {seconds} s, command cancelled',
@@ -281,7 +281,7 @@ const ru: Messages = {
     'глобальную переменную "{name}" нельзя передать в воркер: допустимы только клонируемые данные (без функций и DOM-объектов)',
   jsInitTimedOut: 'JavaScript-воркер не запустился за {seconds} с',
   jsReplDescription:
-    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts и new URL; import() нужен абсолютный URL.',
+    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() нужен абсолютный URL.',
   jsParserFailed: 'не удалось загрузить парсер JavaScript',
   aiDoesNotFit: 'предложенная команда не помещается на экране; попроси команду покороче.',
   noOutputTimeout: 'нет вывода {seconds} с, команда отменена',

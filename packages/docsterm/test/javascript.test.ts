@@ -877,7 +877,7 @@ describe('REPL metadata', () => {
       'top-level await works, declarations persist between commands. ' +
       'console.log, table, dir, count, time and group print to the terminal. ' +
       'No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in ' +
-      'fetch, Request, XMLHttpRequest, importScripts and new URL; import() needs an absolute URL.'
+      'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket and Worker; import() needs an absolute URL.'
     expect(createJavaScriptBackend({ createWorker: () => new FakeWorker() }).describe?.()).toBe(
       `${base} A command that runs longer than 10 s is stopped; a busy loop also restarts the runtime, losing all variables.`,
     )
@@ -917,7 +917,7 @@ describe('REPL metadata', () => {
         'await работает на верхнем уровне, объявления живут между командами. ' +
         'console.log, table, dir, count, time и group выводят в терминал. ' +
         'DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в ' +
-        'fetch, Request, XMLHttpRequest, importScripts и new URL; import() нужен абсолютный URL. ' +
+        'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() нужен абсолютный URL. ' +
         'Команда дольше 5 с прерывается; цикл без await перезапускает среду без переменных.',
     )
     backend.dispose()

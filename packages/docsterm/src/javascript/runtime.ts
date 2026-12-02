@@ -280,9 +280,20 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     const NativeXHR = scope.XMLHttpRequest
     const relative = /^(?:\/|\.\.?(?:\/|$)|[?#])/
     const isRelative = (input: unknown): boolean => typeof input === 'string' && ReflectApply(RegExpExec, relative, [input]) !== null
+    let ownLocation: unknown = null
+    let ownHref: unknown = null
+    try {
+      ownLocation = scope.location
+      ownHref = ownLocation !== null && typeof ownLocation === 'object' ? (ownLocation as { href?: unknown }).href : null
+    } catch {
+      ownLocation = null
+    }
+    const isOwnLocation = (value: unknown): boolean =>
+      typeof ownHref === 'string' && value !== null && value !== undefined && (value === ownHref || value === ownLocation)
     const withBase = (args: ArrayLike<unknown>): unknown[] => {
       const list = listOf(args)
       if (list.length > 0 && (list.length < 2 || list[1] === undefined) && isRelative(list[0])) list[1] = base
+      else if (list.length > 1 && isOwnLocation(list[1])) list[1] = base
       return list
     }
     const resolve = (input: unknown): unknown => {
@@ -340,6 +351,27 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         return ReflectGet(target, key)
       },
     })
+    const resolveSocket = (input: unknown): unknown => {
+      const href = resolve(input)
+      if (typeof href !== 'string') return href
+      if (href.slice(0, 5) === 'http:') return 'ws:' + href.slice(5)
+      if (href.slice(0, 6) === 'https:') return 'wss:' + href.slice(6)
+      return href
+    }
+    const wrapConstructor = (name: string, map: (input: unknown) => unknown): void => {
+      const Native = scope[name]
+      if (typeof Native !== 'function') return
+      scope[name] = new NativeProxy(Native as new (...args: unknown[]) => object, {
+        construct(target, args, newTarget) {
+          const list = listOf(args)
+          if (list.length > 0) list[0] = map(list[0])
+          return ReflectConstruct(target, list, newTarget) as object
+        },
+      })
+    }
+    wrapConstructor('EventSource', resolve)
+    wrapConstructor('Worker', resolve)
+    wrapConstructor('WebSocket', resolveSocket)
     if (typeof nativeImportScripts === 'function') {
       scope.importScripts = function importScripts(): unknown {
         const urls = listOf(arguments)
