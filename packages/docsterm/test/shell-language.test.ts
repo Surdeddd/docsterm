@@ -345,6 +345,7 @@ const golden: Array<[string, Step[]]> = [
       ['V=abcabc; echo ${V#*b*c} "[${V##*b*c}]" ${V%a*c} "[${V%%a*c}]" ${V%b*} ${V#b*}', 'abc [] abc [] abca abcabc\n'],
       ['V=привет; echo ${V#п?} ${V%%е*} ${V%[[:alpha:]]}', 'ивет прив приве\n'],
       ['X="[z-a]x"; echo "${X#[z-a]}" "${X#[z-a]*}" "${X%[z-a]}" "${X#\\[z-a]}"', '[z-a]x [z-a]x [z-a]x x\n'],
+      ['echo "${X#[!z-a]}"; X=bx; echo "${X#[!z-a]}" "${X#[a-cz-x]}" "${X#[x[:alpha:]-z]}" "${X#[!z-a[:alpha:]]}"', 'z-a]x\nx x bx bx\n'],
     ],
   ],
   [

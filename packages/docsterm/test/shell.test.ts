@@ -8,6 +8,7 @@ import { ShellFileSystem, normalizePath } from '../src/shell/fs.js'
 import {
   ShellSyntaxError,
   UnsupportedSyntaxError,
+  compilePattern,
   isComplete,
   parse,
   tokenize,
@@ -238,6 +239,35 @@ describe('parse', () => {
       expect({ message, incomplete }).toEqual({ message: "syntax error near unexpected token ')'", incomplete: false })
     },
   )
+})
+
+describe('bracket expressions', () => {
+  const subjects = ['a', 'b', 'c', 'd', 'x', 'z', 'A', 'Z', '1', '-', '!', ']', '[', ':']
+  const except = (...missing: string[]): string[] => subjects.filter((subject) => !missing.includes(subject))
+
+  it.each([
+    ['[z-a]', []],
+    ['[!z-a]', subjects],
+    ['[a-cz-x]', ['a', 'b', 'c']],
+    ['[z-ab]', ['b']],
+    ['[bx--]', ['b']],
+    ['[!a-cz-x]', except('a', 'b', 'c')],
+    ['[!]-!]', subjects],
+    ['[!z-a[:digit:]]', except('1')],
+    ['[a-b-c]', ['a', 'b', 'c', '-']],
+    ['[a-b--z]', except('!')],
+    ['[[:alpha:]-z]', []],
+    ['[[:upper:]-a]', []],
+    ['[a-[:digit:]]', []],
+    ['[x[:alpha:]-z]', ['x']],
+    ['[!x[:alpha:]-z]', []],
+    ['[-[:alpha:]-z1]', ['-']],
+    ['[!z-a[:alpha:]-z]', []],
+    ['[ab[:digit:]-z]', ['a', 'b']],
+  ])('%s matches the single characters dash matches', (pattern, expected) => {
+    const matches = compilePattern([...pattern].map((char) => ({ char, active: true })))
+    expect(subjects.filter((subject) => matches([subject]))).toEqual(expected)
+  })
 })
 
 describe('shell backend basics', () => {

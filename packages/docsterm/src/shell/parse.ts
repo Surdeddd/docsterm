@@ -788,6 +788,26 @@ const CLASS_LOOKAHEAD = Math.max(...Object.keys(POSIX_CLASSES).map((name) => nam
 
 const escapeClassChar = (char: string): string => (/[\\^$.*+?()[\]{}|/-]/.test(char) ? `\\${char}` : char)
 
+type ClassMember = { char: string; dash: boolean } | { source: string }
+
+const classBody = (members: readonly ClassMember[]): { body: string; stopped: boolean } => {
+  let body = ''
+  for (let at = 0; at < members.length; at += 1) {
+    const member = members[at] as ClassMember
+    const dash = members[at + 1]
+    const last = members[at + 2]
+    if (dash && 'dash' in dash && dash.dash && last) {
+      at += 2
+      if ('source' in member) return { body, stopped: true }
+      const valid = 'char' in last && (member.char.codePointAt(0) as number) <= (last.char.codePointAt(0) as number)
+      if (valid) body += `${escapeClassChar(member.char)}-${escapeClassChar(last.char)}`
+      continue
+    }
+    body += 'char' in member ? escapeClassChar(member.char) : member.source
+  }
+  return { body, stopped: false }
+}
+
 const bracketToken = (
   chars: readonly PatternChar[],
   open: number,
@@ -800,12 +820,14 @@ const bracketToken = (
     negate = true
     index += 1
   }
-  let body = ''
+  const members: ClassMember[] = []
   const visited: number[] = []
   for (let start = index; index < chars.length; index += 1) {
     if (unclosed[index]) break
     const current = chars[index] as PatternChar
     if (current.char === ']' && current.active && index > start) {
+      const { body, stopped } = classBody(members)
+      if (stopped && negate) return { token: NOTHING, end: index }
       try {
         const test = new RegExp(`^[${negate ? '^' : ''}${body}]$`, 'u')
         return { token: { star: false, matches: (char) => test.test(char) }, end: index }
@@ -822,13 +844,13 @@ const bracketToken = (
       const named = /^([a-z]+):\]/.exec(rest)
       const range = named && Object.hasOwn(POSIX_CLASSES, named[1] as string) ? POSIX_CLASSES[named[1] as string] : undefined
       if (named && range) {
-        body += range
+        members.push({ source: range })
         index += (named[0] as string).length + 1
         continue
       }
     }
-    const isRange = current.char === '-' && current.active && body !== '' && chars[index + 1]?.char !== ']'
-    body += isRange ? '-' : escapeClassChar(current.char)
+    const dash = current.char === '-' && current.active && members.length > 0 && chars[index + 1]?.char !== ']'
+    members.push({ char: current.char, dash })
   }
   for (const position of visited) unclosed[position] = 1
   return null
