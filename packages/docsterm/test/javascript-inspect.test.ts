@@ -263,6 +263,18 @@ describe('inspect: built-in objects', () => {
     expect(inspect(event, { breakLength: 120 })).toBe(`FakeResponse { status: 404, ok: false, ${headers}, isTrusted: false }`)
     expect(inspect({ deep: { deeper: { response: new FakeResponse(200) } } })).toBe('{ deep: { deeper: { response: [FakeResponse] } } }')
     expect(inspect(new Intl.NumberFormat('en'))).toBe('NumberFormat [Intl.NumberFormat] {}')
+    class FormData {
+      readonly #entries: Array<[string, string]> = []
+      get [Symbol.toStringTag](): string {
+        return 'FormData'
+      }
+      append(name: string, value: string): void {
+        this.#entries.push([name, value])
+      }
+      entries(): IterableIterator<[string, string]> {
+        return this.#entries[Symbol.iterator]()
+      }
+    }
     const form = new FormData()
     form.append('name', 'ada')
     expect([new URLSearchParams('a=1&b=2'), form, new Headers()].map((value) => inspect(value))).toEqual([
