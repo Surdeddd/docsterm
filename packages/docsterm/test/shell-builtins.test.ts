@@ -1557,13 +1557,18 @@ describe('empty operands [SB-1]', () => {
     expect(await sb.sh("ls ''")).toEqual(failed("ls: cannot access '': No such file or directory\n"))
     expect(await sb.sh("find ''")).toEqual(failed("find: '': No such file or directory\n"))
     expect(await sb.sh("mkdir ''")).toEqual(failed("mkdir: cannot create directory '': No such file or directory\n"))
-    expect(await sb.sh("cat ''")).toEqual(failed('cat: : No such file or directory\n'))
+    expect(await sb.sh("cat ''")).toEqual(failed("cat: '': No such file or directory\n"))
     expect(await sb.sh("head ''")).toEqual(failed("head: cannot open '' for reading: No such file or directory\n"))
-    expect(await sb.sh("wc ''")).toEqual(failed('wc: : No such file or directory\n'))
+    expect(await sb.sh("wc ''")).toEqual(failed('wc: invalid zero-length file name\n'))
+    expect(await sb.sh("wc '' nums.txt")).toEqual(
+      failed('wc: invalid zero-length file name\n', 1, ' 4  4 10 nums.txt\n 4  4 10 total\n'),
+    )
     expect(await sb.sh("grep -r x ''")).toEqual(failed('grep: : No such file or directory\n', 2))
-    expect(await sb.sh("echo hi | tee ''")).toEqual(failed('tee: : No such file or directory\n', 1, 'hi\n'))
-    expect(await sb.sh("sort -o '' nums.txt")).toEqual(failed('sort: open failed: : No such file or directory\n', 2))
-    expect(await sb.sh("uniq nums.txt ''")).toEqual(failed('uniq: : No such file or directory\n'))
+    expect(await sb.sh("echo hi | tee ''")).toEqual(failed("tee: '': No such file or directory\n", 1, 'hi\n'))
+    expect(await sb.sh("sort -o '' nums.txt")).toEqual(failed("sort: open failed: '': No such file or directory\n", 2))
+    expect(await sb.sh("sort ''")).toEqual(failed("sort: cannot read: '': No such file or directory\n", 2))
+    expect(await sb.sh("uniq nums.txt ''")).toEqual(failed("uniq: '': No such file or directory\n"))
+    expect(await sb.sh("uniq ''")).toEqual(failed("uniq: '': No such file or directory\n"))
     expect(await sb.sh("cp '' x")).toEqual(failed("cp: cannot stat '': No such file or directory\n"))
     expect(await sb.sh("cp README.md ''")).toEqual(
       failed("cp: cannot create regular file '': No such file or directory\n"),

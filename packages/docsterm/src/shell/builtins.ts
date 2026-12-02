@@ -76,6 +76,7 @@ const lineChunks = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?
 const lines = (text: string): string[] => (text === '' ? [] : text.replace(/\n$/, '').split('\n'))
 const joinLines = (items: readonly string[]): string => items.map((item) => `${item}\n`).join('')
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const quoteEmpty = (name: string): string => (name === '' ? "''" : name)
 const resolve = (ctx: CommandContext, operand: string): string => ctx.fs.resolve(ctx.cwd, operand)
 const joinPath = (base: string, name: string): string => (base === '/' ? `/${name}` : `${base}/${name}`)
 const joinDisplay = (base: string, name: string): string =>
@@ -694,7 +695,7 @@ const cat = withOptions(CAT_SPEC, (ctx, options, io) => {
   const transform = catTransform(options.flags)
   for (const operand of options.operands.length > 0 ? options.operands : ['-']) {
     const input = readOperand(ctx, operand)
-    if ('error' in input) io.err(`cat: ${operand}: ${input.error}\n`)
+    if ('error' in input) io.err(`cat: ${quoteEmpty(operand)}: ${input.error}\n`)
     else io.out(transform ? transform(input.text) : input.text)
   }
   return io.result()
@@ -1625,7 +1626,7 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
   const width = wcWidth(inputs, fields.length)
   const totals: Record<WcField, number> = { l: 0, w: 0, m: 0, c: 0 }
   for (const { name, input } of inputs) {
-    if ('error' in input) io.err(`wc: ${name}: ${input.error}\n`)
+    if ('error' in input) io.err(name === '' ? 'wc: invalid zero-length file name\n' : `wc: ${name}: ${input.error}\n`)
     if (unreadable(input)) continue
     const counts = countText('text' in input ? input.text : '')
     for (const field of WC_FIELDS) totals[field] += counts[field]
@@ -2136,7 +2137,7 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
   for (const operand of options.operands.length > 0 ? options.operands : ['-']) {
     const input = readOperand(ctx, operand)
     if ('error' in input) {
-      const reason = input.error === EISDIR ? `read failed: ${operand}` : `cannot read: ${operand}`
+      const reason = `${input.error === EISDIR ? 'read failed' : 'cannot read'}: ${quoteEmpty(operand)}`
       io.err(`sort: ${reason}: ${input.error}\n`, 2)
       return io.result()
     }
@@ -2162,7 +2163,7 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
     return io.result()
   }
   const failure = writeOperand(ctx, io, output, text, false)
-  if (failure !== null) io.err(`sort: open failed: ${output}: ${failure}\n`, 2)
+  if (failure !== null) io.err(`sort: open failed: ${quoteEmpty(output)}: ${failure}\n`, 2)
   return io.result()
 })
 
@@ -2188,7 +2189,11 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   }
   const input = readOperand(ctx, inputName)
   if ('error' in input) {
-    io.err(input.error === EISDIR ? `uniq: error reading '${inputName}': ${EISDIR}\n` : `uniq: ${inputName}: ${input.error}\n`)
+    io.err(
+      input.error === EISDIR
+        ? `uniq: error reading '${inputName}': ${EISDIR}\n`
+        : `uniq: ${quoteEmpty(inputName)}: ${input.error}\n`,
+    )
     return io.result()
   }
   const key = (line: string): string => (has('i') ? simpleFold(line) : line)
@@ -2207,7 +2212,7 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     return io.result()
   }
   const failure = writeOperand(ctx, io, outputName, text, false)
-  if (failure !== null) io.err(`uniq: ${outputName}: ${failure}\n`)
+  if (failure !== null) io.err(`uniq: ${quoteEmpty(outputName)}: ${failure}\n`)
   return io.result()
 })
 
@@ -2485,7 +2490,7 @@ const sleep = withOptions({}, async (ctx, options, io) => {
 const tee = withOptions({ flags: 'ai', long: { append: 'a', 'ignore-interrupts': 'i' } }, (ctx, options, io) => {
   for (const operand of options.operands) {
     const failure = writeOperand(ctx, io, operand, ctx.stdin, options.flags.has('a'))
-    if (failure !== null) io.err(`tee: ${operand}: ${failure}\n`)
+    if (failure !== null) io.err(`tee: ${quoteEmpty(operand)}: ${failure}\n`)
   }
   io.out(ctx.stdin)
   return io.result()
