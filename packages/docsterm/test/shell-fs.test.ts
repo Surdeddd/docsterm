@@ -84,12 +84,30 @@ describe('ShellFileSystem invariants', () => {
     expect(fs.entries().some((path) => path.startsWith('/project/src'))).toBe(false)
   })
 
-  it('treats /dev/null as a sink without creating /dev', () => {
+  it('treats /dev/null as a sink and keeps /dev out of the root listing', () => {
     fs.write('/dev/null', 'swallowed')
     fs.append('/dev/null', 'swallowed')
     expect(fs.read('/dev/null')).toBe('')
     expect(fs.exists('/dev/null')).toBe(true)
     expect(fs.list('/')).toEqual(['project'])
+  })
+
+  it('keeps a listable /dev whose devices and itself refuse removal and renaming [SB-37]', () => {
+    expect([fs.isDir('/dev'), fs.isDevice('/dev/stdin'), fs.isDevice('/project/README.md')]).toEqual([true, true, false])
+    expect(fs.list('/dev')).toEqual(['null', 'stderr', 'stdin', 'stdout'])
+    expect(codeOf(() => fs.remove('/dev/null'))).toBe('EACCES')
+    expect(codeOf(() => fs.remove('/dev', true))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/dev/stdin', '/project/x'))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/project/README.md', '/dev/null'))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/dev', '/project/d'))).toBe('EACCES')
+    expect(codeOf(() => fs.mkdir('/dev'))).toBe('EEXIST')
+    expect(codeOf(() => fs.mkdir('/dev/null'))).toBe('EEXIST')
+    fs.write('/dev/note', 'kept')
+    expect(fs.list('/')).toEqual(['dev', 'project'])
+    expect(fs.list('/dev')).toEqual(['note', 'null', 'stderr', 'stdin', 'stdout'])
+    fs.remove('/dev/note')
+    expect([fs.list('/'), fs.isDir('/dev')]).toEqual([['project'], true])
+    expect(new ShellFileSystem({ dev: { 'config.yml': 'a: 1\n' } }).list('/')).toEqual(['dev'])
   })
 
   it('resolving .. through a missing or regular-file component fails', () => {

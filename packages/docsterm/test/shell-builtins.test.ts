@@ -1685,6 +1685,32 @@ describe('grep against GNU grep 3.11', () => {
   })
 })
 
+describe('/dev [SB-37]', () => {
+  it('lists the four devices, hides /dev from the root until it holds something else, and refuses changes', async () => {
+    expect(await sb.sh('ls /dev')).toEqual(ok('null\nstderr\nstdin\nstdout\n'))
+    expect(await sb.sh('ls -d /dev')).toEqual(ok('/dev\n'))
+    expect(await sb.sh('cat /dev/null')).toEqual(ok(''))
+    expect(await sb.sh('find /dev')).toEqual(ok('/dev\n/dev/null\n/dev/stderr\n/dev/stdin\n/dev/stdout\n'))
+    expect(await sb.sh('find /dev -type f')).toEqual(ok(''))
+    expect(await sb.sh('find /dev -type c -name std*')).toEqual(ok('/dev/stderr\n/dev/stdin\n/dev/stdout\n'))
+    expect(await sb.sh('ls /')).toEqual(ok('home\nproject\n'))
+    expect(await sb.sh('find / -name null')).toEqual(ok(''))
+    expect(await sb.sh('grep -r x /dev')).toEqual(failed(''))
+    expect(await sb.sh('rm /dev/null')).toEqual(failed("rm: cannot remove '/dev/null': Permission denied\n"))
+    expect(await sb.sh('rm -rf /dev')).toEqual(failed("rm: cannot remove '/dev': Permission denied\n"))
+    expect(await sb.sh('mv /dev/stdin x')).toEqual(failed("mv: cannot move '/dev/stdin' to 'x': Permission denied\n"))
+    expect(await sb.sh('mkdir /dev')).toEqual(failed("mkdir: cannot create directory '/dev': File exists\n"))
+    expect(await sb.sh('touch /dev/note')).toEqual(ok(''))
+    expect(await sb.sh('ls /')).toEqual(ok('dev\nhome\nproject\n'))
+    expect(await sb.sh('ls /dev')).toEqual(ok('note\nnull\nstderr\nstdin\nstdout\n'))
+  })
+
+  it('lets cd enter /dev through the shell', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('cd /dev; pwd; ls')).toEqual({ output: '/dev\nnull  stderr  stdin  stdout', exitCode: 0 })
+  })
+})
+
 describe('standard stream paths as operands [SB-6]', () => {
   it('tee /dev/stderr, cat /dev/stdin and sort -o /dev/stdout use the streams', async () => {
     expect(await sb.sh('echo hi | tee /dev/stderr')).toEqual({ stdout: 'hi\n', stderr: 'hi\n', exitCode: 0 })

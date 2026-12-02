@@ -2,7 +2,7 @@ import { formatMessage, getMessages } from '../messages.js'
 import type { Locale } from '../types.js'
 import { displayWidth } from '../width.js'
 import { standardStream, type CommandContext, type CommandResult, type ShellCommand } from './context.js'
-import { DEV_NULL, FsError, basenameOf, dirnameOf } from './fs.js'
+import { FsError, basenameOf, dirnameOf } from './fs.js'
 import { POSIX_CLASSES, WORD_CHARS, codeOrder, collate, compareNames } from './locale.js'
 import { isOptionError, lastOf, lastValue, parseOptions, type OptionSpec, type ParsedOptions } from './options.js'
 
@@ -1189,13 +1189,15 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
       io.err(`rm: it is dangerous to operate recursively on ${same}\nrm: use --no-preserve-root to override this failsafe\n`)
       continue
     }
-    try {
-      const report = has('v') ? removals(ctx, path, operand) : ''
-      if (path === '/') for (const name of ctx.fs.list('/') ?? []) ctx.fs.remove(joinPath('/', name), true)
-      else ctx.fs.remove(path, recursive)
-      io.out(report)
-    } catch (error) {
-      io.err(`rm: cannot remove '${operand}': ${errorMessage(error)}\n`)
+    const targets = path === '/' ? (ctx.fs.list('/') ?? []).map((name) => joinPath('/', name)) : [path]
+    for (const target of targets) {
+      try {
+        const report = has('v') ? removals(ctx, target, target === path ? operand : target) : ''
+        ctx.fs.remove(target, recursive)
+        io.out(report)
+      } catch (error) {
+        io.err(`rm: cannot remove '${target === path ? operand : target}': ${errorMessage(error)}\n`)
+      }
     }
   }
   return io.result()
@@ -1556,7 +1558,8 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
     options.operands.length > 0
       ? options.operands.map((name) => {
           const located = locate(ctx, name)
-          const regular = name !== '-' && 'path' in located && located.path !== DEV_NULL && ctx.fs.isFile(located.path)
+          const regular =
+            name !== '-' && 'path' in located && !ctx.fs.isDevice(located.path) && ctx.fs.isFile(located.path)
           return { name, input: readOperand(ctx, name), regular }
         })
       : [{ name: '', input: { text: ctx.stdin }, regular: false }]
@@ -1752,7 +1755,8 @@ const grepTargets = (
   const collect = (root: string, display: string): GrepTarget[] => {
     const found: GrepTarget[] = []
     const visit = (entry: WalkEntry): void => {
-      if (entry.depth > 0 && ctx.fs.isFile(entry.path) && filter([basenameOf(entry.path)])) {
+      const regular = ctx.fs.isFile(entry.path) && !ctx.fs.isDevice(entry.path)
+      if (entry.depth > 0 && regular && filter([basenameOf(entry.path)])) {
         found.push({ name: entry.display, input: { text: ctx.fs.read(entry.path) ?? '' } })
       }
     }
@@ -2167,7 +2171,11 @@ const findTest = (ctx: CommandContext, token: string, value: string): FindTest |
   }
   if (token === '-type') {
     if (!FIND_TYPES.has(value)) return `find: Unknown argument to -type: ${value}`
-    return (entry) => (value === 'd' ? ctx.fs.isDir(entry.path) : value === 'f' && ctx.fs.isFile(entry.path))
+    return (entry) => {
+      if (value === 'd') return ctx.fs.isDir(entry.path)
+      if (value === 'c') return ctx.fs.isDevice(entry.path)
+      return value === 'f' && ctx.fs.isFile(entry.path) && !ctx.fs.isDevice(entry.path)
+    }
   }
   const matcher = globToRegExp(value, token === '-iname' || token === '-ipath')
   const byName = token === '-name' || token === '-iname'
