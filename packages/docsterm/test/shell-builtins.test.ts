@@ -619,7 +619,7 @@ describe('grep [sb-8, sb-13, sb-14]', () => {
       ok("export const \x1b[01;31m\x1b[Khandler\x1b[m\x1b[K = () => 'hello from orbit'\n"),
     )
     expect(await sb.sh('grep')).toEqual(failed('Usage: grep [OPTION]... PATTERNS [FILE]...\n', 2))
-    expect(await sb.sh('grep -E ( regions.csv')).toEqual(failed('grep: invalid pattern: (\n', 2))
+    expect(await sb.sh('grep -E ( regions.csv')).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
     expect(await sb.sh('grep -C x eu regions.csv')).toEqual(failed('grep: x: invalid context length argument\n', 2))
   })
 
@@ -979,8 +979,8 @@ describe('find [sb-11]', () => {
 
 describe('cp and mv [sb-4, sb-5, sb-7, sb-19, shell-cp-mv-multi, shell-mv-same-path, shell-cp-mv-directories]', () => {
   it('refuses several sources when the target is not a directory', async () => {
-    expect(await sb.sh('cp README.md regions.csv backup')).toEqual(failed("cp: target 'backup' is not a directory\n"))
-    expect(await sb.sh('mv README.md regions.csv backup')).toEqual(failed("mv: target 'backup' is not a directory\n"))
+    expect(await sb.sh('cp README.md regions.csv backup')).toEqual(failed("cp: target 'backup': No such file or directory\n"))
+    expect(await sb.sh('mv README.md regions.csv backup')).toEqual(failed("mv: target 'backup': No such file or directory\n"))
     expect(sb.fs.read('/project/regions.csv')).toBe(REGIONS)
     expect(sb.fs.read('/project/README.md')).toBe(README)
     expect(sb.fs.exists('/project/backup')).toBe(false)
@@ -1854,6 +1854,48 @@ describe('sort keys [SB-31]', () => {
       failed("sort: field number is zero: invalid field specification '1,0'\n", 2),
     )
     expect(await sb.sh('sort -k1,1.0 nums.txt')).toEqual(ok('10\n10\n2\n9\n'))
+  })
+})
+
+describe('GNU wording [SB-46]', () => {
+  it('names targets, overwrites and same files the way coreutils does', async () => {
+    expect(await sb.sh('cp README.md nums.txt regions.csv')).toEqual(failed("cp: target 'regions.csv': Not a directory\n"))
+    expect(await sb.sh('mv README.md nums.txt regions.csv')).toEqual(failed("mv: target 'regions.csv': Not a directory\n"))
+    sb.fs.mkdir('/project/x')
+    sb.fs.mkdir('/project/y/x', true)
+    sb.fs.write('/project/y/x/f', '')
+    expect(await sb.sh('mv x y')).toEqual(failed("mv: cannot overwrite 'y/x': Directory not empty\n"))
+    sb.fs.mkdir('/project/src/sub')
+    expect(await sb.sh('cp -r src/sub src')).toEqual(failed("cp: 'src/sub' and 'src/sub' are the same file\n"))
+    sb.fs.mkdir('/project/dest/src/index.ts', true)
+    expect(await sb.sh('cp -r src dest')).toEqual(
+      failed("cp: cannot overwrite directory 'dest/src/index.ts' with non-directory 'src/index.ts'\n"),
+    )
+    expect(await sb.sh('uniq src')).toEqual(failed("uniq: error reading 'src': Is a directory\n"))
+  })
+
+  it('reports unmatched parentheses and a trailing backslash like grep', async () => {
+    expect(await sb.sh("grep -E '(' nums.txt")).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
+    expect(await sb.sh("grep '\\(' nums.txt")).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
+    expect(await sb.sh("grep '\\)' nums.txt")).toEqual(failed('grep: Unmatched ) or \\)\n', 2))
+    expect(await sb.sh("grep 'a\\' nums.txt")).toEqual(failed('grep: Trailing backslash\n', 2))
+    expect(await sb.sh("grep -E ')' nums.txt")).toEqual(failed(''))
+  })
+
+  it('colours file names, line numbers and separators with --color=always', async () => {
+    const tint = (code: string, text: string): string => `\x1b[${code}m\x1b[K${text}\x1b[m\x1b[K`
+    const name = tint('35', 'nums.txt')
+    const colon = tint('36', ':')
+    expect(await sb.sh('grep --color=always -n -H -A0 10 nums.txt')).toEqual(
+      ok(
+        `${name}${colon}${tint('32', '1')}${colon}${tint('01;31', '10')}\n${tint('36', '--')}\n` +
+          `${name}${colon}${tint('32', '4')}${colon}${tint('01;31', '10')}\n`,
+      ),
+    )
+    expect(await sb.sh('grep --color=always -c 10 nums.txt README.md')).toEqual(
+      ok(`${name}${colon}2\n${tint('35', 'README.md')}${colon}0\n`),
+    )
+    expect(await sb.sh('grep --color=always -l 10 nums.txt')).toEqual(ok(`${name}\n`))
   })
 })
 

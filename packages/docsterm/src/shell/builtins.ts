@@ -12,6 +12,9 @@ const BLUE = '\x1b[34m'
 const RESET = '\x1b[0m'
 const MATCH_START = '\x1b[01;31m\x1b[K'
 const MATCH_END = '\x1b[m\x1b[K'
+const FILE_NAME = '\x1b[35m\x1b[K'
+const LINE_NUMBER = '\x1b[32m\x1b[K'
+const SEPARATOR = '\x1b[36m\x1b[K'
 const ENOENT = 'No such file or directory'
 const ENOTDIR = 'Not a directory'
 const EISDIR = 'Is a directory'
@@ -252,6 +255,8 @@ const readInterval = (pattern: string, from: number, close: string): { text: str
 }
 
 const UNMATCHED_BRACKET = 'Unmatched [, [^, [:, [., or [='
+const UNMATCHED_OPEN = 'Unmatched ( or \\('
+const UNMATCHED_CLOSE = 'Unmatched ) or \\)'
 const CLASS_SYNTAX = 'character class syntax is [[:space:]], not [:space:]'
 
 const confusingClass = (body: string): boolean => {
@@ -332,9 +337,11 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
       }
       continue
     }
-    if (char === '\\' && index + 1 < pattern.length) {
+    if (char === '\\' && index + 1 === pattern.length) return { error: 'Trailing backslash' }
+    if (char === '\\') {
       index += 1
       const next = pattern[index] as string
+      if (!extended && next === ')' && groups.length === 0) return { error: UNMATCHED_CLOSE }
       if (!extended && atStart && (next === '+' || next === '?')) emit(`\\${next}`)
       else if (!extended && BRE_SPECIAL.includes(next)) {
         if (next === '}') emit('\\}')
@@ -348,9 +355,11 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
     if (!extended && BRE_SPECIAL.includes(char)) emit(`\\${char}`)
     else if (char === ']' || char === '}') emit(`\\${char}`)
     else if (!extended && (char === '^' || (char === '$' && !endsBasic(pattern, index)))) emit(`\\${char}`)
+    else if (char === ')' && groups.length === 0) emit('\\)')
     else if ('*+?)'.includes(char)) special(char)
     else emit(char)
   }
+  if (groups.length > 0) return { error: UNMATCHED_OPEN }
   return { source: out, warnings }
 }
 
@@ -1230,7 +1239,9 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
   const intoDirectory = targetError === undefined && ctx.fs.isDir(destinationPath)
   const sources = operands.slice(0, -1)
   if (sources.length > 1 && !intoDirectory) {
-    io.err(`${command}: target '${destination}' is not a directory\n`)
+    const reason =
+      targetError ?? (ctx.fs.exists(destinationPath) ? ENOTDIR : missingReason(ctx, destinationPath))
+    io.err(`${command}: target '${destination}': ${reason}\n`)
     return []
   }
   return sources.map((source) => {
@@ -1289,6 +1300,10 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: cannot create directory '${target}': ${transfer.targetError}\n`)
       return
     }
+    if (targetPath === sourcePath && !isDotOperand(source)) {
+      io.err(`cp: '${source}' and '${target}' are the same file\n`)
+      return
+    }
     if (isInside(targetPath, sourcePath)) {
       io.err(`cp: cannot copy a directory, '${source}', into itself, '${target}'\n`)
       return
@@ -1302,7 +1317,15 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
     try {
       ctx.fs.copy(sourcePath, targetPath, true, noClobber)
     } catch (error) {
-      io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
+      const clash =
+        error instanceof FsError && (error.code === 'EISDIR' || error.code === 'ENOTDIR') ? error.path : ''
+      if (clash.startsWith(`${targetPath}/`)) {
+        const relative = clash.slice(targetPath.length + 1)
+        const [kept, given] = (error as FsError).code === 'EISDIR' ? ['directory', 'non-directory'] : ['non-directory', 'directory']
+        io.err(`cp: cannot overwrite ${kept} '${joinDisplay(target, relative)}' with ${given} '${joinDisplay(source, relative)}'\n`)
+      } else {
+        io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
+      }
       return
     }
     io.out(report)
@@ -1375,7 +1398,8 @@ const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
   try {
     ctx.fs.rename(sourcePath, targetPath)
   } catch (error) {
-    io.err(`mv: cannot move '${source}' to '${target}': ${errorMessage(error)}\n`)
+    if (error instanceof FsError && error.code === 'ENOTEMPTY') io.err(`mv: cannot overwrite '${target}': ${error.message}\n`)
+    else io.err(`mv: cannot move '${source}' to '${target}': ${errorMessage(error)}\n`)
     return
   }
   if (options.flags.has('v')) io.out(`renamed '${source}' -> '${target}'\n`)
@@ -1859,6 +1883,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     highlight && !invert
       ? line.replace(matcher, (found) => (found === '' ? found : `${MATCH_START}${found}${MATCH_END}`))
       : line
+  const tint = (start: string, text: string): string => (highlight ? `${start}${text}${MATCH_END}` : text)
 
   let errored = false
   let succeeded = false
@@ -1872,8 +1897,9 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     const binary = binaries !== 'a' && target.input.text.includes('\0')
     const fileLines = binary && binaries === 'I' ? [] : lines(target.input.text)
     const output: string[] = []
+    const named = (separator: string): string => `${tint(FILE_NAME, target.name)}${tint(SEPARATOR, separator)}`
     const prefix = (index: number, separator: string): string =>
-      `${withNames ? `${target.name}${separator}` : ''}${has('n') ? `${index + 1}${separator}` : ''}`
+      `${withNames ? named(separator) : ''}${has('n') ? `${tint(LINE_NUMBER, String(index + 1))}${tint(SEPARATOR, separator)}` : ''}`
     let count = 0
     let lastPrinted = -1
     let afterLeft = 0
@@ -1903,7 +1929,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       }
       if (contextual) {
         const start = Math.max(index - context.before, lastPrinted + 1)
-        if (printedGroup && (lastPrinted === -1 || start > lastPrinted + 1)) output.push('--')
+        if (printedGroup && (lastPrinted === -1 || start > lastPrinted + 1)) output.push(tint(SEPARATOR, '--'))
         for (let before = start; before < index; before += 1) output.push(prefix(before, '-') + fileLines[before])
       }
       if (has('o')) {
@@ -1922,9 +1948,9 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     }
     if (has('q') && count > 0) return io.result(0)
     if (listing !== undefined) {
-      if ((listing === 'l') === count > 0) io.out(`${target.name}\n`)
+      if ((listing === 'l') === count > 0) io.out(`${tint(FILE_NAME, target.name)}\n`)
     } else if (has('c')) {
-      io.out(`${withNames ? `${target.name}:` : ''}${count}\n`)
+      io.out(`${withNames ? named(':') : ''}${count}\n`)
     } else {
       io.out(joinLines(output))
     }
@@ -2129,7 +2155,7 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   }
   const input = readOperand(ctx, inputName)
   if ('error' in input) {
-    io.err(`uniq: ${inputName}: ${input.error}\n`)
+    io.err(input.error === EISDIR ? `uniq: error reading '${inputName}': ${EISDIR}\n` : `uniq: ${inputName}: ${input.error}\n`)
     return io.result()
   }
   const key = (line: string): string => (has('i') ? simpleFold(line) : line)
