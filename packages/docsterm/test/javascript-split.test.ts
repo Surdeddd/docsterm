@@ -260,7 +260,7 @@ describe('split', () => {
     const ratio = await excess(
       async () => js.split?.(unfinished),
       async () => js.split?.(finished),
-      2,
+      4,
       5,
     )
     expect(ratio).toBeLessThan(1)
