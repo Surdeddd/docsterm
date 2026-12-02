@@ -272,6 +272,18 @@ describe('inspect: built-in objects', () => {
     expect(inspect(new RangeError())).toBe('RangeError')
   })
 
+  it('an error shows its cause and an AggregateError its errors [JS-8]', () => {
+    expect(inspect(new Error('request failed', { cause: new TypeError('Failed to fetch') }))).toBe(
+      'Error: request failed { [cause]: [TypeError: Failed to fetch] }',
+    )
+    expect(inspect(new Error('wrapped', { cause: 'plain text' }))).toBe("Error: wrapped { [cause]: 'plain text' }")
+    expect(inspect(new AggregateError([new Error('a'), new Error('b')], 'All promises were rejected'))).toBe(
+      'AggregateError: All promises were rejected {\n  [errors]: [ [Error: a], [Error: b] ]\n}',
+    )
+    expect(inspect(Object.assign(new Error('x', { cause: 1 }), { code: 'E_X' }))).toBe("Error: x { code: 'E_X', [cause]: 1 }")
+    expect(inspect(new Error('no cause'))).toBe('Error: no cause')
+  })
+
   it('cuts an error message longer than 10000 characters [JS-6]', () => {
     expect(inspect(new Error('x'.repeat(50_000)))).toBe(`Error: ${'x'.repeat(10_000)}... 40000 more characters`)
     expect(inspect(new Error('x'.repeat(30)), { maxStringLength: 10 })).toBe(`Error: ${'x'.repeat(10)}... 20 more characters`)

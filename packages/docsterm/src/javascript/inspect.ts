@@ -693,6 +693,10 @@ export function createInspector(): Inspector {
         if (keys.length === 0) return base
       } else if (isError(value, chain)) {
         base = errorText(ctx, value, constructor, label, recurseTimes > 0)
+        for (const hidden of ['cause', 'errors']) {
+          const own = hasOwn(value, hidden) && !isEnumerable(value, hidden)
+          if (own && (hidden === 'cause' || attempt(() => ArrayIsArray((value as Bag)[hidden]), false))) keys.push(hidden)
+        }
         if (keys.length === 0) return base
       } else if (bufferLength !== undefined && passes(() => bufferLength(value))) {
         braces[0] = prefixFor(constructor, label, 'ArrayBuffer') + '{'
