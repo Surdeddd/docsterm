@@ -63,6 +63,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let sandbox = null
   let scanner = null
   let release = ''
+  let releaseWaits = null
   let shell = 'down'
   let home = ''
   let pwd = ''
@@ -278,6 +279,11 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     startRun(request)
   }
 
+  const writeRelease = () => {
+    if (releaseWaits?.()) return
+    releaseWaits = sandbox.write(release)
+  }
+
   const stopPromptWait = () => {
     clearTimeout(promptTimer)
     clearInterval(releaseTimer)
@@ -287,7 +293,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     shell = 'prompt-wait'
     stopPromptWait()
     releaseTimer = setInterval(() => {
-      if (shell === 'prompt-wait') sandbox.write(release)
+      if (shell === 'prompt-wait') writeRelease()
     }, Math.min(RELEASE_RETRY_MS, Math.floor(config.boundaryTimeoutMs / 2)))
     promptTimer = setTimeout(() => {
       clearInterval(releaseTimer)
@@ -359,7 +365,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const onBoundary = (event) => {
-    sandbox.write(release)
+    writeRelease()
     if (shell === 'starting') {
       if (event.seq !== 0) return
       pwd = event.pwd
@@ -466,6 +472,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       sandbox = box
       scanner = createBoundaryScanner(nonce)
       release = releaseLine(nonce)
+      releaseWaits = null
       home = box.home
       pwd = box.home
       shell = 'starting'

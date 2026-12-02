@@ -18,13 +18,17 @@ const FOREGROUND_KILL = 'read -r s < /proc/1/stat; s=${s##*")"}; set -- $s; [ "$
 const PTY_VERSION = '1.1.0'
 const RETRY_FIRST_MS = 1
 const RETRY_LAST_MS = 100
-const WRITE_UNITS = 4096
+const BLOCK_BYTES = 4096
+const FIRST_BLOCK_BYTES = 64
 const COMPACT_AT = 1024
+const LONE_HALF = [0xef, 0xbf, 0xbd]
 
 const LOCAL_PREFIX = 'docsterm-sandbox-'
 const LOCAL_OWNED = /^docsterm-sandbox-(\d+)-/
 const LOCAL_UNTAGGED = /^docsterm-sandbox-[A-Za-z0-9]{6}$/
 const UNTAGGED_STALE_MS = 10 * 60 * 1000
+
+const encoder = new TextEncoder()
 
 let ptyModule = null
 
@@ -116,6 +120,7 @@ const spawnPty = (file, args, options) => {
 
 export function createPtyWriter(fd, limit, write = writeFd) {
   let segments = []
+  let first = 0
   let chunk = null
   let waiting = 0
   let busy = false
@@ -125,30 +130,62 @@ export function createPtyWriter(fd, limit, write = writeFd) {
   let closed = false
 
   const push = (data, input) => {
-    const last = segments.at(-1)
-    if (last?.input === input) last.parts.push(data)
-    else segments.push({ input, parts: [data], at: 0 })
+    let segment = segments.at(-1)
+    if (segment?.input !== input) {
+      segment = { input, blocks: [], size: FIRST_BLOCK_BYTES / 2, carry: 0 }
+      segments.push(segment)
+    }
+    let text = segment.carry ? String.fromCharCode(segment.carry) + data : data
+    segment.carry = 0
+    const last = text.charCodeAt(text.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) {
+      segment.carry = last
+      text = text.slice(0, -1)
+    }
+    let block = segment.blocks.at(-1)
+    let holder
+    while (text) {
+      if (!block) {
+        segment.size = Math.min(BLOCK_BYTES, Math.max(segment.size * 2, text.length * 3))
+        block = { bytes: Buffer.allocUnsafeSlow(segment.size), used: 0, units: 0, taken: false }
+        segment.blocks.push(block)
+      }
+      const { read, written } = encoder.encodeInto(text, block.bytes.subarray(block.used))
+      if (read > 0) holder = block
+      block.used += written
+      block.units += read
+      text = text.slice(read)
+      block = undefined
+    }
+    return holder
   }
 
   const take = () => {
-    while (segments.length > 0 && segments[0].at >= segments[0].parts.length) segments.shift()
-    const head = segments[0]
-    if (!head) return null
-    let text = ''
-    while (head.at < head.parts.length && text.length < WRITE_UNITS) {
-      text += head.parts[head.at]
-      head.at += 1
+    while (first < segments.length) {
+      const head = segments[first]
+      const block = head.blocks.shift()
+      if (block) {
+        block.taken = true
+        return {
+          buffer: block.bytes.subarray(0, block.used),
+          offset: 0,
+          input: head.input,
+          units: head.input ? block.units : 0,
+        }
+      }
+      if (head.carry) {
+        head.carry = 0
+        return { buffer: Buffer.from(LONE_HALF), offset: 0, input: head.input, units: head.input ? 1 : 0 }
+      }
+      first += 1
+      if (first >= COMPACT_AT && first * 2 >= segments.length) {
+        segments = segments.slice(first)
+        first = 0
+      }
     }
-    const last = text.charCodeAt(text.length - 1)
-    if (last >= 0xd800 && last <= 0xdbff && head.at < head.parts.length) {
-      head.parts[head.at] = text.slice(-1) + head.parts[head.at]
-      text = text.slice(0, -1)
-    }
-    if (head.at >= COMPACT_AT && head.at * 2 >= head.parts.length) {
-      head.parts = head.parts.slice(head.at)
-      head.at = 0
-    }
-    return { buffer: Buffer.from(text, 'utf8'), offset: 0, input: head.input, units: head.input ? text.length : 0 }
+    segments = []
+    first = 0
+    return null
   }
 
   const done = () => {
@@ -167,10 +204,6 @@ export function createPtyWriter(fd, limit, write = writeFd) {
     timer = undefined
     if (closed || busy) return
     chunk ??= take()
-    while (chunk && chunk.buffer.length === 0) {
-      done()
-      chunk = take()
-    }
     if (!chunk) return
     const current = chunk
     busy = true
@@ -207,7 +240,8 @@ export function createPtyWriter(fd, limit, write = writeFd) {
   }
 
   const discard = () => {
-    segments = segments.filter((segment) => !segment.input)
+    segments = segments.slice(first).filter((segment) => !segment.input)
+    first = 0
     waiting = chunk?.input ? chunk.units : 0
     retryMs = 0
     if (!chunk?.input) return
@@ -220,15 +254,17 @@ export function createPtyWriter(fd, limit, write = writeFd) {
     clearTimeout(timer)
     timer = undefined
     segments = []
+    first = 0
     chunk = null
     waiting = 0
   }
 
   return {
     write: (data) => {
-      if (closed || !data) return
-      push(data, false)
+      if (closed || !data) return () => false
+      const holder = push(data, false)
       kick(false)
+      return () => !closed && holder?.taken === false
     },
     writeInput: (data) => {
       if (closed || !data) return true
@@ -407,9 +443,7 @@ function wrap(term, extra, limit) {
   return {
     ...extra,
     pid: term.pid,
-    write: (data) => {
-      if (!disposed) writer.write(data)
-    },
+    write: (data) => (disposed ? undefined : writer.write(data)),
     writeInput: (data) => disposed || writer.writeInput(data),
     interrupt: (data) => {
       if (!disposed) writer.interrupt(data)
@@ -474,7 +508,7 @@ export function dockerSandbox(term, id, name, limit) {
   const { write, writeInput, interrupt } = sandbox
   sandbox.write = (data) => {
     const safe = guard(data)
-    if (safe) write(safe)
+    return safe ? write(safe) : undefined
   }
   sandbox.writeInput = (data) => {
     const safe = guard(data)

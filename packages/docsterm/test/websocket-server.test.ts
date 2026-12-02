@@ -22,6 +22,8 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Duplex } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { excess } from './timing.js'
 
@@ -96,12 +98,17 @@ interface SandboxModule {
     id: string,
     name: string,
     limit: number,
-  ): { kind: string; name: string; write(data: string): void; writeInput(data: string): boolean }
+  ): { kind: string; name: string; write(data: string): unknown; writeInput(data: string): boolean }
   createPtyWriter(
     fd: number,
     limit: number,
     write?: PtyWrite,
-  ): { write(data: string): void; writeInput(data: string): boolean; interrupt(data: string): void; close(): void }
+  ): {
+    write(data: string): () => boolean
+    writeInput(data: string): boolean
+    interrupt(data: string): void
+    close(): void
+  }
 }
 
 type PtyWriteCallback = (error: NodeJS.ErrnoException | null, written?: number) => void
@@ -611,6 +618,9 @@ const fakePty = (initial: { open?: boolean; accept?: number; budget?: number } =
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+setFlagsFromString('--expose-gc')
+const collect = runInNewContext('gc') as () => void
+
 describe('websocket reference server: pty writer', () => {
   let sandbox: SandboxModule
 
@@ -731,6 +741,94 @@ describe('websocket reference server: pty writer', () => {
       later: true,
       written: `${'a'.repeat(1000)}c`,
     })
+  })
+
+  it('keeps its own copy of what waits, so a short piece cut from a long text does not keep that text', () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1_000_000, pty.write)
+    collect()
+    const before = process.memoryUsage().heapUsed
+    for (let index = 0; index < 300; index += 1) {
+      const held = `${String(index).padStart(6, '0')}${'k'.repeat(300_000)}`
+      writer.writeInput(held.slice(0, 14))
+    }
+    collect()
+    const kept = process.memoryUsage().heapUsed - before
+    writer.close()
+    expect(kept).toBeLessThan(8 * 1024 * 1024)
+  })
+
+  it('tells whether a line still waits for the terminal, so that a repeated line needs one waiting copy', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    const first = writer.write('REPEATED\n')
+    const second = writer.write('REPEATED\n')
+    const states = [first(), second()]
+    writer.interrupt('\u0003')
+    states.push(second())
+    pty.state.open = true
+    await poll(() => pty.text() === 'REPEATED\nREPEATED\n\u0003', 'both lines and the interrupt')
+    states.push(first(), second())
+    const late = writer.write('REPEATED\n')
+    writer.close()
+    states.push(late())
+    expect(states).toEqual([false, true, true, false, false, false])
+  })
+
+  it('drains alternating keystrokes and lines in a time that does not grow with their square', async () => {
+    const drain =
+      (count: number) =>
+      (): Promise<void> =>
+        new Promise((resolve) => {
+          let bytes = 0
+          const write: PtyWrite = (_fd, _buffer, _offset, length, _position, callback) => {
+            queueMicrotask(() => {
+              bytes += length
+              callback(null, length)
+              if (bytes === count * 3) resolve()
+            })
+          }
+          const writer = sandbox.createPtyWriter(99, 10_000_000, write)
+          for (let index = 0; index < count; index += 1) {
+            writer.writeInput('k')
+            writer.write('L\n')
+          }
+        })
+    expect(await excess(drain(16_000), drain(4000), 8, 20)).toBeLessThan(1)
+  })
+
+  it('counts both halves of a pair split between two messages against the bound, and nothing once they are written', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 4, pty.write)
+    const first = writer.writeInput('a')
+    const high = writer.writeInput('b\ud83d')
+    const low = writer.writeInput('\ude00')
+    const over = writer.writeInput('c')
+    pty.state.open = true
+    await poll(() => pty.text() === 'ab😀', 'the pair')
+    const whole = writer.writeInput('cccc')
+    const more = writer.writeInput('d')
+    await poll(() => pty.text() === 'ab😀cccc', 'the next four')
+    writer.close()
+    expect({ first, high, low, over, whole, more }).toEqual({
+      first: true,
+      high: true,
+      low: true,
+      over: false,
+      whole: true,
+      more: false,
+    })
+  })
+
+  it('writes a half of a pair that nothing completes as U+FFFD', async () => {
+    const pty = fakePty()
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.writeInput('a\ud83d')
+    await poll(() => pty.text() === 'a�', 'the lone first half')
+    writer.writeInput('\ude00b')
+    await poll(() => pty.text() === 'a��b', 'the lone second half')
+    writer.close()
+    expect(pty.text()).toBe('a��b')
   })
 
   it('waits on a timer while the terminal is full', async () => {
