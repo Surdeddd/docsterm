@@ -21,7 +21,10 @@ const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
 const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
 export const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte', 'solid-js', '@solidjs/web', 'preact']
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
-const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact'])
+const SOLID_1_PEER = 'solid-js@^1.9.0'
+const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'solid-v1', 'preact'])
+const SOLID_1_ENTRIES = new Set(['solid-v1'])
+const SOLID_1_TYPE_ENTRIES = new Set(['root', 'shell', ...SOLID_1_ENTRIES])
 const STUB_MODULE = 'export {};'
 const UNCHECKED_USAGE = /\.(?:tsx|mts|cts|jsx|js|mjs|cjs)$/
 const RESOLUTIONS = {
@@ -317,9 +320,9 @@ export function typeCheckSource(entries) {
   return `${lines.join('\n')}\n`
 }
 
-async function checkTypes(dir, consumer, entries) {
+async function checkTypes(dir, consumer, entries, wanted = () => true) {
   writeFileSync(join(dir, 'check.ts'), typeCheckSource(entries))
-  const usages = usageFiles()
+  const usages = usageFiles().filter(wanted)
   mkdirSync(join(dir, 'usage'))
   for (const name of usages) copyFileSync(join(USAGE_DIR, name), join(dir, 'usage', name))
   const files = ['check.ts', ...usages.map((name) => `usage/${name}`)]
@@ -363,6 +366,7 @@ async function probe(dist, temp, manifest) {
     checkFootprint(consumerA, 'A')
     await checkImports(consumerA, 'A', withoutPeers)
   }
+  const solid1Usage = (name) => SOLID_1_ENTRIES.has(name.replace(/\.ts$/, ''))
   const consumerB = await install(
     temp,
     'B',
@@ -370,9 +374,23 @@ async function probe(dist, temp, manifest) {
     `tarball + ${PEERS.join(', ')} + ${TOOLS.join(', ')}`,
   )
   if (consumerB) {
-    await checkImports(consumerB, 'B', entries)
-    if (entries.some((entry) => entry.name === 'react')) checkUseClient(consumerB, 'B')
-    await checkTypes(consumerB, 'B', entries)
+    const entriesB = entries.filter(({ name }) => !SOLID_1_ENTRIES.has(name))
+    await checkImports(consumerB, 'B', entriesB)
+    if (entriesB.some((entry) => entry.name === 'react')) checkUseClient(consumerB, 'B')
+    await checkTypes(consumerB, 'B', entriesB, (name) => !solid1Usage(name))
+  }
+  const entriesC = entries.filter(({ name }) => SOLID_1_TYPE_ENTRIES.has(name))
+  if (entriesC.some(({ name }) => SOLID_1_ENTRIES.has(name))) {
+    const consumerC = await install(
+      temp,
+      'C',
+      [tarball, SOLID_1_PEER, TOOLS[0]],
+      `tarball + ${SOLID_1_PEER} + ${TOOLS[0]}`,
+    )
+    if (consumerC) {
+      await checkImports(consumerC, 'C', entriesC.filter(({ name }) => SOLID_1_ENTRIES.has(name)))
+      await checkTypes(consumerC, 'C', entriesC, solid1Usage)
+    }
   }
 }
 
