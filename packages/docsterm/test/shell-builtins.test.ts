@@ -2047,6 +2047,18 @@ describe('review round 1', () => {
     expect(await sb.sh('cp -r src/. src')).toEqual(failed("cp: 'src/.' and 'src/.' are the same file\n"))
   })
 
+  it('grep -P takes one pattern and \\K in every top-level alternative [R-10]', async () => {
+    const single = failed('grep: the -P option only supports a single pattern\n', 2)
+    expect(await sb.sh("grep -oP 'c|a\\Kb'", { stdin: 'abc\n' })).toEqual(ok('b\nc\n'))
+    expect(await sb.sh("grep -oP 'x\\Ka|c'", { stdin: 'xac\n' })).toEqual(ok('a\nc\n'))
+    expect(await sb.sh("grep -oP '(a\\Kb)'", { stdin: 'abc\n' })).toEqual(
+      failed('grep: \\K inside a group is not supported\n', 2),
+    )
+    expect(await sb.sh("grep -P -e '(?i)a' -e b", { stdin: 'A\nb\n' })).toEqual(single)
+    expect(await sb.sh("grep -P -e '(a)\\1' -e '(b)\\1'", { stdin: 'aa\n' })).toEqual(single)
+    expect(await sb.sh('grep -P -e a', { stdin: 'ab\n' })).toEqual(ok('ab\n'))
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

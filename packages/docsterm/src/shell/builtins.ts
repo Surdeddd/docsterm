@@ -1685,25 +1685,38 @@ type Compiled = { matcher: RegExp | null; warnings: string[] } | { error: string
 const PERL_FLAGS = /^\(\?([ims]+)\)/
 const SHARED_ESCAPES = 'bBcdDfknrsStuvwWx'
 
-const keepOut = (pattern: string): string => {
+const keepOut = (pattern: string): string | null => {
+  const alternatives: string[] = []
   let depth = 0
+  let start = 0
+  let keep = -1
+  const close = (end: number): void => {
+    const part = pattern.slice(start, end)
+    alternatives.push(keep === -1 ? part : `(?<=${pattern.slice(start, keep)})${pattern.slice(keep + 2, end)}`)
+  }
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string
     if (char === '\\') {
-      if (depth === 0 && pattern[index + 1] === 'K') return `(?<=${pattern.slice(0, index)})${pattern.slice(index + 2)}`
+      if (pattern[index + 1] === 'K') {
+        if (depth > 0) return null
+        keep = index
+      }
       index += 1
     } else if (char === '[') {
-      const close = bracketEnd(pattern, index, '^')
-      if (close !== -1) index = close
+      const end = bracketEnd(pattern, index, '^')
+      if (end !== -1) index = end
     } else if (char === '(') {
       depth += 1
     } else if (char === ')') {
       depth -= 1
     } else if (char === '|' && depth === 0) {
-      return pattern
+      close(index)
+      start = index + 1
+      keep = -1
     }
   }
-  return pattern
+  close(pattern.length)
+  return alternatives.join('|')
 }
 
 const foreignEscape = (pattern: string): string | null => {
@@ -1736,7 +1749,9 @@ const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolea
   const warnings: string[] = []
   let foldCase = has('i') || has('y')
   let groups = 0
-  for (const part of patterns.flatMap((pattern) => pattern.split('\n'))) {
+  const parts = patterns.flatMap((pattern) => pattern.split('\n'))
+  if (has('P') && !has('F') && parts.length > 1) return { error: 'the -P option only supports a single pattern' }
+  for (const part of parts) {
     if (has('F')) {
       sources.push(escapeRegExp(part))
       continue
@@ -1744,7 +1759,9 @@ const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolea
     if (has('P')) {
       const flags = PERL_FLAGS.exec(part)
       if (flags?.[1]?.includes('i')) foldCase = true
-      sources.push(keepOut(flags ? part.slice(flags[0].length) : part))
+      const kept = keepOut(flags ? part.slice(flags[0].length) : part)
+      if (kept === null) return { error: getMessages(locale).shellPerlKeepInGroup }
+      sources.push(kept)
       continue
     }
     const translated = translateRegex(part, has('E'))
