@@ -1442,6 +1442,41 @@ describe('tail -f', () => {
   })
 })
 
+describe('empty operands [SB-1]', () => {
+  it("an empty operand is a missing file: rm -rf '' keeps the tree, touch/ls/find '' fail with ENOENT", async () => {
+    const before = sb.fs.entries()
+    expect(await sb.sh("rm -rf ''")).toEqual(ok(''))
+    expect(await sb.sh("rm -r ''")).toEqual(failed("rm: cannot remove '': No such file or directory\n"))
+    expect(await sb.sh("touch ''")).toEqual(failed("touch: cannot touch '': No such file or directory\n"))
+    expect(await sb.sh("ls ''")).toEqual(failed("ls: cannot access '': No such file or directory\n"))
+    expect(await sb.sh("find ''")).toEqual(failed("find: '': No such file or directory\n"))
+    expect(await sb.sh("mkdir ''")).toEqual(failed("mkdir: cannot create directory '': No such file or directory\n"))
+    expect(await sb.sh("cat ''")).toEqual(failed('cat: : No such file or directory\n'))
+    expect(await sb.sh("head ''")).toEqual(failed("head: cannot open '' for reading: No such file or directory\n"))
+    expect(await sb.sh("wc ''")).toEqual(failed('wc: : No such file or directory\n'))
+    expect(await sb.sh("grep -r x ''")).toEqual(failed('grep: : No such file or directory\n', 2))
+    expect(await sb.sh("echo hi | tee ''")).toEqual(failed('tee: : No such file or directory\n', 1, 'hi\n'))
+    expect(await sb.sh("sort -o '' nums.txt")).toEqual(failed('sort: open failed: : No such file or directory\n', 2))
+    expect(await sb.sh("uniq nums.txt ''")).toEqual(failed('uniq: : No such file or directory\n'))
+    expect(await sb.sh("cp '' x")).toEqual(failed("cp: cannot stat '': No such file or directory\n"))
+    expect(await sb.sh("cp README.md ''")).toEqual(
+      failed("cp: cannot create regular file '': No such file or directory\n"),
+    )
+    expect(await sb.sh("mv README.md ''")).toEqual(
+      failed("mv: cannot move 'README.md' to '': No such file or directory\n"),
+    )
+    expect(sb.fs.entries()).toEqual(before)
+  })
+
+  it('keeps the tree and the working directory when an unset variable empties rm -rf', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('X=; rm -rf "$X"; ls; pwd')).toEqual({
+      output: 'access.log  nums.txt  README.md  regions.csv  src\n/project',
+      exitCode: 0,
+    })
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({

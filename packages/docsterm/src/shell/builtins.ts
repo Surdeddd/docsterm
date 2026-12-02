@@ -1,6 +1,6 @@
 import { displayWidth } from '../width.js'
 import type { CommandContext, CommandResult, ShellCommand } from './context.js'
-import { DEV_NULL, basenameOf, dirnameOf } from './fs.js'
+import { DEV_NULL, FsError, basenameOf, dirnameOf } from './fs.js'
 import { POSIX_CLASSES, WORD_CHARS, codeOrder, collate, compareNames } from './locale.js'
 import { isOptionError, lastOf, lastValue, parseOptions, type OptionSpec, type ParsedOptions } from './options.js'
 
@@ -81,15 +81,45 @@ const missingReason = (ctx: CommandContext, path: string): string => {
   return ctx.fs.isFile(ancestor) ? ENOTDIR : ENOENT
 }
 
+type Located = { path: string } | { error: string }
+
+const locate = (ctx: CommandContext, operand: string): Located => {
+  try {
+    return { path: ctx.fs.resolvePhysical(ctx.cwd, operand) }
+  } catch (error) {
+    if (error instanceof FsError) return { error: error.message }
+    throw error
+  }
+}
+
+const isDirOperand = (ctx: CommandContext, operand: string): boolean => {
+  const located = locate(ctx, operand)
+  return 'path' in located && ctx.fs.isDir(located.path)
+}
+
 type Input = { text: string } | { error: string }
 
-const readOperand = (ctx: CommandContext, operand: string): Input => {
+export const readOperand = (ctx: CommandContext, operand: string): Input => {
   if (operand === '-') return { text: ctx.stdin }
-  const path = resolve(ctx, operand)
+  const located = locate(ctx, operand)
+  if ('error' in located) return located
+  const { path } = located
   if (ctx.fs.isDir(path)) return { error: EISDIR }
   if (operand.endsWith('/') && ctx.fs.isFile(path)) return { error: ENOTDIR }
   const text = ctx.fs.read(path)
   return text === null ? { error: missingReason(ctx, path) } : { text }
+}
+
+const writeOperand = (ctx: CommandContext, operand: string, text: string, append: boolean): string | null => {
+  const located = locate(ctx, operand)
+  if ('error' in located) return located.error
+  try {
+    if (append) ctx.fs.append(located.path, text)
+    else ctx.fs.write(located.path, text)
+    return null
+  } catch (error) {
+    return errorMessage(error)
+  }
 }
 
 const delay = (milliseconds: number, signal?: AbortSignal): Promise<boolean> =>
@@ -490,7 +520,12 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const files: Listed[] = []
   const dirs: Listed[] = []
   for (const operand of operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      io.err(`ls: cannot access '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       io.err(`ls: cannot access '${operand}': ${missingReason(ctx, path)}\n`)
       continue
@@ -892,7 +927,12 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
     return io.result()
   }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      io.err(`touch: cannot touch '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (operand.endsWith('/') && !ctx.fs.isDir(path)) {
       io.err(`touch: setting times of '${operand}': ${ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path)}\n`)
       continue
@@ -915,7 +955,12 @@ const mkdir = withOptions(MKDIR_SPEC, (ctx, options, io) => {
     return io.result()
   }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      io.err(`mkdir: cannot create directory '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     const existed = ctx.fs.exists(path)
     try {
       ctx.fs.mkdir(path, options.flags.has('p'))
@@ -953,7 +998,12 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
     return io.result()
   }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      if (!has('f')) io.err(`rm: cannot remove '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       if (!has('f')) io.err(`rm: cannot remove '${operand}': ${missingReason(ctx, path)}\n`)
       continue
@@ -996,8 +1046,10 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
 interface Transfer {
   source: string
   sourcePath: string
+  sourceError?: string
   target: string
   targetPath: string
+  targetError?: string
 }
 
 const planTransfers = (ctx: CommandContext, command: string, operands: readonly string[], io: Streams): Transfer[] => {
@@ -1010,22 +1062,35 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
     return []
   }
   const destination = operands[operands.length - 1] as string
-  const destinationPath = resolve(ctx, destination)
-  const intoDirectory = ctx.fs.isDir(destinationPath)
+  const located = locate(ctx, destination)
+  const destinationPath = 'path' in located ? located.path : ''
+  const targetError = 'error' in located ? located.error : undefined
+  const intoDirectory = targetError === undefined && ctx.fs.isDir(destinationPath)
   const sources = operands.slice(0, -1)
   if (sources.length > 1 && !intoDirectory) {
     io.err(`${command}: target '${destination}' is not a directory\n`)
     return []
   }
   return sources.map((source) => {
-    const sourcePath = resolve(ctx, source)
-    if (!intoDirectory) return { source, sourcePath, target: destination, targetPath: destinationPath }
+    const from = locate(ctx, source)
+    const sourcePath = 'path' in from ? from.path : ''
+    const sourceError = 'error' in from ? from.error : undefined
+    if (!intoDirectory) {
+      return { source, sourcePath, sourceError, target: destination, targetPath: destinationPath, targetError }
+    }
     const name = basenameOf(sourcePath)
-    return { source, sourcePath, target: joinDisplay(destination, name), targetPath: joinPath(destinationPath, name) }
+    return {
+      source,
+      sourcePath,
+      sourceError,
+      target: joinDisplay(destination, name),
+      targetPath: joinPath(destinationPath, name),
+    }
   })
 }
 
 const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null => {
+  if (transfer.sourceError !== undefined) return transfer.sourceError
   if (!ctx.fs.exists(transfer.sourcePath)) return missingReason(ctx, transfer.sourcePath)
   return transfer.source.endsWith('/') && ctx.fs.isFile(transfer.sourcePath) ? ENOTDIR : null
 }
@@ -1045,6 +1110,10 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: -r not specified; omitting directory '${source}'\n`)
       return
     }
+    if (transfer.targetError !== undefined) {
+      io.err(`cp: cannot create directory '${target}': ${transfer.targetError}\n`)
+      return
+    }
     if (isInside(targetPath, sourcePath)) {
       io.err(`cp: cannot copy a directory, '${source}', into itself, '${target}'\n`)
       return
@@ -1060,6 +1129,10 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       return
     }
   } else {
+    if (transfer.targetError !== undefined) {
+      io.err(`cp: cannot create regular file '${target}': ${transfer.targetError}\n`)
+      return
+    }
     if (targetPath === sourcePath) {
       io.err(`cp: '${source}' and '${target}' are the same file\n`)
       return
@@ -1088,6 +1161,10 @@ const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
   const missing = sourceMissing(ctx, transfer)
   if (missing) {
     io.err(`mv: cannot stat '${source}': ${missing}\n`)
+    return
+  }
+  if (transfer.targetError !== undefined) {
+    io.err(`mv: cannot move '${source}' to '${target}': ${transfer.targetError}\n`)
     return
   }
   const sourceIsDir = ctx.fs.isDir(sourcePath)
@@ -1257,8 +1334,9 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
   const inputs: WcInput[] =
     options.operands.length > 0
       ? options.operands.map((name) => {
-          const path = resolve(ctx, name)
-          return { name, input: readOperand(ctx, name), regular: name !== '-' && path !== DEV_NULL && ctx.fs.isFile(path) }
+          const located = locate(ctx, name)
+          const regular = name !== '-' && 'path' in located && located.path !== DEV_NULL && ctx.fs.isFile(located.path)
+          return { name, input: readOperand(ctx, name), regular }
         })
       : [{ name: '', input: { text: ctx.stdin }, regular: false }]
   const width = wcWidth(inputs, fields.length)
@@ -1402,7 +1480,9 @@ const grepTargets = (
   }
   return operands.flatMap((operand) => {
     if (operand === '-') return [{ name: '(standard input)', input: { text: ctx.stdin } }]
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) return [{ name: operand, input: located }]
+    const { path } = located
     const directory = ctx.fs.isDir(path)
     if (recursive && directory) {
       return isDotOperand(operand) || enter(displayBase(operand)) ? collect(path, operand) : []
@@ -1475,7 +1555,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     ? true
     : has('h')
       ? false
-      : operands.length > 1 || (recursive && (operands.length === 0 || ctx.fs.isDir(resolve(ctx, operands[0] as string))))
+      : operands.length > 1 || (recursive && (operands.length === 0 || isDirOperand(ctx, operands[0] as string)))
   const invert = has('v')
   const printing = !has('c') && !has('l') && !has('L') && !has('q')
   const contextual = printing && !has('o') && (context.before > 0 || context.after > 0)
@@ -1721,11 +1801,8 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  try {
-    ctx.fs.write(resolve(ctx, output), text)
-  } catch (error) {
-    io.err(`sort: open failed: ${output}: ${errorMessage(error)}\n`, 2)
-  }
+  const failure = writeOperand(ctx, output, text, false)
+  if (failure !== null) io.err(`sort: open failed: ${output}: ${failure}\n`, 2)
   return io.result()
 })
 
@@ -1761,11 +1838,8 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  try {
-    ctx.fs.write(resolve(ctx, outputName), text)
-  } catch (error) {
-    io.err(`uniq: ${outputName}: ${errorMessage(error)}\n`)
-  }
+  const failure = writeOperand(ctx, outputName, text, false)
+  if (failure !== null) io.err(`uniq: ${outputName}: ${failure}\n`)
   return io.result()
 })
 
@@ -1876,7 +1950,12 @@ const find: ShellCommand = (ctx) => {
     if (plan.alternatives.some((group) => passes(group, entry)) && !plan.prints) io.out(`${entry.display}\n`)
   }
   for (const root of plan.roots) {
-    const path = resolve(ctx, root)
+    const located = locate(ctx, root)
+    if ('error' in located) {
+      io.err(`find: '${root}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       io.err(`find: '${root}': ${missingReason(ctx, path)}\n`)
       continue
@@ -1983,13 +2062,8 @@ const sleep = withOptions({}, async (ctx, options, io) => {
 
 const tee = withOptions({ flags: 'ai', long: { append: 'a', 'ignore-interrupts': 'i' } }, (ctx, options, io) => {
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
-    try {
-      if (options.flags.has('a')) ctx.fs.append(path, ctx.stdin)
-      else ctx.fs.write(path, ctx.stdin)
-    } catch (error) {
-      io.err(`tee: ${operand}: ${errorMessage(error)}\n`)
-    }
+    const failure = writeOperand(ctx, operand, ctx.stdin, options.flags.has('a'))
+    if (failure !== null) io.err(`tee: ${operand}: ${failure}\n`)
   }
   io.out(ctx.stdin)
   return io.result()

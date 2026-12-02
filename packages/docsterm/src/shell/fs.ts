@@ -79,6 +79,11 @@ export class ShellFileSystem {
     return normalizePath(`${cwd}/${path}`)
   }
 
+  resolvePhysical(cwd: string, path: string): string {
+    if (path === '') throw new FsError('ENOENT', path)
+    return this.resolve(cwd, path)
+  }
+
   exists(path: string): boolean {
     const target = normalizePath(path)
     return target === DEV_NULL || this.files.has(target) || this.dirs.has(target)

@@ -2,6 +2,7 @@ import { formatMessage, getMessages } from '../messages.js'
 import { ANSI_SOURCE, normalizeOutput, stripAnsi } from '../text.js'
 import type { BackendRunResult, InteractiveRun, RunContext } from '../types.js'
 import { basicCodePointWidth } from '../width.js'
+import { readOperand } from './builtins.js'
 import type { CommandContext, CommandResult } from './context.js'
 import { isOptionError, parseOptions } from './options.js'
 
@@ -255,12 +256,8 @@ const startCommand = (args: readonly string[]): PagerStart | undefined => {
 }
 
 const readPage = (ctx: CommandContext, name: string, operand: string): { text: string } | { error: string } => {
-  if (operand === '-') return { text: ctx.stdin }
-  const path = ctx.fs.resolve(ctx.cwd, operand)
-  const directory = ctx.fs.isDir(path)
-  const text = directory ? null : ctx.fs.read(path)
-  if (text !== null) return { text }
-  return { error: `${name}: ${operand}: ${directory ? 'Is a directory' : 'No such file or directory'}\n` }
+  const input = readOperand(ctx, operand)
+  return 'error' in input ? { error: `${name}: ${operand}: ${input.error}\n` } : input
 }
 
 const copyThrough = (ctx: CommandContext, name: string, operands: readonly string[], piped: boolean): CommandResult => {
