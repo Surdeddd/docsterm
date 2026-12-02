@@ -77,7 +77,7 @@ vi.mock('../src/index', async (importOriginal) => {
   return { ...actual, DocsTerminal }
 })
 
-import * as action from '../src/svelte/action.js'
+import * as bound from '../src/svelte/bound.js'
 
 interface Svelte4Instance {
   run(text: string): Promise<RunReport>
@@ -117,14 +117,14 @@ const loaded = async () => {
       (_match, names: string) => `const {${names.replace(/ as /g, ': ')}} = internal;`,
     )
     .replace(/^import\s*\{([^}]*)\}\s*from\s*["']svelte["'];?$/m, (_match, names: string) => `const {${names}} = runtime;`)
-    .replace(/^import\s*\{([^}]*)\}\s*from\s*["']\.\/action\.js["'];?$/m, (_match, names: string) => `const {${names}} = action;`)
+    .replace(/^import\s*\{([^}]*)\}\s*from\s*["']\.\/bound\.js["'];?$/m, (_match, names: string) => `const {${names}} = bound;`)
     .replace(/^export default (\w+);?$/m, 'return $1;')
-  const factory = new Function('internal', 'runtime', 'action', body) as (
+  const factory = new Function('internal', 'runtime', 'bound', body) as (
     internal: unknown,
     runtime: unknown,
-    action: unknown,
+    bound: unknown,
   ) => Svelte4Component
-  return { DocsTerminal: factory(internal, runtime, action), tick: runtime.tick }
+  return { DocsTerminal: factory(internal, runtime, bound), tick: runtime.tick }
 }
 
 const { DocsTerminal, tick } = await loaded()
@@ -263,6 +263,35 @@ describe('DocsTerminal svelte component under Svelte 4', () => {
       ['clear', undefined],
     ])
     await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('applies run, insert, clear and focus made right after the constructor in order once a backend arrives', async () => {
+    const instance = create({})
+    const report = instance.run('ls')
+    instance.insert('git status')
+    instance.focus()
+    instance.clear()
+    expect(instances).toHaveLength(0)
+    instance.$set({ backend })
+    await tick()
+    expect(widget().calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'git status'],
+      ['clear', undefined],
+    ])
+    widget().finishMount()
+    await settle()
+    expect(widget().calls.at(-1)).toEqual(['focus', undefined])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('rejects a run that is still waiting when the component is destroyed with an AbortError', async () => {
+    const instance = create({})
+    const waiting = instance.run('whoami')
+    instance.$destroy()
+    created.length = 0
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+    expect(unhandled).toEqual([])
   })
 
   it('disposes the widget on destroy, and Svelte 4 takes the instance methods away with the context', () => {

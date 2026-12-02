@@ -2,7 +2,7 @@
 
 <script>
   import { createEventDispatcher } from 'svelte'
-  import { docsTerminal } from './action.js'
+  import { boundTerminal } from './bound.js'
 
   export let backend = undefined
   export let ai = undefined
@@ -20,12 +20,9 @@
   export let element = null
 
   const dispatch = createEventDispatcher()
-  let handle = null
+  const { handle, action: terminalAction } = boundTerminal()
 
   const withoutLabel = ({ 'aria-label': _label, ...rest }) => rest
-  const receive = (value) => {
-    if (value) handle = value
-  }
   const ready = (terminal) => {
     dispatch('ready', terminal)
     if (onReady) onReady(terminal)
@@ -62,7 +59,7 @@
 
 <div
   bind:this={element}
-  use:docsTerminal={{
+  use:terminalAction={{
     backend,
     ai,
     locale,
@@ -76,7 +73,6 @@
     onReady: ready,
     onError: failed,
     onEvent: heard,
-    handle: receive,
   }}
   {...host}
 ></div>

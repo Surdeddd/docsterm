@@ -83,7 +83,7 @@ vi.mock('../src/index', async (importOriginal) => {
   return { ...actual, DocsTerminal }
 })
 
-import { DocsTerminal, docsTerminal, type DocsTerminalProps } from '../src/svelte/index.js'
+import { DocsTerminal, docsTerminal, type DocsTerminalExports, type DocsTerminalProps } from '../src/svelte/index.js'
 
 interface Harness {
   instance(): DocsTerminal | undefined
@@ -374,6 +374,60 @@ describe('DocsTerminal svelte component instance', () => {
     const view = rendered({ backend })
     expect(view.terminal().element).toBe(target.firstElementChild)
     expect(view.terminal().element).toBe(widget().element)
+  })
+
+  it('applies run, insert, clear and focus made right after mount(), before any effect ran, in order', async () => {
+    const exports = mount(DocsTerminal as Component<Record<string, unknown>, DocsTerminalExports>, {
+      target,
+      props: { backend },
+    })
+    mounted.push(exports as unknown as Record<string, unknown>)
+    expect(instances).toHaveLength(0)
+    const report = exports.run('ls')
+    exports.insert('git status')
+    exports.focus()
+    exports.clear()
+    expect(instances).toHaveLength(0)
+    flushSync()
+    expect(widget().calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'git status'],
+      ['clear', undefined],
+    ])
+    widget().finishMount()
+    await settle()
+    expect(widget().calls.at(-1)).toEqual(['focus', undefined])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('rejects a run made right after mount() with an AbortError when the component is destroyed first', async () => {
+    const exports = mount(DocsTerminal as Component<Record<string, unknown>, DocsTerminalExports>, {
+      target,
+      props: {},
+    })
+    const waiting = exports.run('whoami')
+    flushSync()
+    unmount(exports)
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+    expect(unhandled).toEqual([])
+  })
+
+  it('leaves a run made right after mount() waiting when the component is destroyed before any effect ran, and builds no widget', async () => {
+    const exports = mount(DocsTerminal as Component<Record<string, unknown>, DocsTerminalExports>, {
+      target,
+      props: { backend },
+    })
+    let outcome = 'pending'
+    exports.run('whoami').then(
+      () => (outcome = 'resolved'),
+      () => (outcome = 'rejected'),
+    )
+    unmount(exports)
+    await settle()
+    await settle()
+    expect(outcome).toBe('pending')
+    expect(instances).toHaveLength(0)
+    expect(unhandled).toEqual([])
   })
 
   it('exposes run, insert, focus and clear on the instance', async () => {

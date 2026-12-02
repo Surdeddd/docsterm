@@ -35,27 +35,27 @@ describe('DocsTerminal.svelte source', () => {
       'svelte/internal/flags/legacy',
       'svelte/internal/client',
       'svelte',
-      './action.js',
+      './bound.js',
     ])
   })
 
   it('compiles under Svelte 5 for the server with no error and no warning', () => {
     const result = compileSvelte5(source, { filename: path, generate: 'server' })
     expect(result.warnings).toEqual([])
-    expect(specifiers(result.js.code)).toEqual(['svelte/internal/server', 'svelte', './action.js'])
+    expect(specifiers(result.js.code)).toEqual(['svelte/internal/server', 'svelte', './bound.js'])
   })
 
   it('compiles under Svelte 4 for the browser with no error and no warning', () => {
     expect(version4).toMatch(/^4\./)
     const result = compileSvelte4(source, { filename: path, generate: 'dom' })
     expect(result.warnings).toEqual([])
-    expect(specifiers(result.js.code)).toEqual(['svelte/internal', 'svelte/internal/disclose-version', 'svelte', './action.js'])
+    expect(specifiers(result.js.code)).toEqual(['svelte/internal', 'svelte/internal/disclose-version', 'svelte', './bound.js'])
   })
 
   it('compiles under Svelte 4 for the server with no error and no warning', () => {
     const result = compileSvelte4(source, { filename: path, generate: 'ssr' })
     expect(result.warnings).toEqual([])
-    expect(specifiers(result.js.code)).toEqual(['svelte/internal', 'svelte', './action.js'])
+    expect(specifiers(result.js.code)).toEqual(['svelte/internal', 'svelte', './bound.js'])
   })
 
   it('compiles under Svelte 5 with the legacy mode forced, as a reader may configure it', () => {
