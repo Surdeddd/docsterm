@@ -37,7 +37,7 @@ export interface SessionControllerOptions {
   messages: Messages
   locale?: Locale
   io: SessionIO
-  pageContext: PageContext
+  pageContext: PageContext | (() => PageContext)
   lineHistory?: () => readonly string[]
   onExecuted?(command: string): void
   onEvent?(event: DocsTerminalEvent): void
@@ -360,7 +360,7 @@ export class SessionController {
     this.opts.locale = locale
   }
 
-  setPageContext(context: PageContext): void {
+  setPageContext(context: PageContext | (() => PageContext)): void {
     this.opts.pageContext = context
   }
 
@@ -793,7 +793,7 @@ export class SessionController {
     return {
       backendId: backend.id,
       backendDescription: this.describe(),
-      context: pageContext,
+      context: typeof pageContext === 'function' ? pageContext() : pageContext,
       history: this.history.slice(-HISTORY_FOR_AI),
       locale,
       signal,

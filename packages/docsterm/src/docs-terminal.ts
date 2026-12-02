@@ -210,7 +210,6 @@ export class DocsTerminal {
 
   setPageContext(context?: Partial<PageContext>): void {
     this.options.pageContext = context
-    this.view?.session.setPageContext(collectPageContext(context))
   }
 
   dispose(): void {
@@ -231,7 +230,11 @@ export class DocsTerminal {
     }
     if (this.initialised) {
       this.initialised = false
-      this.options.backend.dispose()
+      try {
+        this.options.backend.dispose()
+      } catch (error) {
+        console.error(error)
+      }
     }
   }
 
@@ -255,7 +258,7 @@ export class DocsTerminal {
       ai: this.options.ai,
       messages,
       locale,
-      pageContext: collectPageContext(this.options.pageContext),
+      pageContext: () => collectPageContext(this.options.pageContext),
       welcome: this.options.welcome ?? (this.options.ai ? messages.welcome : messages.welcomeNoAi),
       width: modules.width,
       onEvent: (event) => this.notify(event),

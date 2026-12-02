@@ -323,6 +323,49 @@ describe('DocsTerminal options', () => {
     widget.dispose()
   })
 
+  it('survives a backend whose dispose throws and still tears the terminal down', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { widget } = await mounted({
+      backend: backend({
+        dispose: () => {
+          throw new Error('dispose blew up')
+        },
+      }),
+    })
+    expect(() => widget.dispose()).not.toThrow()
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(widget.element).toBeNull()
+    expect(element.children).toHaveLength(0)
+  })
+
+  it('reads the page context when the AI request starts and keeps the fields set by setPageContext', async () => {
+    const suggest = vi.fn(async (_input: SuggestInput) => ({ command: 'ls', explanation: '' }))
+    const ai: AIProvider = { id: 'x', suggestCommand: suggest, explainError: async () => '' }
+    const heading = document.createElement('h2')
+    try {
+      document.title = 'Page A'
+      const { widget, term } = await mounted({ ai })
+      document.title = 'Page B'
+      heading.textContent = 'Deploy'
+      document.body.append(heading)
+      term.input('#list files\r')
+      await until(() => suggest.mock.calls.length === 1, 'the first request')
+      expect(suggest.mock.calls[0]?.[0].context).toMatchObject({ title: 'Page B', headings: ['Deploy'] })
+      await settleScreen(term, 'run it? [y/N] ')
+      term.input('n\r')
+      await settleScreen(term, '$ ')
+      widget.setPageContext({ title: 'x' })
+      document.title = 'Page C'
+      term.input('#list files\r')
+      await until(() => suggest.mock.calls.length === 2, 'the second request')
+      expect(suggest.mock.calls[1]?.[0].context).toMatchObject({ title: 'x', headings: ['Deploy'] })
+      widget.dispose()
+    } finally {
+      heading.remove()
+      document.title = ''
+    }
+  })
+
   it('welcomes without AI hints when no AI is configured', async () => {
     const widget = new DocsTerminal({ backend: backend() })
     await widget.mount(element)

@@ -365,7 +365,7 @@ With an AI provider configured:
 
 - `#<request>`, for example `#find large log files`: the AI answers with one command and a one-sentence explanation. The explanation is printed first, the command directly above `run it? [y/N]`, and nothing runs without `y` or `yes` (with the Russian locale also `д` or `да`). A command too tall for the screen is refused.
 - `explain` streams an explanation of the last failed command, using the first 500 and last 1500 characters of its output.
-- The AI sees the page title, description and headings, the backend's description and the last five commands.
+- The AI sees the page title, description and headings as they are when the request starts (fields set with `pageContext` win), the backend's description and the last five commands.
 
 **`#` asks the AI only for typed lines.** The line goes to the AI only when its first non-blank character was typed by the reader: typing `#` and then pasting the question still asks the AI, and a line recalled from history counts as typed. Lines that come from a paste, `run()`, `insert()` or a Run button go to the backend unchanged: `#` is a comment in sh and Python, so pasted snippets with comments never start paid requests. In the JavaScript backend such a line is a syntax error. Without an AI provider, every `#` line goes to the backend.
 

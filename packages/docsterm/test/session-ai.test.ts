@@ -131,6 +131,24 @@ describe('what the AI is given', () => {
     expect(input?.context).toEqual(pageContext)
   })
 
+  it('asks a page context function at every request', async () => {
+    let title = 'Page A'
+    const session = new SessionController({
+      backend,
+      ai,
+      messages: getMessages('en'),
+      locale: 'en',
+      io: screen,
+      pageContext: () => ({ ...pageContext, title }),
+    })
+    title = 'Page B'
+    await session.submit('#deploy')
+    await session.submit('n')
+    title = 'Page C'
+    await session.submit('#deploy')
+    expect(ai.suggestCalls.map((input) => input.context.title)).toEqual(['Page B', 'Page C'])
+  })
+
   it('passes the same details to explanations', async () => {
     backend.describe = () => 'virtual shell'
     const session = start('ru')

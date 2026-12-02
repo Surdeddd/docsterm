@@ -33,7 +33,7 @@ export interface TerminalSessionOptions {
   ai?: AIProvider
   messages: Messages
   locale: Locale
-  pageContext: PageContext
+  pageContext: PageContext | (() => PageContext)
   welcome: string
   width?: CodePointWidth
   onEvent?(event: DocsTerminalEvent): void
@@ -424,10 +424,6 @@ export class TerminalSession {
 
   setAI(ai: AIProvider | undefined): void {
     this.controller.setAI(ai)
-  }
-
-  setPageContext(context: PageContext): void {
-    this.controller.setPageContext(context)
   }
 
   dispose(): void {
