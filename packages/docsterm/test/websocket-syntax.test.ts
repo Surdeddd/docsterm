@@ -43,6 +43,20 @@ describe('isShellComplete', () => {
     expect(verdicts(rows)).toEqual(rows)
   })
 
+  it("reads $'...' escapes and keeps single quotes literal in a ${ } that sits in double quotes or a here-document", () => {
+    const rows: Array<[string, boolean]> = [
+      ["echo $'it\\'s'", true],
+      ["echo $'a\\\\'", true],
+      ["echo $'abc", false],
+      ["echo $'it\\'s", false],
+      ['echo "${x:-\'a}\'"', true],
+      ['echo "${x:-${y:-\'a}\'}}"', true],
+      ["echo ${x:-'a}'}", true],
+      ["cat <<EOF\n${x:-'a}\nEOF", true],
+    ]
+    expect(verdicts(rows)).toEqual(rows)
+  })
+
   it('asks for more after a trailing pipe, && or ||, comments and blank lines included', () => {
     const rows: Array<[string, boolean]> = [
       ['ls |', false],

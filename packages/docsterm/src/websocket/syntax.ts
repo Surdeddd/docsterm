@@ -275,6 +275,21 @@ export function isShellComplete(source: string): boolean {
     redirect = true
   }
 
+  const quotedParam = (): boolean => {
+    for (let at = nested.length - 2; at >= 0; at -= 1) {
+      const kind = nested[at]?.kind
+      if (kind !== 'param') return kind === 'dquote' || kind === 'body'
+    }
+    return false
+  }
+
+  const ansiQuoteEnd = (from: number): number => {
+    for (let at = from; at < text.length; at += text[at] === '\\' ? 2 : 1) {
+      if (text[at] === "'") return at
+    }
+    return -1
+  }
+
   const scanBody = (context: Extract<Nested, { kind: 'body' }>): void => {
     const doc = context.docs[0]
     if (context.lineStart && doc) {
@@ -336,7 +351,7 @@ export function isShellComplete(source: string): boolean {
       index += 1
       return
     }
-    if (char === "'") {
+    if (char === "'" && !(context.kind === 'param' && quotedParam())) {
       const end = text.indexOf("'", index + 1)
       index = end === -1 ? text.length : end + 1
       return
@@ -366,6 +381,11 @@ export function isShellComplete(source: string): boolean {
     } else if (char === "'") {
       startWord(true)
       const end = text.indexOf("'", index + 1)
+      if (end === -1) return false
+      index = end + 1
+    } else if (char === '$' && next === "'") {
+      startWord(true)
+      const end = ansiQuoteEnd(index + 2)
       if (end === -1) return false
       index = end + 1
     } else if (char === '"' || char === '`') {
