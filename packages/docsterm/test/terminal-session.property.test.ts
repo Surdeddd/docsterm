@@ -63,7 +63,10 @@ interface State {
   execs: number
   readonly must: Set<string>
   readonly maybe: Set<string>
+  readonly order: string[]
   dirty: boolean
+  cleared: boolean
+  alternate: boolean
   hosts: number
 }
 
@@ -100,6 +103,11 @@ const KEY_NAMES = Object.keys(KEYS)
 const COLUMNS = [10, 13, 20, 37, 80, 120]
 const ROWS = [3, 4, 6, 10, 24]
 const SPLITS: readonly SplitKind[] = ['none', 'sync', 'async', 'throw']
+const MARKS = [
+  ['@1', 37, 10],
+  ['@2', 80, 24],
+  ['@3', 20, 6],
+] as const
 
 const PROFILES: Record<string, Profile> = {
   keys: { api: 0, resize: 0, host: 0 },
@@ -200,7 +208,10 @@ function createBackend(state: State, prompt: string, split: SplitKind): Backend 
       const emit = (text: string, token?: string) => {
         if (!context || context.signal.aborted) return false
         context.write(text)
-        if (token) state.must.add(token)
+        if (token) {
+          state.must.add(token)
+          state.order.push(token)
+        }
         return true
       }
       if (name === 'e') {
@@ -239,6 +250,7 @@ function createBackend(state: State, prompt: string, split: SplitKind): Backend 
         })
         const alternate = name === 't'
         let over = false
+        if (alternate) state.alternate = true
         emit(alternate ? `\x1b[?1049h\x1b[HTUI ${id}` : `name${id}? `)
         return {
           done,
@@ -400,7 +412,16 @@ interface Outcome {
 }
 
 async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
-  const state: State = { execs: 0, must: new Set(), maybe: new Set(), dirty: false, hosts: 0 }
+  const state: State = {
+    execs: 0,
+    must: new Set(),
+    maybe: new Set(),
+    order: [],
+    dirty: false,
+    cleared: false,
+    alternate: false,
+    hosts: 0,
+  }
   const violations: string[] = []
   const rng = mulberry(options.seed)
   const prompt = options.prompt ?? pick(rng, options.prompts ?? PROMPTS)
@@ -420,6 +441,9 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
   })
   const harness: Harness = { term, session }
   const { controller } = internals(session)
+  term.onData((data) => session.input(data))
+  term.onResize(({ cols, rows }) => session.resize(cols, rows))
+  const type = (data: string) => term.input(data, true)
   const tickets: Array<{ index: number; text: string; settled: boolean }> = []
   const rejections: unknown[] = []
   const onRejection = (reason: unknown) => rejections.push(reason)
@@ -452,7 +476,7 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
         )
         return false
       }
-      if (controller.isInteractive) session.input('q')
+      if (controller.isInteractive) type('q')
       await sleep(1)
       const held =
         controller.isConfirming && queue.every((item) => typeof item !== 'string' && (item.kind === 'clear' || item.source === 'api'))
@@ -475,6 +499,16 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
       const count = occurrences(text, token)
       if (count > 1) report(`output ${token} is on the screen ${count} times`, index)
     }
+    const shown = state.order.filter((token) => text.includes(token))
+    for (const [position, token] of shown.entries()) {
+      const previous = shown[position - 1]
+      if (previous !== undefined && text.indexOf(token) < text.indexOf(previous)) {
+        report(`output ${token} is above ${previous}, which was written before it`, index)
+        break
+      }
+    }
+    const welcomes = text.split('\n').filter((line) => line === 'welcome').length
+    if (welcomes > 1 || (welcomes === 0 && !state.cleared)) report(`the welcome line is on the screen ${welcomes} times`, index)
     if (state.dirty) {
       state.must.clear()
       if (internals(session).queue.length === 0) state.dirty = false
@@ -488,8 +522,11 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
     for (const [index, op] of ops.entries()) {
       try {
         if (op.type === 'input') {
-          if (op.data.includes('\x0c') || /(^|[\n~])(clear)/.test(op.data)) state.dirty = true
-          session.input(op.data)
+          if (op.data.includes('\x0c') || /(^|[\n~])(clear)/.test(op.data)) {
+            state.dirty = true
+            state.cleared = true
+          }
+          type(op.data)
         } else if (op.type === 'resize') resize(harness, op.cols, op.rows)
         else if (op.type === 'run') {
           const entry = { index, text: op.text, settled: false }
@@ -505,10 +542,13 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
         } else if (op.type === 'insert') session.insert(op.text)
         else if (op.type === 'clear') {
           state.dirty = true
+          state.cleared = true
           session.clear()
         } else if (op.type === 'host') {
           const token = `<H${(state.hosts += 1)}>`
-          state.maybe.add(token)
+          if (state.alternate) state.maybe.add(token)
+          else state.must.add(token)
+          state.order.push(token)
           session.host.write(`${token}\n`)
         } else if (op.type === 'wait') await sleep(op.ms)
         else await check(index)
@@ -518,10 +558,10 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
     }
     await check()
     for (let round = 0; round < 6 && (controller.isConfirming || controller.isContinuing); round += 1) {
-      session.input('\x03')
+      type('\x03')
       await quiesce()
     }
-    session.input('\x15')
+    type('\x05\x15')
     await quiesce()
     for (const entry of tickets) if (!entry.settled) report(`run(${JSON.stringify(entry.text)}) from op ${entry.index} never settled`)
     const before = state.execs
@@ -529,6 +569,19 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
     if (!final) report('a final run("e") did not settle in 2 s')
     else if (final.exitCode !== 0 || state.execs !== before + 1) report(`a final run("e") reported ${JSON.stringify(final)}`)
     await check()
+    for (const [mark, cols, rows] of MARKS) {
+      type(mark)
+      resize(harness, cols, rows)
+    }
+    await check()
+    const marked = MARKS.map(([mark]) => mark).join('')
+    const { editor } = internals(session)
+    if (editor.value !== marked) report(`the line holds ${JSON.stringify(editor.value)} after the last reflows, expected ${JSON.stringify(marked)}`)
+    const text = bufferText(term)
+    for (const piece of [MARKS[0][0], marked]) {
+      const count = occurrences(text, piece)
+      if (count !== 1) report(`the typed marker ${piece} is on the screen ${count} times`)
+    }
   } catch (error) {
     report(`threw ${error instanceof Error ? error.stack : String(error)}`)
   }
