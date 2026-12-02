@@ -64,8 +64,12 @@ test.describe('python terminal', () => {
     await servePyodide(context, { network: true })
     await page.goto('/')
     await boot(page)
-    const output = await python(page, 'pip install snowballstemmer', 90_000)
-    expect(output.join('\n')).toMatch(/snowballstemmer/)
+    const install = () => python(page, 'pip install snowballstemmer', 90_000)
+    let output = await install()
+    if (output.some((line) => /^ERROR: .*fetch/i.test(line))) output = await install()
+    expect(output.at(-1), `pip install printed:\n${output.join('\n')}`).toMatch(
+      /^Successfully installed snowballstemmer-\d+(?:\.\d+)+$/,
+    )
     expect(await python(page, "import snowballstemmer; snowballstemmer.stemmer('english').stemWord('running')")).toEqual([
       "'run'",
     ])
