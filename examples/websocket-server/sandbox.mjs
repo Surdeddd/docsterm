@@ -86,8 +86,17 @@ export function ensureSpawnHelper() {
   return fixed
 }
 
+const installedPtyVersion = () => {
+  try {
+    return require('node-pty/package.json').version
+  } catch {
+    return null
+  }
+}
+
 export function checkPty() {
-  const { version } = require('node-pty/package.json')
+  const version = installedPtyVersion()
+  if (version === null) return `node-pty ${PTY_VERSION} is required: it is not installed`
   return version === PTY_VERSION
     ? null
     : `node-pty ${PTY_VERSION} is required (found ${version}): the server writes to its pty file descriptor itself`

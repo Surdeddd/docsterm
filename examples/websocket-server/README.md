@@ -151,7 +151,7 @@ Behaviour details:
 - **Token.** With `TOKEN` set, a client must present it as `?token=` in the URL or as the first message `{"type":"auth","token":"…"}`. The comparison is constant-time, and every attempt, a wrong `?token=` included, counts against `CONNECTS_PER_MINUTE_PER_IP`, so tokens cannot be guessed at line rate. A token in a public docs page is visible to every reader; it limits casual use, it is not a secret.
 - **Limits.** Connections and connection attempts per client and in total are limited. Clients are grouped by IPv4 address and by IPv6 /64 network (IPv4-mapped IPv6 addresses count as IPv4). Behind a reverse proxy every reader appears with the proxy's address, so raise `MAX_CONNECTIONS_PER_IP` and `CONNECTS_PER_MINUTE_PER_IP` or enforce limits in the proxy. Refusals are logged at most ten times per ten seconds, followed by a count of the suppressed lines.
 - **Boundary spoofing.** The shell keeps its per-connection nonce in `__dt_n`, so a reader who prints a forged boundary on purpose (or redefines `__dt_*`) can end or confuse only their own command and session; other connections have other nonces and other sandboxes.
-- **Logs** contain connection ids, client addresses, exit reasons and close codes, and on a crash the stack frames of the error. They never contain commands, keystrokes, output, URLs, tokens or error messages.
+- **Logs** contain connection ids, client addresses, exit reasons and close codes, and on a crash the stack frames of the error. They never contain commands, keystrokes, output, URLs, tokens or an error message that a reader could shape. The one message they carry is the reason a sandbox could not be created (`sandbox-failed reason=…`), which comes from the server's own setup: Docker and node-pty.
 - **Host.** The server listens on `127.0.0.1` by default. Put it behind a TLS-terminating proxy (`wss://`) before exposing it.
 
 ## Configuration
@@ -208,7 +208,7 @@ The test starts the server with `SANDBOX=local NODE_ENV=test PORT=0`. To try ano
 
 node-pty 1.1.0 can install its `spawn-helper` without the executable bit (`posix_spawnp failed`); the server fixes the mode at startup.
 
-The server writes to the pty's file descriptor itself instead of through node-pty's `write`, whose queue in 1.1.0 has no limit and retries a full terminal on every turn of the event loop. This uses the `fd` of a node-pty 1.1.0 terminal, so the server refuses to start with any other node-pty version.
+The server writes to the pty's file descriptor itself instead of through node-pty's `write`, whose queue in 1.1.0 has no limit and retries a full terminal on every turn of the event loop. This uses the `fd` of a node-pty 1.1.0 terminal, so the server refuses to start with any other node-pty version, or without node-pty, and says so in one line that starts with `docsterm-server:`. A sandbox that cannot be created, for example because the terminal has no `fd`, is logged once with its reason as `sandbox-failed reason=…`, and the client is closed with 1011.
 
 ## Known limitations
 

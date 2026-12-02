@@ -441,7 +441,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
         if (disposed) await box.destroy().catch(() => undefined)
         return box
       },
-      () => null,
+      (error) => {
+        log('sandbox-failed', { reason: error?.message ?? String(error) })
+        return null
+      },
     )
     creation = made
     const box = await made

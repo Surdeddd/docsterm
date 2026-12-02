@@ -1,15 +1,18 @@
 // @vitest-environment node
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -85,6 +88,7 @@ interface LimitsModule {
 }
 
 interface SandboxModule {
+  ensureSpawnHelper(): string[]
   dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
   createDetachGuard(): (data: string) => string
   dockerSandbox(
@@ -169,9 +173,13 @@ const exited = (child: ChildProcess): Promise<number | null> =>
     ? Promise.resolve(child.exitCode)
     : new Promise((resolve) => child.once('exit', (code) => resolve(code)))
 
-const startServer = (overrides: Record<string, string> = {}, nodeArgs: string[] = []): Promise<TestServer> =>
+const startServer = (
+  overrides: Record<string, string> = {},
+  nodeArgs: string[] = [],
+  entry = serverPath,
+): Promise<TestServer> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...nodeArgs, serverPath], {
+    const child = spawn(process.execPath, [...nodeArgs, entry], {
       env: baseEnv(overrides),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -848,6 +856,86 @@ describe('websocket reference server: docker sandbox arguments', () => {
     } finally {
       closeSync(fd)
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('websocket reference server: node-pty guard', () => {
+  const copies: string[] = []
+
+  const serverNextTo = (pty: { version: string; source?: string } | null): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-pty-'))
+    copies.push(dir)
+    for (const name of readdirSync(serverDir)) {
+      if (name.endsWith('.mjs') || name === 'package.json') copyFileSync(join(serverDir, name), join(dir, name))
+    }
+    mkdirSync(join(dir, 'node_modules'))
+    symlinkSync(realpathSync(join(serverDir, 'node_modules', 'ws')), join(dir, 'node_modules', 'ws'))
+    if (pty) {
+      const ptyDir = join(dir, 'node_modules', 'node-pty')
+      mkdirSync(ptyDir)
+      writeFileSync(join(ptyDir, 'package.json'), JSON.stringify({ name: 'node-pty', version: pty.version, main: 'index.js' }))
+      writeFileSync(join(ptyDir, 'index.js'), pty.source ?? '')
+    }
+    return join(dir, 'server.mjs')
+  }
+
+  const refusal = (entry: string) => {
+    const result = spawnSync(process.execPath, [entry], { env: baseEnv({ NODE_PATH: '' }), encoding: 'utf8', timeout: 20_000 })
+    return { status: result.status, stdout: result.stdout, lines: result.stderr.split('\n').filter((line) => line !== '') }
+  }
+
+  beforeAll(async () => {
+    const sandbox = (await import(pathToFileURL(`${serverDir}sandbox.mjs`).href)) as SandboxModule
+    sandbox.ensureSpawnHelper()
+  })
+
+  afterAll(() => {
+    for (const dir of copies.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('refuses to start next to another version of node-pty with one line and exit 1', () => {
+    expect(refusal(serverNextTo({ version: '1.2.0' }))).toEqual({
+      status: 1,
+      stdout: '',
+      lines: ['docsterm-server: node-pty 1.1.0 is required (found 1.2.0): the server writes to its pty file descriptor itself'],
+    })
+  })
+
+  it('refuses to start without node-pty with one line and exit 1, not a stack trace', () => {
+    expect(refusal(serverNextTo(null))).toEqual({
+      status: 1,
+      stdout: '',
+      lines: ['docsterm-server: node-pty 1.1.0 is required: it is not installed'],
+    })
+  })
+
+  it('logs once why a sandbox could not be created when node-pty hides the pty file descriptor, and closes with 1011', async () => {
+    const real = realpathSync(join(serverDir, 'node_modules', 'node-pty'))
+    const source = [
+      `const real = require(${JSON.stringify(real)})`,
+      'exports.spawn = (...args) => {',
+      '  const term = real.spawn(...args)',
+      '  return new Proxy(term, {',
+      "    get: (target, key) => (key === 'fd' ? undefined : typeof target[key] === 'function' ? target[key].bind(target) : target[key]),",
+      '  })',
+      '}',
+    ].join('\n')
+    const hidden = await startServer({ READY_WAIT_MS: '1000' }, [], serverNextTo({ version: '1.1.0', source }))
+    try {
+      const client = await connect(hidden.url)
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+      const failed = hidden
+        .logs()
+        .split('\n')
+        .filter((line) => line.includes(' sandbox-failed '))
+        .map((line) => line.replace(/^docsterm-server \S+ /, ''))
+      expect({ failed, sandboxDirs: sandboxDirsOf(hidden.pid) }).toEqual({
+        failed: ['sandbox-failed conn=1 reason=node-pty 1.1.0 is required: the pty file descriptor is not available'],
+        sandboxDirs: [],
+      })
+    } finally {
+      await hidden.stop()
     }
   })
 })
