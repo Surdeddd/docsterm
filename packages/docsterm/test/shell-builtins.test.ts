@@ -1790,6 +1790,18 @@ describe('head and tail counts [SB-30]', () => {
   })
 })
 
+describe('sort keys [SB-31]', () => {
+  it('sort rejects zero character offsets and end fields', async () => {
+    expect(await sb.sh('sort -k1.0 nums.txt')).toEqual(
+      failed("sort: character offset is zero: invalid field specification '1.0'\n", 2),
+    )
+    expect(await sb.sh('sort -k 1,0 nums.txt')).toEqual(
+      failed("sort: field number is zero: invalid field specification '1,0'\n", 2),
+    )
+    expect(await sb.sh('sort -k1,1.0 nums.txt')).toEqual(ok('10\n10\n2\n9\n'))
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))

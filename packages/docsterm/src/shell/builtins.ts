@@ -1939,7 +1939,8 @@ const parseKey = (raw: string): SortKey | string => {
       : `sort: invalid number at field start: invalid count at start of '${raw}'`
   }
   const startField = Number(match[1])
-  if (startField === 0) return `sort: field number is zero: invalid field specification '${raw}'`
+  if (startField === 0 || Number(match[4] ?? 1) === 0) return `sort: field number is zero: invalid field specification '${raw}'`
+  if (Number(match[2] ?? 1) === 0) return `sort: character offset is zero: invalid field specification '${raw}'`
   const letters = `${match[3] ?? ''}${match[6] ?? ''}`
   return {
     startField,
