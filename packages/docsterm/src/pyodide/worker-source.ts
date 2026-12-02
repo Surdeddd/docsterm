@@ -518,6 +518,8 @@ const flush = (owner) => {
 
 let dead = false
 
+const errorName = (error) => (error instanceof Error ? error.name + ': ' + error.message : String(error))
+
 const fatal = (error) => {
   if (dead) return
   dead = true
@@ -525,8 +527,6 @@ const fatal = (error) => {
   const exited = Number.isInteger(error.status)
   post({ type: 'fatal', status: exited ? error.status & 255 : null, reason: exited ? '' : errorName(error) })
 }
-
-const errorName = (error) => (error instanceof Error ? error.name + ': ' + error.message : String(error))
 
 let notified = null
 
@@ -672,7 +672,7 @@ const check = (request) => {
 }
 
 const divide = (request) => {
-  let pieces = [request.text]
+  let pieces
   try {
     pieces = JSON.parse(driver.split(request.text))
   } catch {

@@ -28,7 +28,7 @@ const startsExpansion = (char: string, next: string | undefined) =>
 
 const startsDollarQuote = (char: string, next: string | undefined) => char === '$' && (next === "'" || next === '"')
 
-const continuationAt =(chars: readonly string[], index: number): number => {
+const continuationAt = (chars: readonly string[], index: number): number => {
   if (chars[index] !== '\\') return 0
   if (chars[index + 1] === '\n') return 1
   return chars[index + 1] === '\r' && chars[index + 2] === '\n' ? 2 : 0

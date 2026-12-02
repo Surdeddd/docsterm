@@ -316,7 +316,6 @@ export class WorkerSession {
   fail(text: string, exitCode: number): void {
     if (this.closed) return
     if (text !== '') this.report(text)
-    this.rejectBoot(new Error(text.trimEnd()))
     this.close(exitCode)
   }
 
