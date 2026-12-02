@@ -356,7 +356,7 @@ function splitWith(acorn: Acorn, text: string): string[] {
     return wrapObject(acorn, source) === null ? [text] : [trimBlankLines(text)]
   }
   const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
-  if (statements.length === 0) return [trimBlankLines(text)]
+  if (statements.length === 0 || isStrict(program)) return [trimBlankLines(text)]
   const pieces: string[] = []
   let start = 0
   for (let index = 0; index < statements.length - 1; index += 1) {

@@ -65,6 +65,16 @@ describe('split', () => {
     expect(await split('#!/usr/bin/env node\nconsole.log(1)\n2')).toEqual(['#!/usr/bin/env node\nconsole.log(1)', '2'])
   })
 
+  it("keeps a block whose directive prologue holds 'use strict' as one piece [R-5]", async () => {
+    expect(await split("'use strict'\nundeclared = 1\nundeclared")).toEqual(["'use strict'\nundeclared = 1\nundeclared"])
+    expect(await split("\n// strict\n'use strict';\nfunction f() { return this === undefined }\nf()\n")).toEqual([
+      "// strict\n'use strict';\nfunction f() { return this === undefined }\nf()",
+    ])
+    expect(await split("'other directive'\n'use strict'\na()\nb()")).toEqual(["'other directive'\n'use strict'\na()\nb()"])
+    expect(await split("a()\n'use strict'\nb()")).toEqual(['a()', "'use strict'", 'b()'])
+    expect(await split("'not strict'\na()")).toEqual(["'not strict'", 'a()'])
+  })
+
   it('answers at once once the parser is loaded', async () => {
     const { backend: js } = backend()
     await js.split?.('1')
