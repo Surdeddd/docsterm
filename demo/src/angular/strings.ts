@@ -37,7 +37,7 @@ const en: AngularStrings = {
 const ru: AngularStrings = {
   documentTitle: 'docsterm - компонент для Angular',
   title: 'Angular, standalone',
-  lead: 'Эта страница рендерит DocsTerminalComponent из docsterm/angular, собранный заранее (AOT). Смена темы идёт через input и должна оставлять терминал и всё, что в нём набрано; размонтирование и повторное монтирование дают новый терминал.',
+  lead: 'Эта страница рендерит DocsTerminalComponent из docsterm/angular, собранный заранее (AOT). Смена темы идёт через вход и должна оставлять терминал и всё, что в нём набрано; размонтирование и повторное монтирование дают новый терминал.',
   themeToggle: 'сменить тему',
   runStatus: 'запустить orbit status через handle',
   unmount: 'размонтировать терминал',
