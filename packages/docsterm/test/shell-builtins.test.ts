@@ -1477,6 +1477,22 @@ describe('empty operands [SB-1]', () => {
   })
 })
 
+describe('cp and mv with a . or .. source [SB-2]', () => {
+  it('cp -r dir/. dest merges the contents of dir into an existing dest', async () => {
+    sb.fs.mkdir('/project/dest')
+    sb.fs.write('/project/dest/old', 'o\n')
+    expect(await sb.sh('cp -r src/. dest')).toEqual(ok(''))
+    expect(sb.fs.list('/project/dest')).toEqual(['config.ts', 'index.ts', 'old'])
+    sb.fs.mkdir('/project/up')
+    expect(await sb.sh('cp -r src/.. up')).toEqual(failed("cp: cannot copy a directory, 'src/..', into itself, 'up/.'\n"))
+    expect(await sb.sh('cp -r . dest')).toEqual(failed("cp: cannot copy a directory, '.', into itself, 'dest/.'\n"))
+    expect(await sb.sh('mv src/. moved')).toEqual(failed("mv: cannot move 'src/.' to 'moved': Device or resource busy\n"))
+    expect(await sb.sh('mv src/. dest')).toEqual(failed("mv: cannot move 'src/.' to 'dest/.': Device or resource busy\n"))
+    expect(sb.fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
+    expect(sb.fs.exists('/project/moved')).toBe(false)
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({

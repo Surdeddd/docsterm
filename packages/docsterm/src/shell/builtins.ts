@@ -13,6 +13,7 @@ const MATCH_END = '\x1b[m\x1b[K'
 const ENOENT = 'No such file or directory'
 const ENOTDIR = 'Not a directory'
 const EISDIR = 'Is a directory'
+const EBUSY = 'Device or resource busy'
 const DIRECTORY_SIZE = 4096
 const MAX_TIMER = 2 ** 31 - 1
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -1078,13 +1079,14 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
     if (!intoDirectory) {
       return { source, sourcePath, sourceError, target: destination, targetPath: destinationPath, targetError }
     }
-    const name = basenameOf(sourcePath)
+    const dot = isDotOperand(source)
+    const name = dot ? '.' : basenameOf(sourcePath)
     return {
       source,
       sourcePath,
       sourceError,
       target: joinDisplay(destination, name),
-      targetPath: joinPath(destinationPath, name),
+      targetPath: dot ? destinationPath : joinPath(destinationPath, name),
     }
   })
 }
@@ -1165,6 +1167,10 @@ const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
   }
   if (transfer.targetError !== undefined) {
     io.err(`mv: cannot move '${source}' to '${target}': ${transfer.targetError}\n`)
+    return
+  }
+  if (isDotOperand(source)) {
+    io.err(`mv: cannot move '${source}' to '${target}': ${EBUSY}\n`)
     return
   }
   const sourceIsDir = ctx.fs.isDir(sourcePath)
