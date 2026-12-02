@@ -167,7 +167,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 - `exit()`, `quit()` and `sys.exit(n)` end the command with status `n & 0xFF` (`True` is 1; a non-integer code is printed and gives 1).
 - When the runtime itself dies, the command ends and the runtime restarts: `os._exit(n)` ends with status `n & 0xFF`, and a fatal error such as a JavaScript stack overflow inside Python prints `Python runtime crashed: RangeError: Maximum call stack size exceeded` and ends with 1.
 - Files live in Pyodide's in-memory file system and disappear on reload or restart.
-- After Ctrl+C the terminal shows `^C`, as with the other backends, and no `KeyboardInterrupt` traceback. What the program prints while it stops, in an `except KeyboardInterrupt:` handler or a `finally:` block, still appears above the prompt, and a program that handles the interrupt ends with its own exit code, as in CPython.
+- After Ctrl+C the terminal shows `^C` and no traceback, and records the command with exit 130, as with the other backends. The running code receives one interrupt: `KeyboardInterrupt` where it computes or sleeps, `asyncio.CancelledError` where it awaits (see the table below). What the program prints while it handles it, in an `except` or `finally` block and also after an `await` there, appears above the prompt. The backend's own `run()` resolves with the exit code the program ends with: 0 when it handled the interrupt, 130 when it did not.
 - For production, self-host the runtime with `indexURL`: from the CDN the files load without an integrity check.
 
 What Ctrl+C does depends on cross-origin isolation, that is, whether the page is served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (every cross-origin resource the page loads then needs CORS or `Cross-Origin-Resource-Policy`):
@@ -175,8 +175,8 @@ What Ctrl+C does depends on cross-origin isolation, that is, whether the page is
 | Running code | Cross-origin isolated | Not isolated |
 | --- | --- | --- |
 | A busy loop | `KeyboardInterrupt`, variables kept | the runtime restarts after 0.5 s and variables are lost |
-| `await`, asyncio tasks | `KeyboardInterrupt`, variables kept | cancelled in place, variables kept |
-| `time.sleep()` | `KeyboardInterrupt`, variables kept | interrupted in place where the browser supports JSPI (Chromium); elsewhere it restarts like a busy loop |
+| `await`, asyncio tasks | cancelled in place (`asyncio.CancelledError`), variables kept | cancelled in place (`asyncio.CancelledError`), variables kept |
+| `time.sleep()` | `KeyboardInterrupt`, variables kept | `KeyboardInterrupt` in place where the browser supports JSPI (Chromium); elsewhere it restarts like a busy loop |
 
 If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime restarts and prints `runtime restarted, variables, installed packages and files were reset`. A bare `run_sync(promise)` cannot be cancelled and always ends this way. Output printed by background tasks of an earlier command appears in whichever command runs at the time, and a partial line printed between commands appears at the end of the next one.
 
