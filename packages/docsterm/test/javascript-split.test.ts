@@ -130,6 +130,14 @@ describe('split', () => {
     expect(await split('console.log(v)\nvar v = 1')).toEqual(['console.log(v)\nvar v = 1'])
   })
 
+  it('keeps a block whole when a function is declared again below a use, as in the hoisting demo [N-A]', async () => {
+    const demo = 'function foo() { return 1 }\nconsole.log(foo())\nfunction foo() { return 2 }'
+    expect(await split(demo)).toEqual([demo])
+    const arrow = "var greet = () => 'arrow'\ngreet()\nfunction greet() { return 'decl' }\ngreet()"
+    expect(await split(arrow)).toEqual([arrow])
+    expect(await split('function a() {}\nfunction a() { return 2 }\na()')).toEqual(['function a() {}', 'function a() { return 2 }', 'a()'])
+  })
+
   it('answers at once once the parser is loaded', async () => {
     const { backend: js } = backend()
     await js.split?.('1')

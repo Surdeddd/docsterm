@@ -407,8 +407,9 @@ function usesHoistedName(statements: readonly AnyNode[]): boolean {
   const references: Array<Set<string>> = []
   const declared = new Set<string>()
   for (let later = 0; later < statements.length; later += 1) {
-    const names = hoistedNames(statements[later] as AnyNode)
-    const hoisted = names.filter((name) => !declared.has(name))
+    const statement = statements[later] as AnyNode
+    const names = hoistedNames(statement)
+    const hoisted = statement.type === 'FunctionDeclaration' ? names : names.filter((name) => !declared.has(name))
     if (hoisted.length > 0 && reachesBefore(statements, later, hoisted, references)) return true
     for (const name of names) declared.add(name)
   }
