@@ -33,8 +33,6 @@ const crossOriginIsolation = (): Plugin => ({
 
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url))
 
-const angularOut = fileURLToPath(new URL('../tools/angular-consumer/node_modules/.out-demo', import.meta.url))
-
 export default defineConfig({
   plugins: [
     react(),
@@ -42,9 +40,8 @@ export default defineConfig({
     crossOriginIsolation(),
     ...angularAot({
       project: fileURLToPath(new URL('../tools/angular-consumer/tsconfig.demo.json', import.meta.url)),
-      outDir: angularOut,
+      root: fileURLToPath(new URL('./src', import.meta.url)),
       sources: fileURLToPath(new URL('./src/angular', import.meta.url)),
-      compiled: `${angularOut}/angular`,
     }),
   ],
   define: {

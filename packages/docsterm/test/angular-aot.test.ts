@@ -26,9 +26,9 @@ const node = (script: string, ...args: string[]) =>
 
 describe('the built angular entry in an application compiled ahead of time', () => {
   it('links, mounts, runs a command, takes a theme without a remount and unmounts, with and without zone.js', () => {
-    expect(existsSync(resolve(dist, 'binding.js')), 'run pnpm build first: dist/binding.js is missing').toBe(true)
-    const build = node(resolve(tools, 'angular-build/build.mjs'), resolve(dist, 'angular'))
-    expect(build.status, build.stderr).toBe(0)
+    for (const built of ['binding.js', 'angular/index.js']) {
+      expect(existsSync(resolve(dist, built)), `run pnpm build first: packages/docsterm/dist/${built} is missing`).toBe(true)
+    }
     const run = node(resolve(tools, 'angular-consumer/run.mjs'))
     expect(run.status, run.stderr).toBe(0)
     const line = run.stdout.trim().split('\n').at(-1) ?? ''

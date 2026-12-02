@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
@@ -6,9 +7,8 @@ import { compile } from './ngc.mjs'
 import { SINGLETONS } from './plugin.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const compiled = join(here, 'node_modules', '.out')
 
-async function bundle(entry) {
+async function bundle(compiled, entry) {
   const output = await build({
     root: here,
     configFile: false,
@@ -28,6 +28,11 @@ async function bundle(entry) {
 }
 
 export async function bundleApps() {
-  compile(join(here, 'tsconfig.json'), compiled)
-  return { zoneless: await bundle('zoneless'), zone: await bundle('zone') }
+  const compiled = mkdtempSync(join(here, 'node_modules', '.out-'))
+  try {
+    compile(join(here, 'tsconfig.json'), compiled)
+    return { zoneless: await bundle(compiled, 'zoneless'), zone: await bundle(compiled, 'zone') }
+  } finally {
+    rmSync(compiled, { recursive: true, force: true })
+  }
 }
