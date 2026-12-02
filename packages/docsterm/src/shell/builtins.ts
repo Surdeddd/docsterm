@@ -1638,7 +1638,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
   const invert = has('v')
   const listing = lastOf(options, ['l', 'L'])
   const printing = !has('c') && listing === undefined && !has('q')
-  const contextual = printing && !has('o') && (context.before > 0 || context.after > 0)
+  const contextual = printing && !has('o') && ['A', 'B', 'C'].some((key) => options.values.has(key))
   const selects = (line: string): boolean => {
     matcher.lastIndex = 0
     return matcher.test(line) !== invert

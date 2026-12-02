@@ -1538,6 +1538,13 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh('grep -L x empty.txt')).toEqual(failed('', 1, 'empty.txt\n'))
     expect(await sb.sh('grep -L 200 access.log empty.txt')).toEqual(ok('empty.txt\n'))
   })
+
+  it('-C0 still separates non-adjacent matches with -- [SB-11]', async () => {
+    sb.fs.write('/project/m.txt', 'a\na\nb\na\nc\nd\na\n')
+    expect(await sb.sh('grep -n -C0 a m.txt')).toEqual(ok('1:a\n2:a\n--\n4:a\n--\n7:a\n'))
+    expect(await sb.sh('grep -A0 a m.txt')).toEqual(ok('a\na\n--\na\n--\na\n'))
+    expect(await sb.sh('grep a m.txt')).toEqual(ok('a\na\na\na\n'))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {
