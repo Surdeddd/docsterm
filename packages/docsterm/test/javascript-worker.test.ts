@@ -170,12 +170,14 @@ class ThreadWorker implements WorkerLike {
   terminated = false
   logs = 0
   logged = 0
+  waits = 0
   private readonly thread: Worker
 
   constructor(source: string) {
     this.thread = new Worker(source, { eval: true })
     this.thread.on('message', (data: unknown) => {
       if (this.terminated) return
+      if ((data as { type?: unknown } | null)?.type === 'waiting') this.waits += 1
       if ((data as { type?: unknown } | null)?.type === 'log') {
         this.logs += 1
         this.logged += String((data as { text?: unknown }).text).length
@@ -1104,12 +1106,12 @@ describe('cancellation and timeouts', () => {
     fakeTimers()
     const interrupted = session()
     const waiting = backend.run('await new Promise((r) => setTimeout(r, 60000))', interrupted.context)
-    await dispatched()
+    await until(() => workers[0]?.waits === 1)
     interrupted.controller.abort()
     expect(await waiting).toEqual({ output: '', exitCode: 130 })
     const slow = session()
     const pending = backend.run("console.log('before'); await new Promise(() => {})", slow.context)
-    await until(() => slow.writes.length > 0)
+    await until(() => workers[0]?.waits === 2)
     await vi.advanceTimersByTimeAsync(300)
     expect(await pending).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
     expect(slow.writes).toEqual(['before\n'])
@@ -1118,8 +1120,7 @@ describe('cancellation and timeouts', () => {
     const looping = backend.run('while (true) {}')
     await dispatched()
     await vi.advanceTimersByTimeAsync(300)
-    expect(workers).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(300)
+    expect(workers).toHaveLength(2)
     expect(await looping).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
     expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
     expect(workers).toHaveLength(2)
@@ -1130,15 +1131,15 @@ describe('cancellation and timeouts', () => {
     const { backend, workers } = await start({ timeoutMs: 300 })
     await backend.run('var kept = 1')
     fakeTimers()
-    for (const source of ['new Promise(() => {})', 'await null; new Promise(() => {})']) {
+    for (const [index, source] of ['new Promise(() => {})', 'await null; new Promise(() => {})'].entries()) {
       const pending = backend.run(source)
-      await dispatched()
+      await until(() => workers[0]?.waits === index + 1)
       await vi.advanceTimersByTimeAsync(300)
       expect(await pending, source).toEqual({ output: 'Promise { <pending> }\ntimed out after 0.3 s', exitCode: 124 })
     }
     const { controller, context } = session()
     const interrupted = backend.run("console.log('before'); new Promise(() => {})", context)
-    await dispatched()
+    await until(() => workers[0]?.waits === 3)
     controller.abort()
     expect(await interrupted).toEqual({ output: 'Promise { <pending> }', exitCode: 130 })
     vi.useRealTimers()
@@ -1215,7 +1216,7 @@ describe('cancellation and timeouts', () => {
     fakeTimers()
     const { writes, context } = session()
     const streamed = backend.run("console.log('started'); await new Promise((r) => setTimeout(r, 5000)); 'slow'", context)
-    await until(() => writes.length > 0)
+    await until(() => writes.length > 0 && workers[0]?.waits === 1)
     await vi.advanceTimersByTimeAsync(300)
     expect(await streamed).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
     expect(writes).toEqual(['started\n'])
