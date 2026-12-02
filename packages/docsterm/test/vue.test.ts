@@ -375,33 +375,42 @@ describe('DocsTerminal vue component', () => {
   it('notices a reactive theme and a reactive page context changed in place, and hands the widget the raw objects', async () => {
     const theme = reactive({ background: '#000000', foreground: '#ffffff' })
     const pageContext = reactive({ title: 'Install' })
-    const view = mountVue({ backend, theme, pageContext })
+    mountVue({ backend, theme, pageContext })
     expect(isReactive(theme)).toBe(true)
+    const calls = (): Array<['setOptions', { theme?: object; pageContext?: object }]> =>
+      structuredClone(instances[0]?.calls ?? []) as never
     theme.background = '#101010'
     await nextTick()
+    expect(calls()).toStrictEqual([['setOptions', { theme: { background: '#101010', foreground: '#ffffff' } }]])
     pageContext.title = 'Usage'
     await nextTick()
+    expect(calls().at(-1)).toStrictEqual(['setOptions', { pageContext: { title: 'Usage' } }])
     theme.foreground = '#eeeeee'
     pageContext.title = 'Usage again'
     await nextTick()
+    expect(calls().at(-1)).toStrictEqual([
+      'setOptions',
+      { theme: { background: '#101010', foreground: '#eeeeee' }, pageContext: { title: 'Usage again' } },
+    ])
+    expect(calls()).toHaveLength(3)
+    const sent = (instances[0]?.calls ?? []).map(([, patch]) => patch as { theme?: object; pageContext?: object })
+    expect(sent.flatMap((patch) => [patch.theme, patch.pageContext]).filter(Boolean).map((value) => isReactive(value))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
     expect(instances).toHaveLength(1)
-    const calls = instances[0]?.calls as Array<['setOptions', { theme?: object; pageContext?: object }]>
-    expect(calls).toStrictEqual([
-      ['setOptions', { theme: { background: '#101010', foreground: '#ffffff' } }],
-      ['setOptions', { pageContext: { title: 'Usage' } }],
-      [
-        'setOptions',
-        { theme: { background: '#101010', foreground: '#eeeeee' }, pageContext: { title: 'Usage again' } },
-      ],
-    ])
-    expect(calls.map(([, patch]) => [patch.theme, patch.pageContext].map((value) => value && isReactive(value)))).toEqual([
-      [false, undefined],
-      [undefined, false],
-      [false, false],
-    ])
-    view.props.theme = { background: '#101010', foreground: '#eeeeee' }
+  })
+
+  it('does not send a theme again when a fresh copy equal by value follows an in-place change', async () => {
+    const theme = reactive({ background: '#000000' })
+    const view = mountVue({ backend, theme })
+    theme.background = '#101010'
     await nextTick()
-    expect(instances[0]?.calls).toHaveLength(3)
+    view.props.theme = { background: '#101010' }
+    await nextTick()
+    expect(instances[0]?.calls).toHaveLength(1)
   })
 
   it('hands a backend held in a deep ref to the widget as the raw object', async () => {
@@ -435,7 +444,8 @@ describe('DocsTerminal vue component', () => {
     const other: AIProvider = { ...ai, id: 'other-ai' }
     view.props.ai = ref(other).value
     await nextTick()
-    const [, patch] = instances[0]?.calls[0] as ['setOptions', { ai?: AIProvider }]
+    expect(instances[0]?.calls).toStrictEqual([['setOptions', { ai: other }]])
+    const [[, patch]] = instances[0]?.calls as unknown as [['setOptions', { ai?: AIProvider }]]
     expect(patch.ai).toBe(other)
   })
 
@@ -717,7 +727,7 @@ describe('DocsTerminal vue component', () => {
     expect(view.handle.value?.element).toBe(instances[0]?.element)
   })
 
-  it('stays one terminal across a KeepAlive switch and keeps taking handle calls', async () => {
+  it('stays one terminal across a KeepAlive switch, with the ref cleared while hidden and the handle still working', async () => {
     const shown = ref(true)
     const view = mountApp((handle) =>
       h(KeepAlive, null, {
@@ -725,15 +735,19 @@ describe('DocsTerminal vue component', () => {
       }),
     )
     const element = instances[0]?.element
+    const handle = view.handle.value as Instance
     shown.value = false
     await nextTick()
     expect(view.container.innerHTML).toBe('<p>elsewhere</p>')
-    void view.handle.value?.run('while hidden')
+    expect(view.handle.value).toBeNull()
+    void handle.run('while hidden')
+    expect(handle.element).toBe(element)
     shown.value = true
     await nextTick()
     await settle()
     expect(instances).toHaveLength(1)
     expect(view.container.firstElementChild).toBe(element)
+    expect(view.handle.value).toBe(handle)
     expect(instances[0]?.calls).toEqual([['run', 'while hidden']])
     expect(instances[0]?.disposed).toBe(false)
   })
@@ -887,7 +901,7 @@ describe('DocsTerminal vue component with the real widget', () => {
     await until(() => onReady.mock.calls.length > 0, 'ready')
     expect(view.container.querySelectorAll('.xterm')).toHaveLength(1)
     expect(() => view.unmount()).not.toThrow()
-    expect(view.container.innerHTML).toBe('<!---->')
+    expect(view.container.innerHTML).toBe('')
     expect([onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [[failure]], []])
   })
 
