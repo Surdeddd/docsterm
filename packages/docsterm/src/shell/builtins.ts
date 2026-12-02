@@ -1,7 +1,7 @@
 import { formatMessage, getMessages } from '../messages.js'
 import type { Locale } from '../types.js'
 import { displayWidth } from '../width.js'
-import type { CommandContext, CommandResult, ShellCommand } from './context.js'
+import { standardStream, type CommandContext, type CommandResult, type ShellCommand } from './context.js'
 import { DEV_NULL, FsError, basenameOf, dirnameOf } from './fs.js'
 import { POSIX_CLASSES, WORD_CHARS, codeOrder, collate, compareNames } from './locale.js'
 import { isOptionError, lastOf, lastValue, parseOptions, type OptionSpec, type ParsedOptions } from './options.js'
@@ -107,15 +107,20 @@ export const readOperand = (ctx: CommandContext, operand: string): Input => {
   const located = locate(ctx, operand)
   if ('error' in located) return located
   const { path } = located
+  if (standardStream(path) === 0) return { text: ctx.stdin }
   if (ctx.fs.isDir(path)) return { error: EISDIR }
   if (operand.endsWith('/') && ctx.fs.isFile(path)) return { error: ENOTDIR }
   const text = ctx.fs.read(path)
   return text === null ? { error: missingReason(ctx, path) } : { text }
 }
 
-const writeOperand = (ctx: CommandContext, operand: string, text: string, append: boolean): string | null => {
+const writeOperand = (ctx: CommandContext, io: Streams, operand: string, text: string, append: boolean): string | null => {
   const located = locate(ctx, operand)
   if ('error' in located) return located.error
+  const stream = standardStream(located.path)
+  if (stream === 1) io.out(text)
+  else if (stream === 2) io.note(text)
+  if (stream === 1 || stream === 2) return null
   try {
     if (append) ctx.fs.append(located.path, text)
     else ctx.fs.write(located.path, text)
@@ -1855,7 +1860,7 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  const failure = writeOperand(ctx, output, text, false)
+  const failure = writeOperand(ctx, io, output, text, false)
   if (failure !== null) io.err(`sort: open failed: ${output}: ${failure}\n`, 2)
   return io.result()
 })
@@ -1892,7 +1897,7 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  const failure = writeOperand(ctx, outputName, text, false)
+  const failure = writeOperand(ctx, io, outputName, text, false)
   if (failure !== null) io.err(`uniq: ${outputName}: ${failure}\n`)
   return io.result()
 })
@@ -2116,7 +2121,7 @@ const sleep = withOptions({}, async (ctx, options, io) => {
 
 const tee = withOptions({ flags: 'ai', long: { append: 'a', 'ignore-interrupts': 'i' } }, (ctx, options, io) => {
   for (const operand of options.operands) {
-    const failure = writeOperand(ctx, operand, ctx.stdin, options.flags.has('a'))
+    const failure = writeOperand(ctx, io, operand, ctx.stdin, options.flags.has('a'))
     if (failure !== null) io.err(`tee: ${operand}: ${failure}\n`)
   }
   io.out(ctx.stdin)

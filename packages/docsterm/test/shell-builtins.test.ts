@@ -1521,6 +1521,27 @@ describe('grep against GNU grep 3.11', () => {
   })
 })
 
+describe('standard stream paths as operands [SB-6]', () => {
+  it('tee /dev/stderr, cat /dev/stdin and sort -o /dev/stdout use the streams', async () => {
+    expect(await sb.sh('echo hi | tee /dev/stderr')).toEqual({ stdout: 'hi\n', stderr: 'hi\n', exitCode: 0 })
+    expect(await sb.sh('echo hi | tee -a /dev/stdout')).toEqual(ok('hi\nhi\n'))
+    expect(await sb.sh('echo hi | cat /dev/stdin')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | cat /dev/fd/0')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | grep h /dev/stdin')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | wc -l /dev/stdin')).toEqual(ok('1 /dev/stdin\n'))
+    expect(await sb.sh('sort -o /dev/stdout nums.txt')).toEqual(ok('10\n10\n2\n9\n'))
+    expect(await sb.sh('uniq nums.txt /dev/stderr')).toEqual({ stdout: '', stderr: NUMS, exitCode: 0 })
+  })
+
+  it('reads /dev/stdin like - through the shell', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project' })
+    expect(await shell.run('echo hi | cat /dev/stdin; echo hi | tee /dev/stderr | wc -l')).toEqual({
+      output: 'hi\nhi\n1',
+      exitCode: 0,
+    })
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({
