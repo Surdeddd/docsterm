@@ -16,8 +16,8 @@ const INDEX_URL = new URL('../node_modules/pyodide/', import.meta.url).href
 const CDN = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/'
 const MICROPIP_WHEEL = `${CDN}micropip-0.11.1-py3-none-any.whl`
 const BANNER = 'Python 3.14.2 (pyodide 314.0.7)\n'
-const RESTARTED = 'runtime restarted, variables were reset along with installed packages and files\n'
-const RESTARTED_RU = 'среда перезапущена, переменные сброшены вместе с установленными пакетами и файлами\n'
+const RESTARTED = 'runtime restarted, variables, installed packages and files were reset\n'
+const RESTARTED_RU = 'среда перезапущена, переменные, установленные пакеты и файлы сброшены\n'
 const DESCRIPTION_EN =
   "CPython compiled to WebAssembly, running in a web worker. Type Python statements; expression results print with repr(). Blocks continue on '... ' lines and end with an empty line. Top-level await works. Imports of Pyodide packages load automatically; pip install <package> (or %pip install) installs pure-Python wheels through micropip. input() and shell commands are not available; files live in an in-memory filesystem."
 const DESCRIPTION_RU =

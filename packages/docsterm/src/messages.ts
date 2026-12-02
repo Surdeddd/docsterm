@@ -227,7 +227,7 @@ const en: Messages = {
   pyodideCrashed: 'Python runtime crashed: {reason}',
   pyodidePipIgnored: 'pip: {option} has no effect in the browser, ignored',
   pyodideInitTimedOut: 'the Python runtime did not start within {seconds} s',
-  pyodideRestarted: 'runtime restarted, variables were reset along with installed packages and files',
+  pyodideRestarted: 'runtime restarted, variables, installed packages and files were reset',
 }
 
 const ru: Messages = {
@@ -346,7 +346,7 @@ const ru: Messages = {
   pyodideCrashed: 'среда Python аварийно завершилась: {reason}',
   pyodidePipIgnored: 'pip: {option} в браузере ни на что не влияет, пропущен',
   pyodideInitTimedOut: 'среда Python не запустилась за {seconds} с',
-  pyodideRestarted: 'среда перезапущена, переменные сброшены вместе с установленными пакетами и файлами',
+  pyodideRestarted: 'среда перезапущена, переменные, установленные пакеты и файлы сброшены',
 }
 
 const catalogs: Record<Locale, Messages> = { en, ru }
