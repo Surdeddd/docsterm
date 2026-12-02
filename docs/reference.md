@@ -644,7 +644,7 @@ npm install docsterm @xterm/xterm
   import { createShellBackend } from 'docsterm/shell'
 
   const backend = createShellBackend({ cwd: '/project' })
-  let terminal = $state<DocsTerminal>()
+  let terminal = $state.raw<DocsTerminal>()
 </script>
 
 <button type="button" onclick={() => void terminal?.run('ls -la')}>list files</button>
