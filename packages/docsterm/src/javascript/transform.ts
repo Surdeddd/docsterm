@@ -1,4 +1,4 @@
-import type { ClassDeclaration, FunctionDeclaration, Node, Options, Pattern, Program, VariableDeclaration } from 'acorn'
+import type { ClassDeclaration, Comment, FunctionDeclaration, Node, Options, Pattern, Program, VariableDeclaration } from 'acorn'
 
 type Acorn = typeof import('acorn')
 
@@ -19,13 +19,20 @@ const OPTIONS: Options = { ecmaVersion: 'latest', sourceType: 'script', allowAwa
 const SCOPE_BOUNDARIES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'StaticBlock'])
 
 let loading: Promise<Acorn> | null = null
+let loaded: Acorn | null = null
 
 function loadAcorn(): Promise<Acorn> {
   if (loading === null) {
-    loading = import('acorn').catch((error: unknown) => {
-      loading = null
-      throw error
-    })
+    loading = import('acorn').then(
+      (acorn) => {
+        loaded = acorn
+        return acorn
+      },
+      (error: unknown) => {
+        loading = null
+        throw error
+      },
+    )
   }
   return loading
 }
@@ -296,4 +303,49 @@ export async function isCompleteSource(source: string): Promise<boolean> {
   if (!('error' in parseProgram(acorn, source))) return true
   if (isRecoverable(acorn, source)) return false
   return !(/^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`))
+}
+
+function trimBlankLines(text: string): string {
+  const lines = text.split('\n')
+  let first = 0
+  let last = lines.length - 1
+  while (first <= last && (lines[first] as string).trim() === '') first += 1
+  while (last >= first && (lines[last] as string).trim() === '') last -= 1
+  return lines.slice(first, last + 1).join('\n')
+}
+
+function lineBreakBetween(source: string, comments: readonly Comment[], from: number, to: number): number {
+  for (let index = source.indexOf('\n', from); index !== -1 && index < to; index = source.indexOf('\n', index + 1)) {
+    if (!comments.some((comment) => comment.start < index && index < comment.end)) return index
+  }
+  return -1
+}
+
+function splitWith(acorn: Acorn, text: string): string[] {
+  if (text.trim() === '') return []
+  const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
+  const parsed = parseProgram(acorn, source)
+  if ('error' in parsed) return [text]
+  const statements = parsed.program.body.filter((statement) => statement.type !== 'EmptyStatement')
+  if (parsed.source !== source || statements.length === 0) return [trimBlankLines(text)]
+  const comments: Comment[] = []
+  acorn.parse(source, { ...OPTIONS, onComment: comments })
+  const pieces: string[] = []
+  let start = 0
+  for (let index = 0; index < statements.length - 1; index += 1) {
+    const cut = lineBreakBetween(source, comments, (statements[index] as Node).end, (statements[index + 1] as Node).start)
+    if (cut === -1) continue
+    pieces.push(trimBlankLines(text.slice(start, cut)))
+    start = cut + 1
+  }
+  pieces.push(trimBlankLines(text.slice(start)))
+  return pieces
+}
+
+export function splitSource(text: string): string[] | Promise<string[]> {
+  if (loaded !== null) return splitWith(loaded, text)
+  return loadAcorn().then(
+    (acorn) => splitWith(acorn, text),
+    () => [text],
+  )
 }

@@ -3,7 +3,7 @@ import type { BackendHost, BackendRunResult, Locale, RunContext, SimpleBackend }
 import type { WorkerLike } from '../worker-like.js'
 import { createInspector } from './inspect.js'
 import { workerRuntime, type HostMessage } from './runtime.js'
-import { isCompleteSource, preloadTransform, transformSource } from './transform.js'
+import { isCompleteSource, preloadTransform, splitSource, transformSource } from './transform.js'
 
 export type { HostMessage, InitMessage, RunMessage, WorkerMessage } from './runtime.js'
 export type { WorkerLike } from '../worker-like.js'
@@ -490,6 +490,10 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
 
     isComplete(source: string): Promise<boolean> {
       return isCompleteSource(source).catch(() => true)
+    },
+
+    split(text: string): string[] | Promise<string[]> {
+      return splitSource(text)
     },
 
     describe(): string {
