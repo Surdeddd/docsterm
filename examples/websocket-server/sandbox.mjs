@@ -18,7 +18,8 @@ const FOREGROUND_KILL = 'read -r s < /proc/1/stat; s=${s##*")"}; set -- $s; [ "$
 const PTY_VERSION = '1.1.0'
 const RETRY_FIRST_MS = 1
 const RETRY_LAST_MS = 100
-const ENDS_WITH_SIGNAL_KEY = /[\u0003\u001a\u001c]$/
+const WRITE_UNITS = 4096
+const COMPACT_AT = 1024
 
 const LOCAL_PREFIX = 'docsterm-sandbox-'
 const LOCAL_OWNED = /^docsterm-sandbox-(\d+)-/
@@ -104,38 +105,81 @@ const spawnPty = (file, args, options) => {
   throw new Error(`node-pty ${PTY_VERSION} is required: the pty file descriptor is not available`)
 }
 
-export function createPtyWriter(fd, limit) {
-  const entries = []
+export function createPtyWriter(fd, limit, write = writeFd) {
+  let segments = []
+  let chunk = null
   let waiting = 0
   let busy = false
+  let cut = false
   let timer
   let retryMs = 0
   let closed = false
 
-  const remove = (entry) => {
-    entries.splice(entries.indexOf(entry), 1)
-    if (entry.input) waiting -= entry.length
+  const push = (data, input) => {
+    const last = segments.at(-1)
+    if (last?.input === input) last.parts.push(data)
+    else segments.push({ input, parts: [data], at: 0 })
+  }
+
+  const take = () => {
+    while (segments.length > 0 && segments[0].at >= segments[0].parts.length) segments.shift()
+    const head = segments[0]
+    if (!head) return null
+    let text = ''
+    while (head.at < head.parts.length && text.length < WRITE_UNITS) {
+      text += head.parts[head.at]
+      head.at += 1
+    }
+    const last = text.charCodeAt(text.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff && head.at < head.parts.length) {
+      head.parts[head.at] = text.slice(-1) + head.parts[head.at]
+      text = text.slice(0, -1)
+    }
+    if (head.at >= COMPACT_AT && head.at * 2 >= head.parts.length) {
+      head.parts = head.parts.slice(head.at)
+      head.at = 0
+    }
+    return { buffer: Buffer.from(text, 'utf8'), offset: 0, input: head.input, units: head.input ? text.length : 0 }
+  }
+
+  const done = () => {
+    if (chunk.input) waiting -= chunk.units
+    chunk = null
+  }
+
+  const trim = () => {
+    let end = chunk.offset
+    while (end < chunk.buffer.length && (chunk.buffer[end] & 0xc0) === 0x80) end += 1
+    chunk.buffer = chunk.buffer.subarray(0, end)
+    if (chunk.offset >= chunk.buffer.length) done()
   }
 
   const pump = () => {
     timer = undefined
-    if (closed || busy || entries.length === 0) return
-    const entry = entries[0]
+    if (closed || busy) return
+    chunk ??= take()
+    while (chunk && chunk.buffer.length === 0) {
+      done()
+      chunk = take()
+    }
+    if (!chunk) return
+    const current = chunk
     busy = true
-    writeFd(fd, entry.buffer, entry.offset, entry.buffer.length - entry.offset, null, (error, written) => {
+    write(fd, current.buffer, current.offset, current.buffer.length - current.offset, null, (error, written) => {
       busy = false
       if (closed) return
       if (error && error.code !== 'EAGAIN') {
         close()
         return
       }
-      if (!error) {
+      const progressed = !error && written > 0
+      if (progressed) current.offset += written
+      if (cut) {
+        cut = false
+        trim()
+      } else if (current.offset >= current.buffer.length) done()
+      if (progressed) {
         retryMs = 0
-        entry.offset += written
-      }
-      const cut = entry.cut
-      if (cut || entry.offset >= entry.buffer.length) remove(entry)
-      if (!error || cut) {
         pump()
         return
       }
@@ -144,45 +188,52 @@ export function createPtyWriter(fd, limit) {
     })
   }
 
-  const enqueue = (data, input) => {
-    entries.push({ buffer: Buffer.from(data, 'utf8'), offset: 0, input, length: input ? data.length : 0, cut: false })
-    if (input) waiting += data.length
-    if (!busy && timer === undefined) pump()
+  const kick = (now) => {
+    if (busy) return
+    if (timer !== undefined) {
+      if (!now) return
+      clearTimeout(timer)
+    }
+    pump()
   }
 
-  const discardInput = () => {
-    for (const entry of entries.filter((candidate) => candidate.input)) {
-      if (busy && entry === entries[0]) entry.cut = true
-      else remove(entry)
-    }
+  const discard = () => {
+    segments = segments.filter((segment) => !segment.input)
+    waiting = chunk?.input ? chunk.units : 0
+    retryMs = 0
+    if (!chunk?.input) return
+    if (busy) cut = true
+    else trim()
   }
 
   const close = () => {
     closed = true
     clearTimeout(timer)
     timer = undefined
-    entries.length = 0
+    segments = []
+    chunk = null
     waiting = 0
   }
 
   return {
     write: (data) => {
-      if (!closed && data) enqueue(data, false)
+      if (closed || !data) return
+      push(data, false)
+      kick(false)
     },
     writeInput: (data) => {
       if (closed || !data) return true
-      if (!ENDS_WITH_SIGNAL_KEY.test(data)) {
-        if (waiting + data.length > limit) return false
-        enqueue(data, true)
-        return true
-      }
-      discardInput()
-      enqueue(data, true)
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        pump()
-      }
+      if (waiting + data.length > limit) return false
+      push(data, true)
+      waiting += data.length
+      kick(false)
       return true
+    },
+    interrupt: (data) => {
+      if (closed) return
+      discard()
+      push(data, false)
+      kick(true)
     },
     close,
   }
@@ -351,6 +402,9 @@ function wrap(term, extra, limit) {
       if (!disposed) writer.write(data)
     },
     writeInput: (data) => disposed || writer.writeInput(data),
+    interrupt: (data) => {
+      if (!disposed) writer.interrupt(data)
+    },
     resize: (columns, rows) => {
       if (disposed) return
       try {
@@ -408,7 +462,7 @@ async function createDockerSandbox(config, size, limit) {
 export function dockerSandbox(term, id, name, limit) {
   const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME }, limit)
   const guard = createDetachGuard()
-  const { write, writeInput } = sandbox
+  const { write, writeInput, interrupt } = sandbox
   sandbox.write = (data) => {
     const safe = guard(data)
     if (safe) write(safe)
@@ -416,6 +470,10 @@ export function dockerSandbox(term, id, name, limit) {
   sandbox.writeInput = (data) => {
     const safe = guard(data)
     return safe ? writeInput(safe) : true
+  }
+  sandbox.interrupt = (data) => {
+    const safe = guard(data)
+    if (safe) interrupt(safe)
   }
   sandbox.killForeground = async () => {
     await run('docker', ['exec', id, 'sh', '-c', FOREGROUND_KILL], 5000)

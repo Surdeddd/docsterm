@@ -117,7 +117,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       overflowed(run)
       return
     }
-    sandbox.writeInput(data.slice(0, at + 1))
+    if (!sandbox.writeInput(data.slice(0, at + 1))) {
+      limitedLog('unread-input-dropped', { id: run.id })
+      overflowed(run)
+    }
     run.held = data.slice(at + 1)
     holdKeys(run)
   }
@@ -326,7 +329,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (reason === 'timeout') notice(run, 'timedOut', { seconds: formatSeconds(config.commandTimeoutMs, run.locale) })
     if (shell !== 'running' && shell !== 'recovering') return
     if (shell === 'running') {
-      sandbox.writeInput(INTERRUPT)
+      sandbox.interrupt(INTERRUPT)
       holdKeys(run)
     }
     run.escalation = setTimeout(async () => {

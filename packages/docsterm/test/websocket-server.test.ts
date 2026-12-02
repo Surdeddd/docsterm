@@ -20,6 +20,7 @@ import { createInterface } from 'node:readline'
 import type { Duplex } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { excess } from './timing.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const serverDir = `${root}examples/websocket-server/`
@@ -95,8 +96,20 @@ interface SandboxModule {
   createPtyWriter(
     fd: number,
     limit: number,
-  ): { write(data: string): void; writeInput(data: string): boolean; close(): void }
+    write?: PtyWrite,
+  ): { write(data: string): void; writeInput(data: string): boolean; interrupt(data: string): void; close(): void }
 }
+
+type PtyWriteCallback = (error: NodeJS.ErrnoException | null, written?: number) => void
+
+type PtyWrite = (
+  fd: number,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: null,
+  callback: PtyWriteCallback,
+) => void
 
 interface ConfigModule {
   loadConfig(env: Record<string, string>): Record<string, unknown>
@@ -549,6 +562,188 @@ describe('websocket reference server: limits module', () => {
       'refused-suppressed {"count":3}',
       'refused {"index":5}',
     ])
+  })
+})
+
+const fakePty = (initial: { open?: boolean; accept?: number; budget?: number } = {}) => {
+  const state = {
+    open: initial.open ?? true,
+    accept: initial.accept ?? Infinity,
+    budget: initial.budget ?? Infinity,
+    failWith: '',
+    calls: 0,
+    accepted: 0,
+  }
+  const written: Buffer[] = []
+  const write: PtyWrite = (_fd, buffer, offset, length, _position, callback) => {
+    state.calls += 1
+    setImmediate(() => {
+      if (state.failWith) {
+        callback(Object.assign(new Error(state.failWith), { code: state.failWith }))
+        return
+      }
+      const taken = state.open ? Math.min(length, state.accept, state.budget) : 0
+      if (taken === 0) {
+        callback(Object.assign(new Error('EAGAIN'), { code: 'EAGAIN' }))
+        return
+      }
+      state.budget -= taken
+      state.accepted += 1
+      written.push(Buffer.from(buffer.subarray(offset, offset + taken)))
+      callback(null, taken)
+    })
+  }
+  const bytes = (): number => written.reduce((sum, part) => sum + part.length, 0)
+  return { state, write, bytes, text: () => Buffer.concat(written).toString('utf8') }
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+describe('websocket reference server: pty writer', () => {
+  let sandbox: SandboxModule
+
+  beforeAll(async () => {
+    sandbox = (await import(pathToFileURL(`${serverDir}sandbox.mjs`).href)) as SandboxModule
+  })
+
+  it('writes lines and input in the order they came, through partial writes that end inside a character', async () => {
+    const pty = fakePty({ accept: 3 })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    const text = 'a é € 😀\r'.repeat(40)
+    writer.write('LINE 1\n')
+    const accepted = writer.writeInput(text)
+    writer.write('LINE 2\n')
+    await poll(() => pty.text().endsWith('LINE 2\n'), 'everything to be written')
+    writer.close()
+    expect({ accepted, written: pty.text() }).toEqual({ accepted: true, written: `LINE 1\n${text}LINE 2\n` })
+  })
+
+  it('joins a surrogate pair split between two waiting messages, also on the edge of a write', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 100_000, pty.write)
+    writer.writeInput('first ')
+    writer.writeInput('ab\ud83d')
+    writer.writeInput('\ude00cd')
+    pty.state.open = true
+    await poll(() => pty.text() === 'first ab😀cd', 'the first pair')
+    pty.state.open = false
+    for (let index = 0; index < 4096; index += 1) writer.writeInput('x')
+    writer.writeInput('\ud83d')
+    writer.writeInput('\ude00z')
+    pty.state.open = true
+    await poll(() => pty.text().endsWith('z'), 'the second pair')
+    writer.close()
+    expect(pty.text()).toBe(`first ab😀cd${'x'.repeat(4096)}😀z`)
+  })
+
+  it('writes a hundred thousand waiting keystrokes in a few writes, not one each', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1_000_000, pty.write)
+    for (let index = 0; index < 100_000; index += 1) writer.writeInput(String(index % 10))
+    pty.state.open = true
+    await poll(() => pty.bytes() === 100_000, 'the keystrokes to be written')
+    writer.close()
+    const expected = Array.from({ length: 100_000 }, (_, index) => String(index % 10)).join('')
+    expect({ same: pty.text() === expected, fewWrites: pty.state.accepted <= 200 }).toEqual({
+      same: true,
+      fewWrites: true,
+    })
+  })
+
+  it('discards waiting keystrokes for the interrupt of the server in a time that does not grow with their square', async () => {
+    const queue = (interrupt: boolean) => async (): Promise<void> => {
+      const pty = fakePty({ open: false })
+      const writer = sandbox.createPtyWriter(99, 10_000_000, pty.write)
+      for (let index = 0; index < 60_000; index += 1) writer.writeInput('a')
+      if (interrupt) writer.interrupt('\u0003')
+      writer.close()
+    }
+    expect(await excess(queue(true), queue(false), 3, 20)).toBeLessThan(1)
+  })
+
+  it('drops only waiting input for the interrupt of the server and writes it after the lines already queued', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.write('LINE 1\n')
+    writer.writeInput('typed ahead')
+    writer.write('LINE 2\n')
+    writer.writeInput('more')
+    writer.interrupt('\u0003')
+    const after = writer.writeInput('next')
+    pty.state.open = true
+    await poll(() => pty.text().endsWith('next'), 'the rest to be written')
+    writer.close()
+    expect({ after, written: pty.text() }).toEqual({ after: true, written: 'LINE 1\nLINE 2\n\u0003next' })
+  })
+
+  it('keeps a signal key typed by the reader in its place', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.writeInput('before')
+    writer.writeInput('\u0003')
+    writer.writeInput('after\u001a')
+    writer.writeInput('end')
+    pty.state.open = true
+    await poll(() => pty.text().endsWith('end'), 'the input to be written')
+    writer.close()
+    expect(pty.text()).toBe('before\u0003after\u001aend')
+  })
+
+  it('never ends a discarded write inside a character', async () => {
+    const pty = fakePty({ accept: 1, budget: 1 })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.writeInput('€€€')
+    await poll(() => pty.bytes() === 1, 'the first byte')
+    writer.interrupt('\u0003')
+    pty.state.budget = Infinity
+    await poll(() => pty.text().endsWith('\u0003'), 'the interrupt to be written')
+    writer.close()
+    expect(pty.text()).toBe('€\u0003')
+  })
+
+  it('refuses input beyond the bound, a signal key included, and accepts again once the terminal took some', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    const first = writer.writeInput('a'.repeat(1000))
+    const over = writer.writeInput('b')
+    const key = writer.writeInput('\u0003')
+    pty.state.open = true
+    await poll(() => pty.bytes() === 1000, 'the first thousand to be written')
+    const later = writer.writeInput('c')
+    await poll(() => pty.bytes() === 1001, 'the next key')
+    writer.close()
+    expect({ first, over, key, later, written: pty.text() }).toEqual({
+      first: true,
+      over: false,
+      key: false,
+      later: true,
+      written: `${'a'.repeat(1000)}c`,
+    })
+  })
+
+  it('waits on a timer while the terminal is full', async () => {
+    const pty = fakePty({ open: false })
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.writeInput('a')
+    await pause(400)
+    const calls = pty.state.calls
+    writer.close()
+    expect({ retried: calls >= 3, noBusyLoop: calls <= 20 }).toEqual({ retried: true, noBusyLoop: true })
+  })
+
+  it('closes on a write error and takes nothing more', async () => {
+    const pty = fakePty()
+    pty.state.failWith = 'EIO'
+    const writer = sandbox.createPtyWriter(99, 1000, pty.write)
+    writer.writeInput('a')
+    await poll(() => pty.state.calls === 1, 'the failing write')
+    await pause(20)
+    pty.state.failWith = ''
+    const accepted = writer.writeInput('b')
+    writer.write('LINE\n')
+    writer.interrupt('\u0003')
+    await pause(50)
+    expect({ accepted, calls: pty.state.calls, written: pty.text() }).toEqual({ accepted: true, calls: 1, written: '' })
   })
 })
 
