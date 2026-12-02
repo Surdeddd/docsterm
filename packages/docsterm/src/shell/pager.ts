@@ -81,6 +81,7 @@ const sgrText = (state: ReadonlyMap<string, string>): string =>
   state.size === 0 ? '' : `\x1b[${[...state.values()].join(';')}m`
 
 export function wrapRows(text: string, columns: number): PagerLayout {
+  if (text === '') return { rows: [], sources: [], total: 0 }
   const width = Math.max(columns, 1)
   const logical = text.replace(/\n$/, '').split('\n')
   const rows: string[] = []

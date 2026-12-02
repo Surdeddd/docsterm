@@ -231,7 +231,7 @@ describe('shell interactive commands', () => {
     const ctx = context()
     const outcome = await shell.run('true | less', ctx)
     if (!isInteractiveRun(outcome)) throw new Error('expected the pager for an empty pipe')
-    expect(ctx.written.join('')).toContain(' stdin 1/1 (100%)')
+    expect(ctx.written.join('')).toContain(' stdin 0/0 (100%)')
     outcome.onKey('q')
     await expect(outcome.done).resolves.toEqual({ output: '', exitCode: 0 })
     const redirected = context()

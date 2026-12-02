@@ -163,6 +163,17 @@ describe('colour state across wrapped rows [SB-39]', () => {
   })
 })
 
+describe('empty input [SB-42]', () => {
+  it('an empty file reports 0 lines', async () => {
+    const screen = new Screen(30, 4)
+    createPager('', 'empty.txt', screen.context())
+    expect(await screen.flush()).toEqual(['', '', '', ' empty.txt 0/0 (100%) - space/'])
+    const blank = new Screen(30, 4)
+    createPager('\n', 'blank.txt', blank.context())
+    expect(await blank.flush()).toEqual(['', '', '', ' blank.txt 1/1 (100%) - space/'])
+  })
+})
+
 describe('status line and keys [sb-23]', () => {
   it('cuts the status line to the terminal width and localizes the hint', async () => {
     const narrow = new Screen(40, 4)
