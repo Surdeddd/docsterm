@@ -11,6 +11,7 @@ import inspect
 import json
 import linecache
 import math
+import operator
 import os
 import shlex
 import signal
@@ -38,6 +39,7 @@ _USER_FILE = '<python-input-'
 _MACHINERY = tuple(f'{os.path.dirname(module.__file__)}/' for module in (asyncio, pyodide, _pyodide))
 _SLEEP_SLICE = 0.05
 _STATUS_LIMIT = 1 << 63
+_TIME_LIMIT = 1 << 63
 PYTHON_VERSION = sys.version.split()[0]
 
 
@@ -93,7 +95,19 @@ _pyodide_sleep = time.sleep
 
 @functools.wraps(_pyodide_sleep)
 def _sleep(seconds):
-    if not (isinstance(seconds, (int, float)) and 0 < seconds < math.inf):
+    if isinstance(seconds, float):
+        if math.isnan(seconds):
+            raise ValueError('Invalid value NaN (not a number)')
+    else:
+        try:
+            seconds = operator.index(seconds)
+        except TypeError:
+            raise TypeError(f"'{type(seconds).__name__}' object cannot be interpreted as an integer or float") from None
+    if not abs(seconds) * 1e9 < _TIME_LIMIT:
+        raise OverflowError('timestamp out of range for C PyTime_t')
+    if seconds < 0:
+        raise ValueError('sleep length must be non-negative')
+    if seconds == 0:
         return _pyodide_sleep(seconds)
     deadline = time.monotonic() + seconds
     while True:

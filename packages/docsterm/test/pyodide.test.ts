@@ -215,6 +215,29 @@ const abortAfter = (backend: SimpleBackend, code: string, delay: number): Promis
 const realBackend = (probe: Probe, options: PyodideBackendOptions = {}) =>
   createPyodideBackend({ indexURL: INDEX_URL, createWorker: nodeWorkers(probe), ...options })
 
+const SLEEP_PROBE = [
+  'import time',
+  "for value in (-1, -0.5, float('nan'), '1', None, 2**70, float('inf'), False, 0):",
+  '    try:',
+  '        time.sleep(value)',
+  "        print('ok')",
+  '    except Exception as error:',
+  "        print(f'{type(error).__name__}: {error}')",
+].join('\n')
+
+const SLEEP_VERDICTS = [
+  'ValueError: sleep length must be non-negative',
+  'ValueError: sleep length must be non-negative',
+  'ValueError: Invalid value NaN (not a number)',
+  "TypeError: 'str' object cannot be interpreted as an integer or float",
+  "TypeError: 'NoneType' object cannot be interpreted as an integer or float",
+  'OverflowError: timestamp out of range for C PyTime_t',
+  'OverflowError: timestamp out of range for C PyTime_t',
+  'ok',
+  'ok',
+  '',
+].join('\n')
+
 const OFFLINE_MICROPIP = [
   'Loading micropip',
   `Didn't find package micropip-0.11.1-py3-none-any.whl locally, attempting to load from ${CDN}`,
@@ -763,6 +786,10 @@ describe('pyodide backend REPL', () => {
     expect(await capture(backend, '1 + 1')).toEqual({ text: '2\n', exitCode: 0 })
   }, RUN_TIMEOUT)
 
+  it('time.sleep rejects negative, non-number and out-of-range delays like CPython 3.14', async () => {
+    expect(await capture(backend, SLEEP_PROBE)).toEqual({ text: SLEEP_VERDICTS, exitCode: 0 })
+  }, RUN_TIMEOUT)
+
   it('runs in a worker realm that cannot reach page globals or the DOM', async () => {
     vi.stubGlobal('docstermPageSecret', 'sk-page-secret')
     try {
@@ -1111,6 +1138,10 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
     })
   }, BOOT_TIMEOUT)
   afterAll(() => backend.dispose())
+
+  it('time.sleep rejects negative, non-number and out-of-range delays like CPython 3.14', async () => {
+    expect(await capture(backend, SLEEP_PROBE)).toEqual({ text: SLEEP_VERDICTS, exitCode: 0 })
+  }, RUN_TIMEOUT)
 
   it('interrupts time.sleep in place with a KeyboardInterrupt the code can catch', async () => {
     const code = ['import time', 'try:', '    time.sleep(30)', 'except KeyboardInterrupt:', '    caught = True'].join('\n')
