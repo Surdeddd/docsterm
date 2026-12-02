@@ -234,6 +234,8 @@ def _segmented(lines):
         pass
     first = pips[-1] + 1 if pips else 0
     rest = lines[first:]
+    while rest and not rest[-1].strip():
+        rest.pop()
     if not _unfinished(rest):
         return None
     try:

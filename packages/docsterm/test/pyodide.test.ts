@@ -494,6 +494,8 @@ describe('pyodide backend REPL', () => {
       ['pip install six\n@property\ndef f(self):', ['pip install six', '@property\ndef f(self):']],
       ['x = 1\nif x:\n    a = 1\nelse:', ['x = 1', 'if x:\n    a = 1\nelse:']],
       ['for i in range(2):', ['for i in range(2):']],
+      ['a = 1\nb = 1 + \\\n', ['a = 1', 'b = 1 + \\']],
+      ['a = 1\nif a:\n    b = 1 + \\\n\n', ['a = 1', 'if a:\n    b = 1 + \\']],
     ]
     for (const [text, pieces] of cases) {
       expect([text, await backend.split?.(text)]).toEqual([text, pieces])

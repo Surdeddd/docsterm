@@ -206,6 +206,53 @@ describe('Python blocks through a terminal session', () => {
     expect(screen().slice(rows - 1)).toEqual(['>>> w = 7', '>>> for j in range(2):', '... ', '^C', '>>> '])
   }, RUN_TIMEOUT)
 
+  it('runs the statements before a trailing backslash and a final line break, through a paste and run()', async () => {
+    const blocks: Array<[string, string[], string[], string[], string[]]> = [
+      [
+        'a = 1\nb = 1 + \\\n',
+        ['2\r'],
+        ['>>> a = 1', '>>> b = 1 + \\', '... 2', '>>> '],
+        ['>>> a = 1', '>>> b = 1 + \\', '... '],
+        ['  File "<python-input-N>", line 1', '    b = 1 + \\', '             ^'],
+      ],
+      [
+        'a = 1\nif a:\n    b = 1 + \\\n',
+        ['2\r', '\r'],
+        ['>>> a = 1', '>>> if a:', '...     b = 1 + \\', '... 2', '... ', '>>> '],
+        ['>>> a = 1', '>>> if a:', '...     b = 1 + \\', '... '],
+        ['  File "<python-input-N>", line 2', '    b = 1 + \\', '             ^'],
+      ],
+    ]
+    const numbered = (output: string) => output.replace(/<python-input-\d+>/g, '<python-input-N>')
+    for (const [text, keys, pasted, ran, where] of blocks) {
+      await inspect("for name in ('a', 'b'): globals().pop(name, None)")
+      const rows = screen().length
+      const before = commands()
+      session.input(paste(text))
+      await until(() => commands() === before + 1 && session.ready && screen().at(-1) === '... ', 'the open continuation')
+      await sleep(30)
+      expect([text, commands() - before, screen().at(-1)]).toEqual([text, 1, '... '])
+      for (const key of keys) {
+        await type(key)
+        await until(() => session.ready && ['... ', '>>> '].includes(screen().at(-1) ?? ''), 'the next line')
+      }
+      await until(() => commands() === before + 2 && session.ready && screen().at(-1) === '>>> ', 'the joined line to run')
+      expect([text, screen().slice(rows - 1)]).toEqual([text, pasted])
+      expect([text, await inspect('print(a, b)')]).toEqual([text, '1 3'])
+      await inspect("for name in ('a', 'b'): globals().pop(name, None)")
+      const start = screen().length
+      const report = await session.run(text)
+      await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt')
+      const error = [...where, 'SyntaxError: unexpected EOF while parsing']
+      expect([text, { ...report, output: numbered(report.output) }, screen().slice(start - 1).map(numbered)]).toEqual([
+        text,
+        { exitCode: 1, output: `${error.join('\n')}\n` },
+        [...ran, ...error, '>>> '],
+      ])
+      expect([text, await inspect("print('a' in globals(), 'b' in globals())")]).toEqual([text, 'True False'])
+    }
+  }, RUN_TIMEOUT)
+
   it('reports the real error of an indented wrong block once and runs none of it', async () => {
     const rows = screen().length
     const report = await session.run('    def wrong(:\n        return 1\n    wrong()\n')
