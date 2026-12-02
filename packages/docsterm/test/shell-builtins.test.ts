@@ -570,7 +570,7 @@ describe('wc [sb-14, sb-28]', () => {
 
   it('reports a missing file and still totals the rest', async () => {
     expect(await sb.sh('wc -l nope.txt nums.txt')).toEqual(
-      failed('wc: nope.txt: No such file or directory\n', 1, '4 nums.txt\n4 total\n'),
+      failed('wc: nope.txt: No such file or directory\n', 1, ' 4 nums.txt\n 4 total\n'),
     )
   })
 })
@@ -786,7 +786,11 @@ describe('wc on a directory', () => {
       failed('wc: src: Is a directory\n', 1, '      0       0       0 src\n      4       4      10 nums.txt\n      4       4      10 total\n'),
     )
     expect(await sb.sh('wc nope.txt src')).toEqual(
-      failed('wc: nope.txt: No such file or directory\nwc: src: Is a directory\n', 1, '0 0 0 src\n0 0 0 total\n'),
+      failed(
+        'wc: nope.txt: No such file or directory\nwc: src: Is a directory\n',
+        1,
+        '      0       0       0 src\n      0       0       0 total\n',
+      ),
     )
     expect(await sb.stream('wc src')).toEqual({
       events: [
@@ -1746,6 +1750,18 @@ describe('cp -n in a directory merge [SB-27]', () => {
     expect(await sb.sh('cp -rnv src dest')).toEqual(ok("'src/config.ts' -> 'dest/src/config.ts'\n"))
     expect(sb.fs.read('/project/dest/src/index.ts')).toBe('old\n')
     expect(sb.fs.read('/project/dest/src/config.ts')).toBe(CONFIG)
+  })
+})
+
+describe('wc widths [SB-28]', () => {
+  it('wc keeps column width after an unreadable first operand', async () => {
+    expect(await sb.sh('wc nope.txt regions.csv nums.txt')).toEqual(
+      failed(
+        'wc: nope.txt: No such file or directory\n',
+        1,
+        ' 4  4 56 regions.csv\n 4  4 10 nums.txt\n 8  8 66 total\n',
+      ),
+    )
   })
 })
 

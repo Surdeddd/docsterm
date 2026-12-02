@@ -1492,7 +1492,7 @@ const unreadable = (input: Input): boolean => 'error' in input && input.error !=
 
 const wcWidth = (inputs: readonly WcInput[], fieldCount: number): number => {
   const first = inputs[0]
-  if (!first || (inputs.length === 1 && fieldCount === 1) || unreadable(first.input)) return 1
+  if (!first || (inputs.length === 1 && fieldCount === 1)) return 1
   let minimum = 1
   let total = 0
   for (const { input, regular } of inputs) {
