@@ -798,6 +798,32 @@ describe('DocsTerminal vue component', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('never mounts a terminal that was unmounted while a Suspense was still waiting for a sibling', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const Slow = defineComponent({
+      async setup() {
+        await gate
+        return () => h('p', 'slow')
+      },
+    })
+    const view = mountApp(() =>
+      h(Suspense, null, {
+        default: () => h('section', [h(DocsTerminal, { backend }), h(Slow)]),
+        fallback: () => h('p', 'loading'),
+      }),
+    )
+    expect(instances).toHaveLength(0)
+    view.unmount()
+    release()
+    await settle()
+    await settle()
+    expect(instances).toHaveLength(0)
+    expect(unhandled).toEqual([])
+  })
+
   it('hydrates server markup without a mismatch warning and mounts the terminal into the existing host', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const props = { backend, id: 'python', class: 'term', 'aria-describedby': 'hint', style: { height: '320px' } }
