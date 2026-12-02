@@ -470,6 +470,21 @@ describe('splitCommandLine', () => {
     expect(problemOf('greet a)')).toEqual(['syntax', ')'])
     expect(problemOf('greet ok')).toBe(null)
   })
+
+  it("refuses $'…' and $\"…\" outside double quotes and keeps them literal inside, as sh does", () => {
+    const problemOf = (line: string) => {
+      try {
+        return splitCommandLine(line)
+      } catch (error) {
+        return error instanceof CommandLineError ? [error.problem, error.token] : error
+      }
+    }
+    expect(problemOf("probe $'a\\nb'")).toEqual(['syntax', '$'])
+    expect(problemOf('probe $"x"')).toEqual(['syntax', '$'])
+    expect(problemOf("probe a$'b'")).toEqual(['syntax', '$'])
+    expect(problemOf(`probe "$'x'" "a$"`)).toEqual(['probe', "$'x'", 'a$'])
+    expect(isCompleteCommandLine("probe $'open")).toBe(true)
+  })
 })
 
 describe('isCompleteCommandLine', () => {
