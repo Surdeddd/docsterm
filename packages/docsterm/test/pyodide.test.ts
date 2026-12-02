@@ -513,6 +513,11 @@ describe('pyodide backend REPL', () => {
     }
   }, RUN_TIMEOUT)
 
+  it('answers an empty list for a text of spaces Python does not accept and nothing else', async () => {
+    expect(await backend.split?.(' \n ')).toEqual([])
+    expect(await backend.split?.(' \n\n \n')).toEqual([])
+  }, RUN_TIMEOUT)
+
   it('splits a long block that does not parse or ends unfinished about as fast as a valid block of the same size', async () => {
     const size = 400
     const assignments = Array.from({ length: size }, (_, index) => `v${index} = ${index}`)

@@ -260,7 +260,8 @@ def split(text):
     except Exception:
         units = _segmented(lines)
         if units is None:
-            return json.dumps([_trimmed(lines)])
+            piece = _trimmed(lines)
+            return json.dumps([] if piece is None else [piece])
     ends = []
     for start, end in units:
         if ends and start <= ends[-1]:
