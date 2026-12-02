@@ -1,4 +1,6 @@
 import { Worker } from 'node:worker_threads'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Terminal } from '@xterm/headless'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createJavaScriptBackend,
@@ -6,7 +8,11 @@ import {
   type JavaScriptBackendOptions,
   type WorkerLike,
 } from '../src/javascript/index.js'
-import type { BackendHost, RunContext, SimpleBackend } from '../src/types.js'
+import { getMessages } from '../src/messages.js'
+import { TerminalSession } from '../src/terminal-session.js'
+import type { BackendHost, DocsTerminalEvent, RunContext, SimpleBackend } from '../src/types.js'
+import { loadXtermCodePointWidth } from '../src/width.js'
+import { excess } from './timing.js'
 
 const BROWSER_WORKER_GLOBALS = `(() => {
   const { parentPort } = process.getBuiltinModule('node:worker_threads')
@@ -986,7 +992,7 @@ describe('evaluation', () => {
   })
 
   it('a re-declaration whose initializer throws or rejects keeps the earlier value [R-1]', async () => {
-    const { backend } = await start()
+    const { backend, workers } = await start()
     await backend.run("let user = 'ada'; const data = 1; class Shape {}")
     const boom = "(() => { throw new Error('boom') })()"
     expect(await backend.run(`${boom}; let user = 'bob'`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
@@ -999,8 +1005,9 @@ describe('evaluation', () => {
     expect(await backend.run('data = 2')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
     expect(await backend.run("user = 'carol'; user")).toEqual({ output: "'carol'", exitCode: 0 })
     const { controller, context } = session()
+    const reported = workers[0]?.waits ?? 0
     const slow = backend.run('const data = await new Promise(() => {})', context)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await until(() => workers[0]?.waits === reported + 1)
     controller.abort()
     expect(await slow).toEqual({ output: '', exitCode: 130 })
     expect(await backend.run('data')).toEqual({ output: '1', exitCode: 0 })
@@ -1155,10 +1162,10 @@ describe('cancellation and timeouts', () => {
   })
 
   it('drops the late result of a cancelled await, so the next command prints only its own value [R-13]', async () => {
-    const { backend, host } = await start()
+    const { backend, host, workers } = await start()
     const first = session()
     const late = backend.run("await new Promise((resolve) => setTimeout(() => resolve('LATE'), 300))", first.context)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await until(() => workers[0]?.waits === 1)
     first.controller.abort()
     expect(await late).toEqual({ output: '', exitCode: 130 })
     const second = session()
@@ -1485,7 +1492,6 @@ describe('page integration', () => {
     const listen = "onmessage = (e) => console.log('got', e.data.type); addEventListener('message', () => console.log('listener')); 'set'"
     expect(await backend.run(listen, context)).toEqual({ output: "'set'", exitCode: 0 })
     expect(await backend.run('1 + 1', context)).toEqual({ output: '2', exitCode: 0 })
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect([writes, host]).toEqual([[], []])
     const forge = [
       "postMessage({ type: 'ready', evalBlocked: true })",
@@ -1606,4 +1612,94 @@ describe('page integration', () => {
       new Error("заблокировано политикой Content-Security-Policy страницы (нужно worker-src blob:; script-src 'unsafe-eval')"),
     )
   })
+})
+
+async function terminal() {
+  const { backend } = create()
+  const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 5000 })
+  term.loadAddon(new Unicode11Addon())
+  term.unicode.activeVersion = '11'
+  const events: DocsTerminalEvent[] = []
+  const shell = new TerminalSession({
+    terminal: term,
+    backend,
+    messages: getMessages('en'),
+    locale: 'en',
+    pageContext: { title: 'Docs', url: 'https://docs.example/guide/intro', description: '', headings: [] },
+    welcome: 'welcome',
+    width: await loadXtermCodePointWidth(),
+    onEvent: (event) => events.push(event),
+  })
+  void shell.start()
+  await until(() => shell.ready)
+  const rows = () => {
+    const buffer = term.buffer.active
+    const lines: string[] = []
+    for (let index = 0; index < buffer.length; index += 1) lines.push(buffer.getLine(index)?.translateToString(true) ?? '')
+    while (lines.length > 0 && lines.at(-1) === '') lines.pop()
+    return lines
+  }
+  const commands = () => events.flatMap((event) => (event.type === 'command' ? [[event.command, event.exitCode]] : []))
+  const flush = () => new Promise<void>((resolve) => term.write('', resolve))
+  return { backend, shell, events, rows, flush, commands }
+}
+
+describe('a block whose last statement is unfinished, in a session with the real backend', () => {
+  const incomplete = { type: 'error', phase: 'run', message: getMessages('en').runIncomplete }
+
+  it('runs the finished statements of a paste at once and opens a continuation for the tail', async () => {
+    const { backend, shell, rows, commands } = await terminal()
+    shell.input('\x1b[200~let x = 1\nfoo(\n\x1b[201~')
+    await until(() => rows().at(-1) === '... ')
+    expect(rows().slice(-3)).toEqual(['> let x = 1', '> foo(', '... '])
+    expect(commands()).toEqual([['let x = 1', 0]])
+    expect(await backend.run('x')).toEqual({ output: '1', exitCode: 0 })
+    shell.dispose()
+  })
+
+  it('ends run() of the same text with exit 2 and the incomplete event, after the finished statements ran', async () => {
+    const { shell, events, commands } = await terminal()
+    expect(await shell.run('let x = 1\nfoo(')).toEqual({ exitCode: 2, output: '' })
+    expect(events.filter((event) => event.type === 'error')).toEqual([incomplete])
+    expect(await shell.run('x')).toEqual({ exitCode: 0, output: '1' })
+    expect(commands()).toEqual([
+      ['let x = 1', 0],
+      ['x', 0],
+    ])
+    shell.dispose()
+  })
+
+  it('runs nothing of a wrong block and reports one error', async () => {
+    const { shell, events, rows, flush, commands } = await terminal()
+    const report = await shell.run('let x = 1\nlet y = ;\nx')
+    expect(report).toEqual({ exitCode: 1, output: 'Uncaught SyntaxError: Unexpected token (2:8)' })
+    await flush()
+    expect(rows().filter((row) => row.includes('SyntaxError'))).toHaveLength(1)
+    expect(await shell.run('typeof x')).toEqual({ exitCode: 0, output: "'undefined'" })
+    expect(commands()).toEqual([
+      ['let x = 1\nlet y = ;\nx', 1],
+      ['typeof x', 0],
+    ])
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    shell.dispose()
+  })
+
+  it('takes about as long for a long block with an unfinished tail as for the same block finished', async () => {
+    const { shell } = await terminal()
+    const items: string[] = []
+    for (let index = 0; index < 80; index += 1) items.push(`  ${index},`)
+    const head = 'let x = 1\nconst data = ['
+    const unfinished = `${head}\n${items.join('\n')}`
+    const finished = `${unfinished}\n]`
+    expect(await shell.run(unfinished)).toEqual({ exitCode: 2, output: '' })
+    expect(await shell.run(finished)).toEqual({ exitCode: 0, output: '' })
+    const ratio = await excess(
+      () => shell.run(unfinished),
+      () => shell.run(finished),
+      1.5,
+      20,
+    )
+    expect(ratio).toBeLessThan(1)
+    shell.dispose()
+  }, 60_000)
 })

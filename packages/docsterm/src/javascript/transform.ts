@@ -1,4 +1,4 @@
-import type { ClassDeclaration, Comment, FunctionDeclaration, Node, Options, Pattern, Program, VariableDeclaration } from 'acorn'
+import type { ClassDeclaration, Comment, FunctionDeclaration, Node, Options, Pattern, Program, Token, VariableDeclaration } from 'acorn'
 
 type Acorn = typeof import('acorn')
 
@@ -381,7 +381,50 @@ function referencedNames(statement: AnyNode): Set<string> {
   return names
 }
 
-function usesHoistedName(statements: readonly AnyNode[]): boolean {
+interface Hoisted {
+  functions: string[]
+  vars: string[]
+}
+
+interface Span {
+  start: number
+  end: number
+}
+
+function tailHoisted(acorn: Acorn, tail: string): Hoisted {
+  const types = acorn.tokTypes
+  const opening = new Set([types.parenL, types.bracketL, types.braceL, types.dollarBraceL])
+  const closing = new Set([types.parenR, types.bracketR, types.braceR])
+  const hoisted: Hoisted = { functions: [], vars: [] }
+  let depth = 0
+  let declaration = -1
+  let binding = false
+  let named = false
+  try {
+    for (const token of acorn.tokenizer(tail, OPTIONS)) {
+      if (opening.has(token.type)) depth += 1
+      else if (closing.has(token.type)) depth -= 1
+      if (depth < declaration) declaration = -1
+      const name = token.type === types.name ? String((token as Token & { value: unknown }).value) : null
+      if (name !== null && named) hoisted.functions.push(name)
+      else if (name !== null && binding && declaration !== -1) hoisted.vars.push(name)
+      else if (token.type === types._var) {
+        declaration = depth
+        binding = true
+      } else if (depth === declaration) {
+        if (token.type === types.eq) binding = false
+        else if (token.type === types.comma) binding = true
+        else if (token.type === types.semi) declaration = -1
+      }
+      named = token.type === types._function || (named && token.type === types.star)
+    }
+  } catch {
+    return hoisted
+  }
+  return hoisted
+}
+
+function usesHoistedName(statements: readonly AnyNode[], later: Hoisted = { functions: [], vars: [] }): boolean {
   const bodies = new Map<string, Set<string>>()
   const declared = new Set<string>()
   const reached = new Set<string>()
@@ -417,30 +460,68 @@ function usesHoistedName(statements: readonly AnyNode[]): boolean {
       wake(name)
     }
   }
-  return false
+  return later.functions.some((name) => reached.has(name)) || later.vars.some((name) => !declared.has(name) && reached.has(name))
+}
+
+function trimUnfinished(text: string): string {
+  const lines = text.split('\n')
+  let first = 0
+  while ((lines[first] as string).trim() === '') first += 1
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines.slice(first).join('\n')
+}
+
+function markDirectives(statements: Program['body'], source: string): void {
+  for (const statement of statements) {
+    if (statement.type !== 'ExpressionStatement' || statement.expression.type !== 'Literal') return
+    const { value, raw } = statement.expression
+    if (typeof value !== 'string' || !`'"`.includes(source[statement.start] as string)) return
+    statement.directive = String(raw).slice(1, -1)
+  }
+}
+
+function statementStart(source: string, comments: readonly Comment[], from: number): number {
+  const ends = new Map(comments.map((comment) => [comment.start, comment.end]))
+  const visible = /\S/g
+  let position = from
+  for (;;) {
+    visible.lastIndex = position
+    const found = (visible.exec(source) as RegExpExecArray).index
+    const end = ends.get(found)
+    if (end === undefined) return found
+    position = end
+  }
 }
 
 function splitWith(acorn: Acorn, text: string): string[] {
   if (text.trim() === '') return []
   const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
   const comments: Comment[] = []
-  let program: Program
+  const program = { type: 'Program', start: 0, end: 0, body: [], sourceType: 'script' } as unknown as Program
+  let tail: Span | null = null
+  let finish = trimBlankLines
   try {
-    program = acorn.parse(source, { ...OPTIONS, onComment: comments })
-  } catch {
-    return wrapObject(acorn, source) === null ? [text] : [trimBlankLines(text)]
+    acorn.parse(source, { ...OPTIONS, onComment: comments, program })
+  } catch (error) {
+    if (wrapObject(acorn, source) !== null) return [trimBlankLines(text)]
+    if (!isRecoverable(acorn, source)) return /^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`) ? [trimUnfinished(text)] : [text]
+    markDirectives(program.body, source)
+    tail = { start: statementStart(source, comments, program.body[program.body.length - 1]?.end ?? 0), end: source.length }
+    if (/^Unterminated (template|comment)/.test(String((error as { message?: unknown }).message))) finish = trimUnfinished
   }
   const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
-  if (statements.length === 0 || isStrict(program) || usesHoistedName(statements as unknown as AnyNode[])) return [trimBlankLines(text)]
+  const later = tail === null ? undefined : tailHoisted(acorn, source.slice(tail.start))
+  if (statements.length === 0 || isStrict(program) || usesHoistedName(statements as unknown as AnyNode[], later)) return [finish(text)]
+  const bounds: Span[] = tail === null ? statements : [...statements, tail]
   const pieces: string[] = []
   let start = 0
-  for (let index = 0; index < statements.length - 1; index += 1) {
-    const cut = lineBreakBetween(source, comments, (statements[index] as Node).end, (statements[index + 1] as Node).start)
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const cut = lineBreakBetween(source, comments, (bounds[index] as Span).end, (bounds[index + 1] as Span).start)
     if (cut === -1) continue
     pieces.push(trimBlankLines(text.slice(start, cut)))
     start = cut + 1
   }
-  pieces.push(trimBlankLines(text.slice(start)))
+  pieces.push(finish(text.slice(start)))
   return pieces
 }
 
