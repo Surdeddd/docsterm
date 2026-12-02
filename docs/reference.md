@@ -681,7 +681,7 @@ npm install docsterm @xterm/xterm vue
 | Notification | Payload | When |
 | --- | --- | --- |
 | `@ready` | the `DocsTerminal` widget | The first prompt is shown |
-| `@error` | the reason (`unknown`) | A mount failed. Without a listener nothing is logged; the terminal prints the reason itself |
+| `@error` | the reason (`unknown`) | A mount failed. Without a listener the reason goes to `console.error`, as in the React component; the terminal also prints it itself |
 | `@event` | a [`DocsTerminalEvent`](#control-api) | Every event. `@event` and `onEvent` are the same listener in Vue, called once per event |
 
 | Handle member | What it does |

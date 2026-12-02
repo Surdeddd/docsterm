@@ -93,7 +93,10 @@ export const DocsTerminal = defineComponent({
     const written = (): RawProps => instance.vnode.props ?? {}
     const binding = createTerminalBinding(optionsOf(props, written()), {
       onReady: (terminal) => emit('ready', terminal),
-      onError: (error) => emit('error', error),
+      onError: (error) => {
+        if (!written().onError && !written().onErrorOnce) console.error(error)
+        emit('error', error)
+      },
       onEvent: (event) => emit('event', event),
     })
     let host: HTMLElement | null = null

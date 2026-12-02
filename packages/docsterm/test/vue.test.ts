@@ -595,13 +595,49 @@ describe('DocsTerminal vue component', () => {
     expect(unhandled).toEqual([])
   })
 
-  it('logs nothing for a failed mount when no error listener is given, and leaves no unhandled rejection', async () => {
+  it('logs a failed mount with console.error when no error listener is given', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     mountVue({ backend })
-    instances[0]?.failMount(new Error('environment failed to start'))
+    const failure = new Error('environment failed to start')
+    instances[0]?.failMount(failure)
     await settle()
-    expect(consoleError).not.toHaveBeenCalled()
+    expect(consoleError.mock.calls).toEqual([[failure]])
+    expect(consoleError.mock.calls[0]?.[0]).toBe(failure)
     expect(unhandled).toEqual([])
+  })
+
+  it('does not log a failed mount that an error listener takes, written as @error, @error.once or onError', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const plain = vi.fn()
+    const once = vi.fn()
+    mountVue({ backend, onError: plain })
+    mountVue({ backend, onErrorOnce: once })
+    const failure = new Error('environment failed to start')
+    instances[0]?.failMount(failure)
+    instances[1]?.failMount(failure)
+    await settle()
+    expect([plain.mock.calls, once.mock.calls]).toEqual([[[failure]], [[failure]]])
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('logs a failed mount again after the error listener is removed, and not while one is added later', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const listener = vi.fn()
+    const view = mountVue({ backend })
+    view.props.onError = listener
+    await nextTick()
+    instances[0]?.failMount(new Error('first'))
+    await settle()
+    expect([listener.mock.calls.length, consoleError.mock.calls.length]).toEqual([1, 0])
+    view.props.onError = undefined
+    view.props.backend = otherBackend
+    await nextTick()
+    await settle()
+    const failure = new Error('second')
+    instances[1]?.failMount(failure)
+    await settle()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(consoleError.mock.calls).toEqual([[failure]])
   })
 
   it('does not report a mount that settles after the component unmounted', async () => {

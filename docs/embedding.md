@@ -227,7 +227,7 @@ Props are the [widget options](./reference.md#widget-options), written in kebab-
 | Notification | Payload | When |
 | --- | --- | --- |
 | `@ready` | the `DocsTerminal` widget | The first prompt is shown |
-| `@error` | the reason (`unknown`) | A mount failed. Without a listener nothing is logged; the terminal prints the reason itself |
+| `@error` | the reason (`unknown`) | A mount failed. Without a listener the reason goes to `console.error`, as in the React component; the terminal also prints it itself |
 | `@event` | a [`DocsTerminalEvent`](./reference.md#control-api) | Every event. It is `onEvent` in Vue's naming: a listener written either way is called once per event |
 
 | Handle member | What it does |
