@@ -24,6 +24,7 @@ const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
 const SIGNAL_KEY = /[\u0003\u001a\u001c]/
 const ID_FIELD = /"id"\s*:\s*(\d{1,15})/
+const ID_PREFIX_BYTES = 128
 const HOLD_MS = 150
 const RELEASE_RETRY_MS = 1000
 const INIT_FALLBACK_MS = 3000
@@ -658,7 +659,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
-      if (!isBinary && data.length <= config.maxMessageBytes) dropInput(idOf(data.toString()))
+      if (!isBinary && data.length <= config.maxMessageBytes) dropInput(idOf(data.toString('utf8', 0, ID_PREFIX_BYTES)))
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {

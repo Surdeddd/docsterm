@@ -1403,6 +1403,30 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 30_000)
 
+  it('reads the id of a dropped message only from the start of its raw text', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '4', MESSAGES_PER_SECOND: '2', READY_WAIT_MS: '1000' })
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const padding = ' '.repeat(65_000)
+    try {
+      const client = await connectReady(rated.url)
+      const outputs: string[] = []
+      for (const [id, frame] of [
+        [1, `{"type":"pad","pad":"${padding}","id":1}`],
+        [2, `{"type":"pad","id":2,"pad":"${padding}"}`],
+      ] as const) {
+        const run = client.start(id, 'stty -echo; cat', {}, 20_000)
+        await sleep(2000)
+        for (let index = 0; index < 10; index += 1) client.socket.send(frame)
+        await sleep(1000)
+        run.stdin('\u0004')
+        outputs.push((await run.done).output)
+      }
+      expect(outputs).toEqual(['', 'docsterm-server: too much input at once; some of it was dropped\r\n'])
+    } finally {
+      await rated.stop()
+    }
+  }, 30_000)
+
   it('charges a message dropped by the message limit to the command its id names', async () => {
     const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
     try {
