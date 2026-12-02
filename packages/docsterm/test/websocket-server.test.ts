@@ -284,11 +284,15 @@ class Client {
     })
   }
 
-  nextGeneral(type: string): Promise<ServerMessage> {
-    return this.until(() => {
-      const index = this.general.findIndex((message) => message.type === type)
-      return index === -1 ? undefined : this.general.splice(index, 1)[0]
-    }, type)
+  nextGeneral(type: string, limit = WAIT_MS): Promise<ServerMessage> {
+    return this.until(
+      () => {
+        const index = this.general.findIndex((message) => message.type === type)
+        return index === -1 ? undefined : this.general.splice(index, 1)[0]
+      },
+      type,
+      limit,
+    )
   }
 
   ready(): Promise<ServerMessage> {
@@ -1290,6 +1294,39 @@ describe('websocket reference server: sessions', () => {
         expect(typing.logs()).not.toContain(' unread-input-dropped ')
       } finally {
         await typing.stop()
+      }
+    }, 60_000)
+
+    it('answers another connection within 200 ms of a cancel that discards 160 000 waiting keystrokes', async () => {
+      const flooded = await startServer({ MESSAGE_BURST: '1000000', MESSAGES_PER_SECOND: '1000000', CANCEL_GRACE_MS: '500' })
+      try {
+        const typist = await connectReady(flooded.url)
+        const observer = await connectReady(flooded.url)
+        const run = typist.start(1, 'stty raw -echo; printf ready; sleep 60', {}, 60_000)
+        await run.waitFor('ready')
+        for (let sent = 0; sent < 160_000; sent += 1) {
+          run.stdin('a')
+          if (sent % 10_000 === 9999) await sleep(10)
+        }
+        typist.send({ type: 'ping' })
+        await typist.nextGeneral('pong', 30_000)
+        run.cancel()
+        const answered: number[] = []
+        for (let sample = 0; sample < 3; sample += 1) {
+          await sleep(sample === 0 ? 30 : 520)
+          const pinged = Date.now()
+          observer.send({ type: 'ping' })
+          await observer.nextGeneral('pong', 60_000)
+          answered.push(Date.now() - pinged)
+        }
+        const result = await run.done
+        expect({ pongsAtOrAbove200ms: answered.filter((ms) => ms >= 200), code: result.code }).toEqual({
+          pongsAtOrAbove200ms: [],
+          code: 130,
+        })
+        expect(flooded.logs()).not.toContain(' unread-input-dropped ')
+      } finally {
+        await flooded.stop()
       }
     }, 60_000)
   })
