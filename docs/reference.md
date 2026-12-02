@@ -287,7 +287,7 @@ const backend = createWebSocketBackend({
 
 - `pty`: `run()` returns an interactive run. Every key, Ctrl+C included, goes to the server as `stdin`; keys that arrive together, such as a paste, go as one message (split every 4096 characters). The remote line discipline echoes, edits lines and turns Ctrl+C into SIGINT; a second Ctrl+C within a second sends `cancel`. Output reaches xterm untouched, so `vi`, `top`, `less` and `read` prompts work. Pty commands have no client time limit; the server's own limit applies.
 - `resize`: resizes during a pty command are sent at once; a resize while idle reaches the server with the next command's `columns`/`rows`.
-- `prompt`: the widget's prompt follows `ready.prompt` and `exit.prompt`.
+- `prompt`: the widget's prompt follows `ready.prompt` and the `exit.prompt` of commands it sent; escape sequences, control characters, line breaks and tabs are removed from it. Banners from `ready` are printed without escape sequences and control characters.
 - `ping`: the client pings every 20 s, and any valid server message counts as a sign of life. After 60 s of silence the running command ends with `the server stopped answering, connection dropped` (exit 1), and the client reconnects after 0.5, 1, 2, 4 and 8 s with a notice for each attempt. After five failures the next command tries again; a reconnect to a v2 server says that a new session started.
 
 Rules for servers:

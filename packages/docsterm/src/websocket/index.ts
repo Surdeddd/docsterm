@@ -118,6 +118,8 @@ const abortError = (): Error => new DOMException('The operation was aborted.', '
 
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff
 
+const promptOf = (text: string): string => sanitizeProse(text).replace(/[\n\t]/g, '')
+
 const secondsText = (milliseconds: number, locale: Locale): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(milliseconds / 1000)
 
@@ -270,13 +272,13 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   }
 
   const exit = (id: number | undefined, code: number, prompt: string | undefined): void => {
-    if (prompt !== undefined && supports('prompt')) serverPrompt = prompt
     const index = abandonedIndex(id)
+    const run = index === -1 ? owner(id) : null
+    if (prompt !== undefined && supports('prompt') && (index !== -1 || run)) serverPrompt = promptOf(prompt)
     if (index !== -1) {
       abandoned.splice(index, 1)
       return
     }
-    const run = owner(id)
     if (run) finish(run, '', code)
   }
 
@@ -370,7 +372,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   const adopt = (message: ReadyMessage): void => {
     features = new Set(message.features ?? [])
     protocol = message.protocol ?? 1
-    serverPrompt = supports('prompt') && message.prompt !== undefined ? message.prompt : null
+    serverPrompt = supports('prompt') && message.prompt !== undefined ? promptOf(message.prompt) : null
     if (supports('ping')) startHeartbeat()
     else stopHeartbeat()
   }
@@ -437,7 +439,8 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       missed = 0
       if (message.type === 'ready') {
         adopt(message)
-        if (message.banner) host?.write(`${message.banner}\n`)
+        const banner = sanitizeProse(message.banner ?? '')
+        if (banner) host?.write(`${banner}\n`)
         settle()
         return
       }

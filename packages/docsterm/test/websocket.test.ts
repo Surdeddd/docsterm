@@ -988,6 +988,21 @@ describe('createWebSocketBackend protocol v2', () => {
     expect(backend.prompt).toBe('$ ')
   })
 
+  it('takes the prompt only from runs it knows and strips control sequences from prompt and banner', async () => {
+    const { socket, backend, writes } = await connectedV2(['pty', 'prompt'], {
+      prompt: '\x1b[1msandbox:~$ \x1b[0m',
+      banner: 'sandbox\x1b]52;c;aGk=\x07 up\r\nsecond line',
+    })
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    expect(writes).toEqual(['sandbox up\nsecond line\n'])
+    socket().emit({ type: 'exit', id: 99, code: 0, prompt: 'evil$ ' })
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    const run = await interactive(backend.run('cd app', runContext().context))
+    socket().emit({ type: 'exit', id: 1, code: 0, prompt: '\x1b]0;pwned\x07\x1b[2Jsandbox:~/app\n\t$ ' })
+    await run.done
+    expect(backend.prompt).toBe('sandbox:~/app$ ')
+  })
+
   it('keeps its own prompt when the server lacks the prompt feature', async () => {
     const { socket, backend } = await connectedV2(['pty'], { prompt: 'root# ' }, { prompt: 'docs$ ' })
     expect(backend.prompt).toBe('docs$ ')
