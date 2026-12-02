@@ -1,12 +1,21 @@
-import { h, type AriaAttributes, type FunctionComponent, type HTMLAttributes, type Ref } from 'preact'
-import { useEffect, useImperativeHandle, useRef, useState } from 'preact/hooks'
-import { createTerminalBinding, OPTION_NAMES, terminalHandle, type TerminalBindingOptions } from '../binding.js'
+import { Component, h, type FunctionComponent, type JSX, type Ref } from 'preact'
+import {
+  CONTROL_NAMES,
+  createTerminalBinding,
+  OPTION_NAMES,
+  terminalHandle,
+  type TerminalBinding,
+  type TerminalBindingCallbacks,
+  type TerminalBindingOptions,
+} from '../binding.js'
 import type { DocsTerminal as DocsTerminalWidget } from '../index.js'
 import type { Backend, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../index.js'
 
 type DataAttributes = { [attribute: `data-${string}`]: string | number | boolean | undefined }
 
-type HostAttributes = Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'title' | 'role' | 'class' | 'className' | 'style'>
+type AriaAttributes = { [attribute: `aria-${string}`]: string | number | boolean | undefined }
+
+type HostAttributes = Pick<JSX.IntrinsicElements['div'], 'id' | 'title' | 'role' | 'class' | 'className' | 'style'>
 
 export interface DocsTerminalHandle {
   readonly element: HTMLElement | null
@@ -25,6 +34,8 @@ export interface DocsTerminalProps
   onEvent?: (event: DocsTerminalEvent) => void
 }
 
+const OPTIONS_IN_PROPS = OPTION_NAMES.filter((name) => name !== 'onEvent')
+
 const HOST_ATTRIBUTES = new Set(['id', 'title', 'role', 'class', 'className', 'style'])
 
 const isHostAttribute = (name: string): boolean =>
@@ -37,40 +48,85 @@ function splitProps(props: DocsTerminalProps) {
     if (name !== 'aria-label' && isHostAttribute(name)) host[name] = value
   }
   const options: Record<string, unknown> = {}
-  for (const name of OPTION_NAMES) options[name] = source[name]
+  for (const name of OPTIONS_IN_PROPS) options[name] = source[name]
   options.ariaLabel ??= props['aria-label']
   return { host, options: options as TerminalBindingOptions }
 }
 
-export const DocsTerminal: FunctionComponent<DocsTerminalProps> = function DocsTerminal({
-  ref,
+const callbacksOf = ({ onReady, onError, onEvent }: DocsTerminalProps): TerminalBindingCallbacks => ({
   onReady,
   onError,
   onEvent,
-  ...props
-}) {
-  const { host, options } = splitProps(props)
-  const container = useRef<HTMLDivElement | null>(null)
-  const [binding] = useState(() => createTerminalBinding(options, { onReady, onError, onEvent }))
+})
 
-  useImperativeHandle(
-    ref ?? null,
-    () =>
-      Object.defineProperty(terminalHandle(binding), 'element', {
-        get: () => binding.element ?? container.current,
-        enumerable: true,
-      }),
-    [binding],
-  )
+type Release = (() => void) | null
 
-  useEffect(() => {
-    binding.update(options, { onReady, onError, onEvent })
-  })
-
-  useEffect(() => {
-    binding.attach(container.current as HTMLDivElement)
-    return () => binding.detach()
-  }, [binding])
-
-  return h('div', { ref: container, ...host })
+function lend(ref: DocsTerminalProps['ref'], handle: DocsTerminalHandle): Release {
+  if (typeof ref === 'function') {
+    const cleanup: unknown = ref(handle)
+    return typeof cleanup === 'function' ? (cleanup as () => void) : () => void ref(null)
+  }
+  if (ref) {
+    ref.current = handle
+    return () => {
+      ref.current = null
+    }
+  }
+  return null
 }
+
+class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandle {
+  declare run: DocsTerminalHandle['run']
+  declare insert: DocsTerminalHandle['insert']
+  declare focus: DocsTerminalHandle['focus']
+  declare clear: DocsTerminalHandle['clear']
+  private readonly binding: TerminalBinding
+  private container: HTMLDivElement | null = null
+  private lent: DocsTerminalProps['ref']
+  private release: Release = null
+
+  constructor(props: DocsTerminalProps) {
+    super(props)
+    this.binding = createTerminalBinding(splitProps(props).options, callbacksOf(props))
+    const handle = terminalHandle(this.binding)
+    for (const name of CONTROL_NAMES) Object.defineProperty(this, name, { value: handle[name] })
+  }
+
+  get element(): HTMLElement | null {
+    return this.binding.element ?? this.container
+  }
+
+  componentDidMount(): void {
+    this.binding.attach(this.container as HTMLDivElement)
+  }
+
+  componentDidUpdate(): void {
+    this.binding.update(splitProps(this.props).options, callbacksOf(this.props))
+    this.lendHandle()
+  }
+
+  componentWillUnmount(): void {
+    this.binding.detach()
+    this.release?.()
+    this.release = null
+  }
+
+  private lendHandle(): void {
+    const { ref } = this.props
+    if (ref === this.lent) return
+    this.release?.()
+    this.lent = ref
+    this.release = lend(ref, this)
+  }
+
+  private readonly hold = (element: HTMLDivElement | null): void => {
+    this.container = element
+    if (element) this.lendHandle()
+  }
+
+  render(props: DocsTerminalProps) {
+    return h('div', { ref: this.hold, ...splitProps(props).host })
+  }
+}
+
+export const DocsTerminal = Terminal as unknown as FunctionComponent<DocsTerminalProps>

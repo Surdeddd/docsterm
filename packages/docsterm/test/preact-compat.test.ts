@@ -96,7 +96,7 @@ afterEach(() => {
 describe('docsterm/preact and docsterm/react in a project that aliases react to preact/compat', () => {
   it('imports only preact and the core, so no alias is needed to use the Preact entry', () => {
     const imports = [...sourceOf('../src/preact/index.ts').matchAll(/from '([^']+)'/g)].map((match) => match[1])
-    expect(imports).toEqual(['preact', 'preact/hooks', '../binding.js', '../index.js', '../index.js'])
+    expect(imports).toEqual(['preact', '../binding.js', '../index.js', '../index.js'])
   })
 
   it('mounts both components side by side and hands both handles to their refs', async () => {
@@ -113,13 +113,14 @@ describe('docsterm/preact and docsterm/react in a project that aliases react to 
       )
     })
     expect(instances).toHaveLength(2)
-    expect(instances.map((instance) => instance.element?.id)).toEqual(['react-terminal', 'preact-terminal'])
+    expect(instances.map((instance) => instance.element?.id).sort()).toEqual(['preact-terminal', 'react-terminal'])
     expect(reactRef.current?.element?.id).toBe('react-terminal')
     expect(preactRef.current?.element?.id).toBe('preact-terminal')
     const report = preactRef.current?.run('ls')
     reactRef.current?.insert('pwd')
-    expect(instances[0]?.calls).toEqual([['insert', 'pwd']])
-    expect(instances[1]?.calls).toEqual([['run', 'ls']])
+    const callsOf = (id: string) => instances.find((instance) => instance.element?.id === id)?.calls
+    expect(callsOf('react-terminal')).toEqual([['insert', 'pwd']])
+    expect(callsOf('preact-terminal')).toEqual([['run', 'ls']])
     await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
   })
 })

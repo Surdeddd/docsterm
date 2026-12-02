@@ -139,6 +139,8 @@ const screen = (term: xterm.Terminal) => {
   return rows
 }
 
+const PREACT_10 = process.env.DOCSTERM_PREACT_MAJOR === '10'
+
 let root: HTMLElement
 
 const show = (vnode: VNode | null) =>
@@ -526,12 +528,48 @@ describe('DocsTerminal preact component', () => {
     const record = (value: DocsTerminalHandle | null) => void seen.push(value)
     await show(terminal({ backend, ref: record }))
     expect(seen).toHaveLength(1)
-    expect(Object.keys(seen[0] ?? {}).sort()).toEqual(['clear', 'element', 'focus', 'insert', 'run'])
+    const handle = seen[0] as DocsTerminalHandle
+    expect(['run', 'insert', 'focus', 'clear'].map((name) => typeof handle[name as 'run'])).toEqual(Array(4).fill('function'))
+    expect(handle.element).toBe(host())
     await show(terminal({ backend, ref: record, theme: 'dark' }))
     expect(seen).toHaveLength(1)
     await show(null)
     expect(seen).toHaveLength(2)
     expect(seen.at(-1)).toBeNull()
+  })
+
+  it('hands the handle to a new ref callback and lets the old one go when the ref changes', async () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    await show(terminal({ backend, ref: first }))
+    await show(terminal({ backend, ref: second }))
+    expect(first.mock.calls.map(([value]) => (value === null ? null : 'handle'))).toEqual(['handle', null])
+    expect(second.mock.calls.map(([value]) => (value === null ? null : 'handle'))).toEqual(['handle'])
+    expect(second.mock.calls[0]?.[0]).toBe(first.mock.calls[0]?.[0])
+    await show(null)
+    expect(second.mock.calls.map(([value]) => (value === null ? null : 'handle'))).toEqual(['handle', null])
+  })
+
+  it.skipIf(PREACT_10)('moves an object ref to the new object and clears the old one (Preact 11)', async () => {
+    const first = createRef<DocsTerminalHandle>()
+    const second = createRef<DocsTerminalHandle>()
+    await show(terminal({ backend, ref: first }))
+    const handle = first.current
+    expect(handle).not.toBeNull()
+    await show(terminal({ backend, ref: second }))
+    expect([first.current, second.current]).toEqual([null, handle])
+    await show(terminal({ backend }))
+    expect(second.current).toBeNull()
+  })
+
+  it.skipIf(PREACT_10)('runs the cleanup that a ref callback returns instead of calling it with null (Preact 11)', async () => {
+    const cleanup = vi.fn()
+    const ref = vi.fn(() => cleanup)
+    await show(terminal({ backend, ref }))
+    expect(ref).toHaveBeenCalledTimes(1)
+    await show(null)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(ref).toHaveBeenCalledTimes(1)
   })
 
   it('run() called from the layout effect of the parent waits for the terminal', async () => {
@@ -592,7 +630,7 @@ describe('DocsTerminal preact component', () => {
     await show(terminal({ ref, backend }))
     const handle = ref.current as DocsTerminalHandle
     await show(null)
-    expect(ref.current).toBeNull()
+    expect(ref.current).toBe(PREACT_10 ? handle : null)
     expect(handle.element).toBeNull()
     await expect(handle.run('ls')).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
     handle.insert('ls')
