@@ -2076,7 +2076,7 @@ describe('TerminalSession paste queued for a starting program', () => {
     term.input(term.modes.bracketedPasteMode ? `\x1b[200~${prepared}\x1b[201~` : prepared, true)
   }
 
-  const scenario = async (when: 'starting' | 'running', bracketed: boolean) => {
+  const scenario = async (when: 'starting' | 'running', bracketed: boolean, expected: number) => {
     const keys: string[] = []
     let snapshot: string[] = []
     const starting = gate()
@@ -2106,14 +2106,13 @@ describe('TerminalSession paste queued for a starting program', () => {
     await until(() => harness.session.isInteractive, 'the program')
     await flush(harness.term)
     if (when === 'running') xtermPaste(harness.term, 'a\nb\nc')
-    await until(() => keys.length > 0, 'the first key')
-    await sleep(20)
+    await until(() => keys.length >= expected, `${expected} keys`)
     return { keys, snapshot }
   }
 
   it('hands a queued paste to a program without bracketed paste as the keys of a direct paste, in one pass', async () => {
-    const direct = await scenario('running', false)
-    const queued = await scenario('starting', false)
+    const direct = await scenario('running', false, 5)
+    const queued = await scenario('starting', false, 5)
     expect(direct.keys).toEqual(['a', '\r', 'b', '\r', 'c'])
     expect(queued.keys).toEqual(direct.keys)
     expect(queued.snapshot).toEqual(queued.keys)
@@ -2121,8 +2120,8 @@ describe('TerminalSession paste queued for a starting program', () => {
   })
 
   it('hands a queued paste to a program that turned bracketed paste on as one bracketed key, in one pass', async () => {
-    const direct = await scenario('running', true)
-    const queued = await scenario('starting', true)
+    const direct = await scenario('running', true, 1)
+    const queued = await scenario('starting', true, 1)
     expect(direct.keys).toEqual(['\x1b[200~a\rb\rc\x1b[201~'])
     expect(queued.keys).toEqual(direct.keys)
     expect(queued.snapshot).toEqual(queued.keys)
