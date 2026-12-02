@@ -974,6 +974,19 @@ describe('DocsTerminal vue component with the real widget', { timeout: 30_000 },
     view.unmount()
   })
 
+  it('gives the terminal element through the handle, not the host div around it', async () => {
+    const onReady = vi.fn()
+    const view = mountVue({ backend: createMockBackend({ script: {} }), onReady })
+    await until(() => onReady.mock.calls.length > 0, 'ready')
+    const widget = onReady.mock.calls[0]?.[0] as RealDocsTerminal
+    const element = (view.handle.value as Instance).element
+    expect(element).toBeInstanceOf(HTMLElement)
+    expect(element).toBe(widget.element)
+    expect(element).not.toBe(view.host())
+    expect(element?.parentElement).toBe(view.host())
+    expect(element?.querySelector('.xterm')).not.toBeNull()
+  })
+
   it('runs a backend that keeps private state when it is held in a deep ref', async () => {
     class Counting implements Backend {
       readonly id = 'counting'
