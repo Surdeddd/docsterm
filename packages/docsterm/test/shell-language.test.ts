@@ -135,6 +135,11 @@ const golden: Array<[string, Step[]]> = [
       ['echo oops >&2 2>/dev/null', 'oops\n'],
       ['echo oops 2>/dev/null >&2', ''],
       ['echo oops >/dev/stderr | upper', 'oops\n'],
+      ['echo hi 1>&-; echo $?', 'echo: write error: Bad file descriptor\n1\n'],
+      ['echo hi >&-', 'echo: write error: Bad file descriptor\n', 1],
+      ['true >&-; echo $?', '0\n'],
+      ['echo hi 2>&-', 'hi\n'],
+      ['mixed 2>&-', 'a\nb\nout\n'],
     ],
   ],
   [

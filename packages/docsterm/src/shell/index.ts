@@ -141,6 +141,15 @@ const fork = (state: ShellState): ShellState => ({ env: createEnv(state.env), cw
 
 const NULL_SINK: Sink = { tty: false, write: () => {} }
 
+class ClosedSink implements Sink {
+  readonly tty = false
+  written = false
+
+  write(text: string): void {
+    if (text !== '') this.written = true
+  }
+}
+
 const capture = (): Sink & { text(): string } => {
   const chunks: string[] = []
   return {
@@ -510,7 +519,7 @@ const applyRedirect = async (redirect: Redirect, io: Io, scope: Scope): Promise<
       return failed
     }
   }
-  const source = target === 'close' ? NULL_SINK : io.fds.get(target)
+  const source = target === 'close' ? new ClosedSink() : io.fds.get(target)
   if (!source) return fail(`${target}: Bad file descriptor`)
   io.fds.set(redirect.fd, source)
   return null
@@ -651,6 +660,10 @@ const runCommand = async (
   const result = normalizeResult(value)
   if (result.stdout) stdout.write(result.stdout)
   if (result.stderr) stderr.write(result.stderr)
+  if (stdout instanceof ClosedSink && stdout.written) {
+    stderr.write(`${name}: write error: Bad file descriptor\n`)
+    return 1
+  }
   return result.exitCode
 }
 
