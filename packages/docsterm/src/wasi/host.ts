@@ -15,12 +15,15 @@ export interface WasiHostOptions {
   outputLimit?: number
   write(text: string): void
   truncated?(): void
+  exited?(code: number): void
 }
 
 export interface WasiExit {
   code: number
   error?: string
   timedOut?: boolean
+  trap?: string
+  startSection?: boolean
 }
 
 export interface WasiHost {
@@ -32,9 +35,11 @@ export interface WasiHost {
 export function createWasiHost(options: WasiHostOptions): WasiHost {
   const SUCCESS = 0
   const BADF = 8
+  const FAULT = 21
   const INVAL = 28
   const NOSYS = 52
   const SPIPE = 70
+  const UNKNOWN = 0
   const CHARACTER_DEVICE = 2
   const STDIN_RIGHTS = 136314890n
   const STDOUT_RIGHTS = 136314952n
@@ -50,6 +55,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   ).split(' ')
   const exitSignal = { code: 0 }
   const timeoutSignal = { timedOut: true }
+  const startSignal = { startSection: true }
   const encoder = new TextEncoder()
   const stdoutDecoder = new TextDecoder()
   const stderrDecoder = new TextDecoder()
@@ -63,23 +69,32 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   let stdinOffset = 0
   let emitted = 0
   let truncated = false
-  let lastFd = 0
-  let lineOpen = false
+  let exited = false
 
   const check = () => {
+    if (exited) throw exitSignal
     if (options.deadline !== undefined && performance.now() > options.deadline) throw timeoutSignal
   }
   const buffer = () => {
-    if (memory === null) throw new Error('wasm memory is not bound')
+    if (memory === null) throw startSignal
     return memory.buffer
   }
   const view = () => new DataView(buffer())
   const bytes = () => new Uint8Array(buffer())
   const isStdio = (fd: number) => fd === 0 || fd === 1 || fd === 2
+  const fits = (pointer: number, length: number) => pointer + length <= buffer().byteLength
+  const iovecsFit = (iovs: number, count: number) => {
+    if (!fits(iovs, count * 8)) return false
+    const data = view()
+    for (let index = 0; index < count; index += 1) {
+      if (!fits(data.getUint32(iovs + index * 8, true), data.getUint32(iovs + index * 8 + 4, true))) return false
+    }
+    return true
+  }
 
-  const emit = (fd: number, text: string) => {
+  const emit = (text: string) => {
     if (text === '' || truncated) return
-    let chunk = lineOpen && lastFd !== fd ? `\n${text}` : text
+    let chunk = text
     if (emitted + chunk.length > limit) {
       chunk = chunk.slice(0, Math.max(0, limit - emitted))
       if (/[\ud800-\udbff]$/.test(chunk)) chunk = chunk.slice(0, -1)
@@ -87,8 +102,6 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     }
     if (chunk !== '') {
       emitted += chunk.length
-      lastFd = fd
-      lineOpen = !chunk.endsWith('\n')
       options.write(chunk)
     }
     if (truncated && options.truncated) options.truncated()
@@ -96,6 +109,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
 
   const listSizes = (list: Uint8Array[], countPtr: number, sizePtr: number) => {
     check()
+    if (!fits(countPtr, 4) || !fits(sizePtr, 4)) return FAULT
     let total = 0
     for (let index = 0; index < list.length; index += 1) total += list[index]?.length ?? 0
     const data = view()
@@ -106,6 +120,9 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
 
   const listFill = (list: Uint8Array[], pointers: number, target: number) => {
     check()
+    let total = 0
+    for (let index = 0; index < list.length; index += 1) total += list[index]?.length ?? 0
+    if (!fits(pointers, list.length * 4) || !fits(target, total)) return FAULT
     const data = view()
     const memoryBytes = bytes()
     let cursor = target
@@ -153,6 +170,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     fd_write: (fd: number, iovs: number, count: number, writtenPtr: number) => {
       check()
       if (fd !== 1 && fd !== 2) return BADF
+      if (!iovecsFit(iovs, count) || !fits(writtenPtr, 4)) return FAULT
       const data = view()
       const memoryBytes = bytes()
       const decoder = fd === 1 ? stdoutDecoder : stderrDecoder
@@ -164,7 +182,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
         if (!truncated) text += decoder.decode(memoryBytes.subarray(base, base + length), { stream: true })
         written += length
       }
-      emit(fd, text)
+      emit(text)
       data.setUint32(writtenPtr, written, true)
       return SUCCESS
     },
@@ -172,6 +190,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     fd_read: (fd: number, iovs: number, count: number, readPtr: number) => {
       check()
       if (fd !== 0) return BADF
+      if (!iovecsFit(iovs, count) || !fits(readPtr, 4)) return FAULT
       const data = view()
       const memoryBytes = bytes()
       let read = 0
@@ -190,9 +209,10 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     fd_fdstat_get: (fd: number, statPtr: number) => {
       check()
       if (!isStdio(fd)) return BADF
+      if (!fits(statPtr, 24)) return FAULT
       const data = view()
       data.setBigUint64(statPtr, 0n, true)
-      data.setUint8(statPtr, CHARACTER_DEVICE)
+      data.setUint8(statPtr, fd === 0 ? UNKNOWN : CHARACTER_DEVICE)
       data.setBigUint64(statPtr + 8, fd === 0 ? STDIN_RIGHTS : STDOUT_RIGHTS, true)
       data.setBigUint64(statPtr + 16, 0n, true)
       return SUCCESS
@@ -201,9 +221,10 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     fd_filestat_get: (fd: number, statPtr: number) => {
       check()
       if (!isStdio(fd)) return BADF
+      if (!fits(statPtr, 64)) return FAULT
       const data = view()
       for (let offset = 0; offset < 64; offset += 8) data.setBigUint64(statPtr + offset, 0n, true)
-      data.setUint8(statPtr + 16, CHARACTER_DEVICE)
+      data.setUint8(statPtr + 16, fd === 0 ? UNKNOWN : CHARACTER_DEVICE)
       data.setBigUint64(statPtr + 24, 1n, true)
       return SUCCESS
     },
@@ -237,6 +258,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
       check()
       const value = clockNow(id)
       if (value === null) return INVAL
+      if (!fits(timePtr, 8)) return FAULT
       view().setBigUint64(timePtr, value, true)
       return SUCCESS
     },
@@ -244,12 +266,14 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     clock_res_get: (id: number, resolutionPtr: number) => {
       check()
       if (clockNow(id) === null) return INVAL
+      if (!fits(resolutionPtr, 8)) return FAULT
       view().setBigUint64(resolutionPtr, id === 0 ? 1_000_000n : 1000n, true)
       return SUCCESS
     },
 
     random_get: (pointer: number, length: number) => {
       check()
+      if (!fits(pointer, length)) return FAULT
       const memoryBytes = bytes()
       for (let offset = 0; offset < length; offset += RANDOM_CHUNK) {
         crypto.getRandomValues(memoryBytes.subarray(pointer + offset, pointer + Math.min(length, offset + RANDOM_CHUNK)))
@@ -260,6 +284,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     poll_oneoff: (subscriptions: number, eventsPtr: number, count: number, countPtr: number) => {
       check()
       if (count === 0) return INVAL
+      if (!fits(subscriptions, count * 48) || !fits(eventsPtr, count * 32) || !fits(countPtr, 4)) return FAULT
       const data = view()
       const clocks: Array<{ userdata: bigint; wait: number }> = []
       let events = 0
@@ -319,9 +344,19 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     },
 
     proc_exit: (code: number) => {
-      exitSignal.code = code & 255
+      if (!exited) {
+        exitSignal.code = code & 255
+        exited = true
+        options.exited?.(exitSignal.code)
+      }
       throw exitSignal
     },
+  }
+
+  for (const field of Object.keys(implemented)) {
+    const call = implemented[field] as (...args: Array<number | bigint>) => number
+    implemented[field] = (...args: Array<number | bigint>) =>
+      call(...args.map((arg) => (typeof arg === 'number' ? arg >>> 0 : arg)))
   }
 
   const unsupported = () => {
@@ -351,12 +386,14 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
 
   const finish = (thrown: unknown, failed: boolean): WasiExit => {
     if (!truncated) {
-      emit(1, stdoutDecoder.decode())
-      emit(2, stderrDecoder.decode())
+      emit(stdoutDecoder.decode())
+      emit(stderrDecoder.decode())
     }
+    if (exited) return { code: exitSignal.code }
     if (!failed) return { code: 0 }
-    if (thrown === exitSignal) return { code: exitSignal.code }
     if (thrown === timeoutSignal) return { code: 124, timedOut: true }
+    if (thrown === startSignal) return { code: 1, startSection: true }
+    if (thrown instanceof WebAssembly.RuntimeError) return { code: 134, trap: thrown.message }
     if (thrown instanceof Error) return { code: 1, error: `${thrown.name}: ${thrown.message}` }
     return { code: 1, error: String(thrown) }
   }

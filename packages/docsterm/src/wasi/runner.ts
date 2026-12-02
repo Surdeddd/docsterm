@@ -37,15 +37,18 @@ type WorkerReply =
   | { type: 'ready' }
   | { type: 'output'; id: number; text: string }
   | { type: 'truncated'; id: number }
-  | { type: 'exit'; id: number; code: number; error?: string }
+  | { type: 'exited'; id: number; code: number }
+  | { type: 'exit'; id: number; code: number; error?: string; trap?: string; startSection?: boolean }
 
 interface ActiveJob {
   id: number
   job: WorkerJob
+  exited(code: number): void
   settle(outcome: WorkerOutcome): void
 }
 
 const EARLY_CRASH_LIMIT = 3
+const EXIT_GRACE_MS = 100
 
 const crashText = (event: unknown): string => {
   if (event instanceof Error) return `${event.name}: ${event.message}`
@@ -99,6 +102,9 @@ export function createWorkerRunner(
     if (active === null || reply.id !== active.id) return
     if (reply.type === 'output') active.job.write(reply.text)
     else if (reply.type === 'truncated') active.job.truncated()
+    else if (reply.type === 'exited') active.exited(reply.code)
+    else if (reply.trap !== undefined) settle({ code: reply.code, trap: reply.trap })
+    else if (reply.startSection === true) settle({ code: reply.code, startSection: true })
     else settle(reply.error === undefined ? { code: reply.code } : { code: reply.code, error: reply.error })
   }
 
@@ -165,11 +171,16 @@ export function createWorkerRunner(
           controls.timeoutMs === null
             ? undefined
             : setTimeout(() => interrupt({ code: 124, timedOut: true }), controls.timeoutMs)
+        let exitTimer: ReturnType<typeof setTimeout> | undefined
         active = {
           id,
           job,
+          exited: (code) => {
+            exitTimer ??= setTimeout(() => interrupt({ code }), EXIT_GRACE_MS)
+          },
           settle: (outcome) => {
             clearTimeout(timer)
+            clearTimeout(exitTimer)
             controls.signal?.removeEventListener('abort', onAbort)
             resolve(outcome)
           },

@@ -42,6 +42,7 @@ const MAX_TIMER_MS = 2_147_483_647
 const DESCRIPTION_LIMIT = 600
 const EXIT_INTERRUPTED = 130
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d]
+const COMPONENT_LAYER = [0x0d, 0x00, 0x01, 0x00]
 const WORKER_DIRECTIVE = 'worker-src blob:'
 
 const timeoutOf = (value: number | undefined, fallback: number): number | null => {
@@ -59,10 +60,25 @@ const loadFailure = (error: unknown, source: string, messages: Messages): Error 
     ? new Error(formatMessage(messages.wasiCompileFailed, { source, detail: error.message }), { cause: error })
     : new Error(formatMessage(messages.wasiFetchNetworkError, { url: source }), { cause: error })
 
+const isComponent = (bytes: Uint8Array) =>
+  [...WASM_MAGIC, ...COMPONENT_LAYER].every((byte, index) => bytes[index] === byte)
+
+const startsAsComponent = async (url: string): Promise<boolean> => {
+  try {
+    const reader = (await fetch(url)).body?.getReader()
+    const first = await reader?.read()
+    await reader?.cancel()
+    return first?.value !== undefined && isComponent(first.value)
+  } catch {
+    return false
+  }
+}
+
 const compileBytes = async (bytes: Uint8Array<ArrayBuffer>, source: string, messages: Messages) => {
   if (!WASM_MAGIC.every((byte, index) => bytes[index] === byte)) {
     throw new Error(formatMessage(messages.wasiNotModule, { source }))
   }
+  if (isComponent(bytes)) throw new Error(formatMessage(messages.wasiComponent, { source }))
   try {
     return await WebAssembly.compile(bytes)
   } catch (error) {
@@ -80,7 +96,10 @@ const download = async (url: string, messages: Messages): Promise<WebAssembly.Mo
   if (!response.ok) throw new Error(formatMessage(messages.wasiFetchFailed, { url, status: response.status }))
   const type = (response.headers.get('content-type') ?? '').split(';')[0]?.trim()
   if (type === 'application/wasm' && typeof WebAssembly.compileStreaming === 'function') {
-    return WebAssembly.compileStreaming(response).catch((error: unknown) => {
+    return WebAssembly.compileStreaming(response).catch(async (error: unknown) => {
+      if (error instanceof WebAssembly.CompileError && (await startsAsComponent(url))) {
+        throw new Error(formatMessage(messages.wasiComponent, { source: url }))
+      }
       throw loadFailure(error, url, messages)
     })
   }
@@ -91,6 +110,16 @@ const download = async (url: string, messages: Messages): Promise<WebAssembly.Mo
     throw loadFailure(error, url, messages)
   }
   return compileBytes(new Uint8Array(body), url, messages)
+}
+
+const WASI_MODULES = ['wasi_snapshot_preview1', 'wasi_unstable']
+
+const importProblem = (module: WebAssembly.Module, messages: Messages): string | null => {
+  const imports = WebAssembly.Module.imports(module)
+  const memory = imports.find((entry) => entry.kind === 'memory')
+  if (memory) return formatMessage(messages.wasiImportedMemory, { name: `${memory.module}.${memory.name}` })
+  const foreign = imports.find((entry) => !WASI_MODULES.includes(entry.module) || entry.kind !== 'function')
+  return foreign ? formatMessage(messages.wasiForeignImport, { name: `${foreign.module}.${foreign.name}` }) : null
 }
 
 const isCommand = (module: WebAssembly.Module) => {
@@ -169,6 +198,8 @@ export function createWasiBackend(options: WasiBackendOptions): SimpleBackend {
     if (options.bytes !== undefined) module = await compileBytes(bytesOf(options.bytes), 'options.bytes', messages)
     else if (options.url !== undefined) module = await download(options.url, messages)
     else throw new Error(messages.wasiNoModule)
+    const problem = importProblem(module, messages)
+    if (problem !== null) throw new Error(problem)
     if (!isCommand(module)) throw new Error(messages.wasiNotCommand)
     return module
   }
@@ -238,6 +269,8 @@ export function createWasiBackend(options: WasiBackendOptions): SimpleBackend {
 
   const tailOf = (exit: WasiExit, messages: Messages, locale: Locale) => {
     if (exit.timedOut) return formatMessage(messages.timedOut, { seconds: secondsText(timeoutMs ?? 0, locale) })
+    if (exit.trap !== undefined) return formatMessage(messages.wasiTrap, { detail: exit.trap })
+    if (exit.startSection) return messages.wasiStartSection
     if (exit.error === '') return messages.backendError
     return exit.error
   }

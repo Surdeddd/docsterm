@@ -158,14 +158,16 @@ import { createPyodideBackend } from 'docsterm/pyodide'
 const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 ```
 
-- The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one.
+- The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one. As in the CPython REPL, the last top-level statement of a command is echoed, also when it ends with `;` and for expressions inside a top-level `for`, `if` or `with`.
 - Blocks continue with the `'... '` prompt and end with an empty line; top-level `await` works.
+- A pasted block, a Run button's code and a `run()` argument are dedented and cut into top-level statements (`split`), so a class with blank lines between its methods runs whole; `pip` lines stay commands of their own.
 - Imports of packages that ship with Pyodide (numpy, pandas…) load automatically.
-- `pip install <package>` (also `%pip` and `!pip`; `-q`, `--pre`, `--no-deps` and `-U` are accepted) installs pure-Python wheels from PyPI and Pyodide packages through micropip.
+- `pip install <package>` (also `%pip`, `!pip`, `pip3` and `!pip3`; `-q`, `--pre`, `--no-deps` and `-U` are accepted, `--user`, `--no-cache-dir` and `--disable-pip-version-check` are ignored with a note, a `# comment` is dropped) installs pure-Python wheels from PyPI and Pyodide packages through micropip. `pip list`, `pip show <package>` and `pip uninstall <package>` work on the same packages.
 - `input()` prints its prompt and raises `EOFError: reading input is not supported in this terminal`.
 - `exit()`, `quit()` and `sys.exit(n)` end the command with status `n & 0xFF` (`True` is 1; a non-integer code is printed and gives 1).
+- When the runtime itself dies, the command ends and the runtime restarts: `os._exit(n)` ends with status `n & 0xFF`, and a fatal error such as a JavaScript stack overflow inside Python prints `Python runtime crashed: RangeError: Maximum call stack size exceeded` and ends with 1.
 - Files live in Pyodide's in-memory file system and disappear on reload or restart.
-- After Ctrl+C the terminal shows only `^C`, as with the other backends.
+- After Ctrl+C the terminal shows `^C` and no traceback, and records the command with exit 130, as with the other backends. The running code receives one interrupt: `KeyboardInterrupt` where it computes or sleeps, `asyncio.CancelledError` where it awaits (see the table below). What the program prints while it handles it, in an `except` or `finally` block and also after an `await` there, appears above the prompt. The backend's own `run()` resolves with the exit code the program ends with: 0 when it handled the interrupt, 130 when it did not.
 - For production, self-host the runtime with `indexURL`: from the CDN the files load without an integrity check.
 
 What Ctrl+C does depends on cross-origin isolation, that is, whether the page is served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (every cross-origin resource the page loads then needs CORS or `Cross-Origin-Resource-Policy`):
@@ -173,16 +175,18 @@ What Ctrl+C does depends on cross-origin isolation, that is, whether the page is
 | Running code | Cross-origin isolated | Not isolated |
 | --- | --- | --- |
 | A busy loop | `KeyboardInterrupt`, variables kept | the runtime restarts after 0.5 s and variables are lost |
-| `await`, asyncio tasks | `KeyboardInterrupt`, variables kept | cancelled in place, variables kept |
-| `time.sleep()` | `KeyboardInterrupt`, variables kept | interrupted in place where the browser supports JSPI (Chromium); elsewhere it restarts like a busy loop |
+| `await`, asyncio tasks | cancelled in place (`asyncio.CancelledError`), variables kept | cancelled in place (`asyncio.CancelledError`), variables kept |
+| `time.sleep()` | `KeyboardInterrupt`, variables kept | `KeyboardInterrupt` in place where the browser supports JSPI (Chromium); elsewhere it restarts like a busy loop |
 
-If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime restarts and prints `runtime restarted, variables were reset`. A bare `run_sync(promise)` cannot be cancelled and always ends this way. Output printed by background tasks of an earlier command appears in whichever command runs at the time, and a partial line printed between commands appears at the end of the next one.
+If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime restarts and prints `runtime restarted, variables, installed packages and files were reset`. A bare `run_sync(promise)` cannot be cancelled and always ends this way. Output printed by background tasks of an earlier command appears in whichever command runs at the time, and a partial line printed between commands appears at the end of the next one.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `indexURL` | `https://cdn.jsdelivr.net/pyodide/v314.0.7/full/` | Where the runtime loads from. A relative value resolves against `document.baseURI`. A self-hosted folder needs `pyodide.mjs`, `pyodide.asm.mjs`, `pyodide.asm.wasm`, `python_stdlib.zip`, `pyodide-lock.json` and the wheels you use |
 | `packages` | `['micropip']` | Loaded at start; a list replaces the default; failures do not stop the start |
 | `prompt` | `'>>> '` | Prompt |
+| `outputLimit` | `1048576` | Characters of output per command, and for background tasks between two commands; after a note the rest is dropped while the code keeps running |
+| `initTimeoutMs` | `90000` | How long the runtime and `packages` may take to load; then the start fails with `the Python runtime did not start within … s` and the next `init()` tries again. `0`, negative or non-finite disables it |
 | `createWorker` | a `blob:` module worker | `(source) => WorkerLike`; for example a module worker served from your origin with `PYODIDE_WORKER_SOURCE` when the CSP forbids `blob:` workers. The worker global must support `addEventListener` for `error` and `unhandledrejection` (every browser worker does) |
 
 Other exports: `DEFAULT_PYODIDE_VERSION` (`'314.0.7'`, also as `PYODIDE_VERSION`), `PYODIDE_WORKER_SOURCE`, the `PyodideWorker` type and `formatPythonError`, which the backend no longer uses.
@@ -208,18 +212,18 @@ const backend = createWasiBackend({
 })
 ```
 
-The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdout and stderr (in order and streamed), exit codes, clocks, sleep and random numbers. Standard input is the fixed `stdin` option: what the reader types never reaches the program. Every other WASI call (files, sockets…) returns `ENOSYS`, so the program starts and takes its own error path: Rust's `std::fs` returns an error, Go's `os.ReadFile` fails, a hello world, argument parsing and `thread::sleep` work.
+The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdout and stderr (in order and streamed), exit codes, clocks, sleep and random numbers. Standard input is the fixed `stdin` option: what the reader types never reaches the program, and stdin is not a terminal (`isatty(0)` is false, as for `program < file`), while stdout and stderr are. Every other WASI call (files, sockets…) returns `ENOSYS`, so the program starts and takes its own error path: Rust's `std::fs` returns an error, Go's `os.ReadFile` fails, a hello world, argument parsing and `thread::sleep` work. A call whose buffer lies outside the program's memory returns `EFAULT`, as in wasmtime.
 
 - One program per line. Quotes, backslash escapes and `#` comments work; a trailing `\` or an open quote continues with the `'> '` prompt; blank and comment-only lines are allowed.
-- Pipes, redirects, `&&`, `;`, variables, backticks, parentheses or a second command on another line print `pipes, redirects and variables are not supported in this terminal` (exit 2). Another program name prints `name: command not found (this terminal runs greet)` (exit 127).
-- Each command gets a fresh instance, so one run cannot corrupt the next.
-- Programs run in a Web Worker: Ctrl+C stops them (exit 130) and `timeoutMs` ends runaway loops (exit 124); a trap exits 1. On a page that is not cross-origin isolated, `sleep` busy-waits inside the worker, which keeps one CPU core busy but not the page.
+- Pipes, redirects, `&&`, `;`, variables, `$'…'` and `$"…"` quoting, backticks, parentheses or a second command on another line print `pipes, redirects and variables are not supported in this terminal` (exit 2). Another program name prints `name: command not found (this terminal runs greet)` (exit 127).
+- Each command gets a fresh instance, so one run cannot corrupt the next. WASI calls from the module's start section are not supported: the run ends with `the module calls WASI from its start section, which this host does not support` (exit 1).
+- Programs run in a Web Worker: Ctrl+C stops them (exit 130) and `timeoutMs` ends runaway loops (exit 124); a trap (a Rust panic, an `unreachable`, a memory fault) prints `program aborted (wasm trap: …)` and exits 134, as wasmtime does. On a page that is not cross-origin isolated, `sleep` busy-waits inside the worker, which keeps one CPU core busy but not the page.
 - There is no silent fallback. When the worker cannot start (a CSP that blocks `blob:` workers, no `Worker` in the environment, a failing custom worker, or no ready message within `initTimeoutMs`), `init()` rejects or the commands fail with exit 1 and a localized reason such as `blocked by the page Content-Security-Policy (needs worker-src blob:)`. Chromium reports a blocked `blob:` worker late, so the reason may appear at the first command instead of at start.
 - Programs run on the page only with `worker: false` or a custom `instantiate`. Then the page is blocked while a program runs, Ctrl+C cannot stop it, the time limit is checked only at system calls, `sleep` busy-waits, and a pure compute loop freezes the tab.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `url`, `bytes`, `instantiate` | — | Where the module comes from (one is required). `url` is downloaded and compiled once at start; an HTTP error or an HTML page fails the start (`cannot download …: HTTP 404`, `not a WebAssembly module: …`) |
+| `url`, `bytes`, `instantiate` | — | Where the module comes from (one is required). `url` is downloaded and compiled once at start; an HTTP error or an HTML page fails the start (`cannot download …: HTTP 404`, `not a WebAssembly module: …`), and so does a module that imports anything but WASI preview1 functions (`the module imports env.print, which a WASI preview1 host does not provide`, typical of Emscripten or wasm-bindgen output) or its memory (`build it without --import-memory`). A WASI preview 2 component is named as such (`build it with --target wasm32-wasip1`) |
 | `program` | `main` | The command name readers type |
 | `args` | `[]` | Arguments inserted before the reader's |
 | `env` | `{}` | Environment variables |
@@ -233,7 +237,7 @@ The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdo
 | `worker` | `true` | `false` runs programs on the page (see above) |
 | `createWorker` | a `blob:` worker | `(source) => WorkerLike`, for example a file served from your origin with `WASI_WORKER_SOURCE` |
 
-Exit codes: the program's status `& 255`; 1 for a trap or a crashed worker; 2 for a rejected command line; 124 for the time limit; 127 for another program name; 130 for Ctrl+C. Other exports: `createWasiHost`, `splitCommandLine` (throws `CommandLineError`), `isCompleteCommandLine`, `WASI_WORKER_SOURCE`.
+Exit codes: the program's status `& 255`; 1 for a crashed worker or a JavaScript error such as a stack overflow; 134 for a trap (128 + SIGABRT, as wasmtime and a native abort give); 2 for a rejected command line; 124 for the time limit; 127 for another program name; 130 for Ctrl+C. Other exports: `createWasiHost`, `splitCommandLine` (throws `CommandLineError`), `isCompleteCommandLine`, `WASI_WORKER_SOURCE`.
 
 ### `docsterm/websocket`
 

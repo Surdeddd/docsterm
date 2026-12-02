@@ -92,6 +92,72 @@ const wasmCommand = (options: { imports: Array<[string, string]>; body: number[]
     ...section(10, [[...leb(options.body.length + 2), 0x00, ...options.body, 0x0b]]),
   ])
 
+const sleb = (input: number): number[] => {
+  const out: number[] = []
+  let value = input
+  for (;;) {
+    const byte = value & 0x7f
+    value >>= 7
+    if ((value === 0 && (byte & 0x40) === 0) || (value === -1 && (byte & 0x40) !== 0)) return [...out, byte]
+    out.push(byte | 0x80)
+  }
+}
+
+const I32 = 0x7f
+const WASI = 'wasi_snapshot_preview1'
+const op = {
+  i32: (value: number) => [0x41, ...sleb(value)],
+  call: (index: number) => [0x10, ...leb(index)],
+  store: [0x36, 0x02, 0x00],
+  drop: [0x1a],
+}
+
+interface WasmModuleOptions {
+  imports: Array<[string, string, number]>
+  funcs: number[][]
+  memory?: 'export' | 'import'
+  start?: number
+  data?: Array<[number, string]>
+}
+
+const WASM_TYPES = [
+  [0x60, 0x00, 0x00],
+  [0x60, 0x01, I32, 0x00],
+  [0x60, 0x04, I32, I32, I32, I32, 0x01, I32],
+]
+const VOID = 0
+const TAKES_I32 = 1
+const FOUR_I32_TO_I32 = 2
+
+const wasmModule = ({ imports, funcs, memory = 'export', start, data = [] }: WasmModuleOptions) => {
+  const memoryImport = memory === 'import' ? [[...name('env'), ...name('memory'), 0x02, 0x00, 0x01]] : []
+  const body = (code: number[]) => [...leb(code.length + 2), 0x00, ...code, 0x0b]
+  const segment = ([offset, text]: [number, string]) => {
+    const bytes = [...new TextEncoder().encode(text)]
+    return [0x00, ...op.i32(offset), 0x0b, ...leb(bytes.length), ...bytes]
+  }
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, WASM_TYPES),
+    ...section(2, [...imports.map(([module, field, type]) => [...name(module), ...name(field), 0x00, type]), ...memoryImport]),
+    ...section(3, funcs.map(() => [VOID])),
+    ...(memory === 'export' ? section(5, [[0x00, 0x01]]) : []),
+    ...section(7, [
+      [...name('_start'), 0x00, ...leb(imports.length + funcs.length - 1)],
+      ...(memory === 'export' ? [[...name('memory'), 0x02, 0x00]] : []),
+    ]),
+    ...(start === undefined ? [] : [0x08, ...leb(leb(start).length), ...leb(start)]),
+    ...section(10, funcs.map(body)),
+    ...(data.length > 0 ? section(11, data.map(segment)) : []),
+  ])
+}
+
+const writeText = (fdWrite: number, fd: number, at: number, text: string, iov = 16) => [
+  ...op.i32(iov), ...op.i32(at), ...op.store,
+  ...op.i32(iov + 4), ...op.i32(new TextEncoder().encode(text).length), ...op.store,
+  ...op.i32(fd), ...op.i32(iov), ...op.i32(1), ...op.i32(8), ...op.call(fdWrite), ...op.drop,
+]
+
 type Call = (name: string, ...args: Array<number | bigint>) => number
 
 interface Exercise {
@@ -404,6 +470,21 @@ describe('splitCommandLine', () => {
     expect(problemOf('greet a)')).toEqual(['syntax', ')'])
     expect(problemOf('greet ok')).toBe(null)
   })
+
+  it("refuses $'…' and $\"…\" outside double quotes and keeps them literal inside, as sh does", () => {
+    const problemOf = (line: string) => {
+      try {
+        return splitCommandLine(line)
+      } catch (error) {
+        return error instanceof CommandLineError ? [error.problem, error.token] : error
+      }
+    }
+    expect(problemOf("probe $'a\\nb'")).toEqual(['syntax', '$'])
+    expect(problemOf('probe $"x"')).toEqual(['syntax', '$'])
+    expect(problemOf("probe a$'b'")).toEqual(['syntax', '$'])
+    expect(problemOf(`probe "$'x'" "a$"`)).toEqual(['probe', "$'x'", 'a$'])
+    expect(isCompleteCommandLine("probe $'open")).toBe(true)
+  })
 })
 
 describe('isCompleteCommandLine', () => {
@@ -580,7 +661,7 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
   it('keeps stdout and stderr in the order they were written', async () => {
     const backend = await load('interleave')
     await expect(backend.run('interleave')).resolves.toEqual({
-      output: 'step 1\nwarning: low disk\nstep 2\nprogress 50%\nerror: crashed',
+      output: 'step 1\nwarning: low disk\nstep 2\nprogress 50%error: crashed',
       exitCode: 1,
     })
   })
@@ -589,7 +670,7 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
     const backend = await load('interleave')
     const { chunks, context } = runContext()
     await expect(backend.run('interleave', context)).resolves.toEqual({ output: '', exitCode: 1 })
-    expect(chunks.join('')).toBe('step 1\nwarning: low disk\nstep 2\nprogress 50%\nerror: crashed\n')
+    expect(chunks.join('')).toBe('step 1\nwarning: low disk\nstep 2\nprogress 50%error: crashed\n')
   })
 
   it('hands the configured environment to the program', async () => {
@@ -605,7 +686,10 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
 
   it('prints the trap of a program that hits unreachable on a line of its own', async () => {
     const backend = await load('trap')
-    await expect(backend.run('trap')).resolves.toEqual({ output: 'partial\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap')).resolves.toEqual({
+      output: 'partial\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
   })
 })
 
@@ -783,6 +867,46 @@ describe('createWasiBackend module loading', () => {
     await expect(streamed.init(quietHost())).rejects.toThrowError(/^cannot compile \/broken\.wasm: \S/)
   })
 
+  it('fails at init when the module imports env functions', async () => {
+    const emscripten = wasmModule({ imports: [['env', 'print', TAKES_I32]], funcs: [[...op.i32(1), ...op.call(0)]] })
+    const backend = createWasiBackend({ bytes: emscripten, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^the module imports env\.print, which a WASI preview1 host does not provide$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^модуль импортирует env\.print, а хост WASI preview1 такого не даёт$/,
+    )
+  })
+
+  it('names a WASI preview 2 component, from bytes or a download', async () => {
+    const component = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00])
+    const backend = createWasiBackend({ bytes: component, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^options\.bytes is a WASI preview 2 component; build it with --target wasm32-wasip1$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^options\.bytes - компонент WASI preview 2; собери его с --target wasm32-wasip1$/,
+    )
+    for (const type of ['application/wasm', 'application/octet-stream']) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(component, { headers: { 'content-type': type } })))
+      const downloaded = createWasiBackend({ url: '/probe.wasm', program: 'probe', worker: false })
+      await expect(downloaded.init(quietHost()), type).rejects.toThrowError(
+        /^\/probe\.wasm is a WASI preview 2 component; build it with --target wasm32-wasip1$/,
+      )
+    }
+  })
+
+  it('names an imported memory at init', async () => {
+    const shared = wasmModule({ imports: [[WASI, 'proc_exit', TAKES_I32]], funcs: [[]], memory: 'import' })
+    const backend = createWasiBackend({ bytes: shared, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^the module imports its memory \(env\.memory\); build it without --import-memory$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^модуль импортирует свою память \(env\.memory\); собери его без --import-memory$/,
+    )
+  })
+
   it('fails at init when the module is not a WASI command', async () => {
     const reactor = wasmCommand({ imports: [], body: [], start: false })
     const backend = createWasiBackend({ bytes: reactor, program: 'lib', worker: false })
@@ -793,6 +917,140 @@ describe('createWasiBackend module loading', () => {
 })
 
 describe('wasi preview1 host', () => {
+  it('ends the run at proc_exit even when the program catches it, with its status and no later output', async () => {
+    const text = 'still running after proc_exit(7)\n'
+    const bytes = wasmModule({
+      imports: [
+        [WASI, 'proc_exit', TAKES_I32],
+        [WASI, 'fd_write', FOUR_I32_TO_I32],
+      ],
+      funcs: [[0x06, 0x40, ...op.i32(7), ...op.call(0), 0x19, 0x0b, ...writeText(1, 1, 100, text)]],
+      data: [[100, text]],
+    })
+    const inline = createWasiBackend({ bytes, program: 'probe', worker: false })
+    await inline.init(quietHost())
+    await expect(inline.run('probe')).resolves.toEqual({ output: '', exitCode: 7 })
+    const { createWorker } = workerStats()
+    const isolated = createWasiBackend({ bytes, program: 'probe', createWorker })
+    await isolated.init(quietHost())
+    await expect(isolated.run('probe')).resolves.toEqual({ output: '', exitCode: 7 })
+    isolated.dispose()
+  })
+
+  it('ends a worker run with the proc_exit status when the program catches it and then loops', async () => {
+    const bytes = wasmModule({
+      imports: [[WASI, 'proc_exit', TAKES_I32]],
+      funcs: [[0x06, 0x40, ...op.i32(7), ...op.call(0), 0x19, 0x0b, 0x03, 0x40, 0x0c, 0x00, 0x0b]],
+    })
+    const { stats, createWorker } = workerStats()
+    const backend = createWasiBackend({ bytes, program: 'probe', createWorker, timeoutMs: 5000 })
+    await backend.init(quietHost())
+    const started = performance.now()
+    await expect(backend.run('probe')).resolves.toEqual({ output: '', exitCode: 7 })
+    expect(performance.now() - started).toBeLessThan(2000)
+    expect(stats).toMatchObject({ created: 2, terminated: 1 })
+    backend.dispose()
+  })
+
+  it('reports a WASI call from the start section with a clear message', async () => {
+    const text = 'from the start section\n'
+    const bytes = wasmModule({
+      imports: [[WASI, 'fd_write', FOUR_I32_TO_I32]],
+      funcs: [writeText(0, 1, 100, text), []],
+      start: 1,
+      data: [[100, text]],
+    })
+    const inline = createWasiBackend({ bytes, program: 'probe', worker: false })
+    await inline.init(quietHost())
+    await expect(inline.run('probe')).resolves.toEqual({
+      output: 'the module calls WASI from its start section, which this host does not support',
+      exitCode: 1,
+    })
+    const { createWorker } = workerStats()
+    const isolated = createWasiBackend({ bytes, program: 'probe', createWorker })
+    await isolated.init(quietHost())
+    const { chunks, context } = runContext('ru')
+    await expect(isolated.run('probe', context)).resolves.toEqual({
+      output: 'модуль вызывает WASI из своей секции start, а этот хост так не умеет',
+      exitCode: 1,
+    })
+    expect(chunks).toEqual([])
+    isolated.dispose()
+  })
+
+  it('answers EFAULT for out-of-bounds buffers and touches nothing', () => {
+    const codes: number[] = []
+    let untouched = false
+    let readAfter = 0
+    const { output } = exercise(
+      (tools) => {
+        const end = tools.bytes().length
+        codes.push(tools.call('random_get', end - 6, 100))
+        untouched = tools.bytes().subarray(end - 6).every((byte) => byte === 0)
+        codes.push(tools.call('random_get', end + 10, 16))
+        setIovec(tools, 64, end - 4, 100)
+        codes.push(tools.call('fd_read', 0, 64, 1, 12))
+        codes.push(tools.call('fd_write', 1, 64, 1, 20))
+        codes.push(tools.call('fd_write', 1, end - 4, 1, 20))
+        setIovec(tools, 64, 1024, 16)
+        codes.push(tools.call('fd_read', 0, 64, 1, end - 2))
+        codes.push(tools.call('fd_write', 1, 64, 1, end - 2))
+        codes.push(tools.call('args_get', end - 2, 1024))
+        codes.push(tools.call('environ_sizes_get', end - 2, 0))
+        codes.push(tools.call('fd_fdstat_get', 1, end - 8))
+        codes.push(tools.call('fd_filestat_get', 1, end - 32))
+        codes.push(tools.call('clock_time_get', 1, 0n, end - 4))
+        codes.push(tools.call('clock_res_get', 1, end - 4))
+        codes.push(tools.call('poll_oneoff', end - 40, 0, 1, 8))
+        codes.push(tools.call('poll_oneoff', 0, 1024, 1, end - 2))
+        codes.push(tools.call('fd_read', 0, 64, 1, 12))
+        readAfter = tools.view().getUint32(12, true)
+      },
+      { stdin: 'abcdefgh' },
+    )
+    expect({ codes, untouched, readAfter, output }).toEqual({
+      codes: [...Array<number>(15).fill(21), 0],
+      untouched: true,
+      readAfter: 8,
+      output: '',
+    })
+  })
+
+  it('reads pointer arguments above 2 GiB as unsigned, as wasmtime does', () => {
+    const memory = new WebAssembly.Memory({ initial: 32_769 })
+    const chunks: string[] = []
+    const host = createWasiHost({ argv: ['demo'], env: [], stdin: new Uint8Array(), write: (text) => chunks.push(text) })
+    const wasi = host.imports.wasi_snapshot_preview1 as unknown as Record<string, (...args: Array<number | bigint>) => number>
+    const high = 0x8000_0010
+    const signed = (pointer: number) => pointer | 0
+    const codes: number[] = []
+    let filled = false
+    let clock = 0n
+    host.run({
+      exports: {
+        memory,
+        _start: () => {
+          codes.push(wasi.random_get?.(signed(high), 16) ?? -1)
+          filled = new Uint8Array(memory.buffer, high, 16).some((byte) => byte !== 0)
+          const view = new DataView(memory.buffer)
+          new Uint8Array(memory.buffer).set(new TextEncoder().encode('high\n'), high + 64)
+          view.setUint32(high + 32, high + 64, true)
+          view.setUint32(high + 36, 5, true)
+          codes.push(wasi.fd_write?.(1, signed(high + 32), 1, signed(high + 48)) ?? -1)
+          codes.push(wasi.clock_time_get?.(1, 0n, signed(high + 56)) ?? -1)
+          clock = view.getBigUint64(high + 56, true)
+          codes.push(wasi.random_get?.(signed(0xffff_fff0), 32) ?? -1)
+        },
+      },
+    })
+    expect({ codes, filled, written: chunks.join(''), clocked: clock > 0n }).toEqual({
+      codes: [0, 0, 0, 21],
+      filled: true,
+      written: 'high\n',
+      clocked: true,
+    })
+  })
+
   it('decodes UTF-8 split across fd_write calls and iovecs', () => {
     const written: number[] = []
     const { output } = exercise((tools) => {
@@ -858,8 +1116,8 @@ describe('wasi preview1 host', () => {
     expect(codes).toEqual([8, 8, 8, 8, 8, 8, 8, 8])
   })
 
-  it('describes stdio as character devices with read and write rights', () => {
-    const stats: Array<{ code: number; filetype: number; base: bigint; inheriting: bigint }> = []
+  it('describes the fixed stdin as a non-terminal and stdout and stderr as character devices', () => {
+    const stats: Array<{ code: number; filetype: number; base: bigint; inheriting: bigint; statType: number }> = []
     exercise((tools) => {
       for (const fd of [0, 1, 2]) {
         const code = tools.call('fd_fdstat_get', fd, 256)
@@ -869,13 +1127,14 @@ describe('wasi preview1 host', () => {
           filetype: view.getUint8(256),
           base: view.getBigUint64(264, true),
           inheriting: view.getBigUint64(272, true),
+          statType: (tools.call('fd_filestat_get', fd, 512), tools.view().getUint8(528)),
         })
       }
     })
     expect(stats).toEqual([
-      { code: 0, filetype: 2, base: 136314890n, inheriting: 0n },
-      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n },
-      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n },
+      { code: 0, filetype: 0, base: 136314890n, inheriting: 0n, statType: 0 },
+      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n, statType: 2 },
+      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n, statType: 2 },
     ])
   })
 
@@ -1178,13 +1437,13 @@ describe('createWasiBackend with instantiate()', () => {
     })
     await backend.init(quietHost())
     await expect(backend.run('greet')).resolves.toEqual({
-      output: 'partial\nRuntimeError: unreachable executed',
-      exitCode: 1,
+      output: 'partial\nprogram aborted (wasm trap: unreachable executed)',
+      exitCode: 134,
     })
-    const { chunks, context } = runContext()
+    const { chunks, context } = runContext('ru')
     await expect(backend.run('greet', context)).resolves.toEqual({
-      output: '\nRuntimeError: unreachable executed',
-      exitCode: 1,
+      output: '\nпрограмма аварийно завершилась (wasm trap: unreachable executed)',
+      exitCode: 134,
     })
     expect(chunks).toEqual(['partial'])
   })
@@ -1366,9 +1625,15 @@ describe('createWasiBackend in a worker', () => {
     const backend = createWasiBackend({ bytes: fixture('trap'), program: 'trap', createWorker })
     await backend.init(quietHost())
     const { chunks, context } = runContext()
-    await expect(backend.run('trap', context)).resolves.toEqual({ output: '\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap', context)).resolves.toEqual({
+      output: '\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
     expect(chunks).toEqual(['partial'])
-    await expect(backend.run('trap')).resolves.toEqual({ output: 'partial\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap')).resolves.toEqual({
+      output: 'partial\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
     backend.dispose()
   })
 
