@@ -797,6 +797,26 @@ describe('websocket reference server: sessions', () => {
     expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
   }, 30_000)
 
+  it('holds the keys of a queued command until it has started, so a Ctrl+C among them cannot flush its line', async () => {
+    const client = await connectReady(server.url)
+    const sleeper = client.start(1, SLEEPER)
+    await sleeper.waitFor('started')
+    sleeper.cancel()
+    const next = client.start(2, 'echo two')
+    next.stdin('\u0003')
+    next.stdin('touch HELD\r')
+    expect((await sleeper.done).code).toBe(130)
+    expect(await next.done).toMatchObject({ output: 'two\r\n', code: 0 })
+    expect(await client.run(3, 'ls')).toMatchObject({ output: '', code: 0 })
+  }, 20_000)
+
+  it('replaces the sandbox only for a prompt marker that comes after the recovery line started', async () => {
+    const client = await connectReady(server.url)
+    const forged = 'p() { printf "%s%sP%s%s" "$__dt_a" "$__dt_n" "$__dt_n" "$__dt_b"; }; p; p; echo kept > notes.txt'
+    expect(await client.run(1, forged)).toMatchObject({ output: '', code: 0 })
+    expect(await client.run(2, 'cat notes.txt')).toMatchObject({ output: 'kept\r\n', code: 0 })
+  })
+
   it('replaces the sandbox with a notice when a command ends without its start marker', async () => {
     const client = await connectReady(server.url)
     expect(await client.run(1, 'unset -f __dt_s')).toMatchObject({ output: '', code: 0 })
@@ -1379,6 +1399,22 @@ describe('websocket reference server: connection limits and startup', () => {
   it('removes its sandboxes and exits with 1 on an uncaught error', async () => {
     const crashOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{throw new Error('injected crash')})"
     const crashing = await startServer({}, ['--import', crashOnSignal])
+    try {
+      const client = await connectReady(crashing.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(crashing.pid)).toHaveLength(1)
+      expect(await crashing.signal('SIGUSR2')).toBe(1)
+      expect(sandboxDirsOf(crashing.pid)).toEqual([])
+      expect(crashing.logs()).toMatch(/ crash error=Error code=none\n/)
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(crashing.pid)
+    }
+  })
+
+  it('removes its sandboxes and exits with 1 on an unhandled rejection', async () => {
+    const rejectOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{Promise.reject(new Error('injected rejection'))})"
+    const crashing = await startServer({}, ['--import', rejectOnSignal])
     try {
       const client = await connectReady(crashing.url)
       const shellPid = Number((await client.run(1, 'echo $$')).output.trim())

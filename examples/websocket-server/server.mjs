@@ -250,7 +250,6 @@ process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 process.on('SIGHUP', () => shutdown('SIGHUP'))
 process.on('uncaughtException', crash)
-process.on('unhandledRejection', crash)
 
 server.on('error', (error) => {
   process.stderr.write(`docsterm-server: cannot listen: ${error.code ?? error.message}\n`)
