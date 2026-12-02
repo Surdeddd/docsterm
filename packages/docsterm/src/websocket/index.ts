@@ -74,7 +74,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   if (fields.id !== undefined && fields.id !== null && id === undefined) return null
   if (fields.type === 'output' && typeof fields.chunk === 'string') return { type: 'output', id, chunk: fields.chunk }
   if (fields.type === 'exit' && typeof fields.code === 'number') {
-    return { type: 'exit', id, code: fields.code, ...(typeof fields.prompt === 'string' ? { prompt: fields.prompt } : {}) }
+    const code = Number.isSafeInteger(fields.code) && fields.code >= 0 ? fields.code : EXIT_FAILURE
+    return { type: 'exit', id, code, ...(typeof fields.prompt === 'string' ? { prompt: fields.prompt } : {}) }
   }
   return null
 }

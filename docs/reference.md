@@ -294,6 +294,7 @@ Rules for servers:
 
 - Echo the `id` of every `output` and `exit`. Messages without an id (or with `null`) are accepted only while no cancelled command is waiting for its `exit`.
 - Answer `cancel` with an `exit` (130 by convention).
+- Send the exit status as a non-negative integer; any other number counts as 1.
 - Send `ready` right after accepting the connection.
 
 What the client does:

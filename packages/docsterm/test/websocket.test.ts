@@ -171,6 +171,17 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(42)).toBeNull()
   })
 
+  it('counts an exit code that is not a non-negative integer as a failure', () => {
+    const codes = ['1e999', '1.5', '-1', '0', '255']
+    expect(codes.map((code) => parseServerMessage(`{"type":"exit","id":1,"code":${code}}`))).toEqual([
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 0 },
+      { type: 'exit', id: 1, code: 255 },
+    ])
+  })
+
   it('treats a null id as a missing one', () => {
     expect(parseServerMessage('{"type":"output","id":null,"chunk":"hi"}')).toStrictEqual({
       type: 'output',
