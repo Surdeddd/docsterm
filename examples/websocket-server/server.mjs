@@ -227,7 +227,7 @@ function accept(ws, ip, key, authenticated) {
   })
 }
 
-const shutdown = async (signal) => {
+const shutdown = async (signal, code = 0) => {
   if (shuttingDown) return
   shuttingDown = true
   log('shutdown', { signal })
@@ -238,11 +238,19 @@ const shutdown = async (signal) => {
     Promise.allSettled(pending),
     new Promise((resolve) => setTimeout(resolve, SHUTDOWN_LIMIT_MS)),
   ])
-  process.exit(0)
+  process.exit(code)
+}
+
+const crash = (error) => {
+  log('crash', { error: error?.name ?? typeof error, code: error?.code ?? 'none' })
+  void shutdown('crash', 1)
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGHUP', () => shutdown('SIGHUP'))
+process.on('uncaughtException', crash)
+process.on('unhandledRejection', crash)
 
 server.on('error', (error) => {
   process.stderr.write(`docsterm-server: cannot listen: ${error.code ?? error.message}\n`)

@@ -86,6 +86,7 @@ interface TestServer {
   port: number
   pid: number
   logs(): string
+  signal(name: NodeJS.Signals): Promise<number | null>
   hardKill(): Promise<void>
   stop(): Promise<void>
 }
@@ -168,6 +169,10 @@ const startServer = (overrides: Record<string, string> = {}): Promise<TestServer
         port: parsed.port,
         pid,
         logs: () => stderr,
+        signal: (name) => {
+          child.kill(name)
+          return ended
+        },
         hardKill: async () => {
           child.kill('SIGKILL')
           await ended
@@ -1159,6 +1164,20 @@ describe('websocket reference server: connection limits and startup', () => {
     } finally {
       if (pid > 0 && isRunning(pid)) process.kill(pid, 'SIGKILL')
       if (pid > 0) removeSandboxDirsOf(pid)
+    }
+  })
+
+  it.each(['SIGTERM', 'SIGHUP'] as const)('removes its sandboxes and exits with 0 on %s', async (signal) => {
+    const signalled = await startServer()
+    try {
+      const client = await connectReady(signalled.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(signalled.pid)).toHaveLength(1)
+      expect(await signalled.signal(signal)).toBe(0)
+      expect(sandboxDirsOf(signalled.pid)).toEqual([])
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(signalled.pid)
     }
   })
 
