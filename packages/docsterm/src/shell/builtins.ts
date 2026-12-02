@@ -657,7 +657,8 @@ const caretNotation = (text: string): string => {
     const unit = text.charCodeAt(index)
     if ((unit >= 0x20 && unit < 0x7f) || unit === 0x09 || unit === 0x0a) continue
     if (start < index) out += text.slice(start, index)
-    const pair = unit >= 0xd800 && unit < 0xdc00 && index + 1 < text.length
+    const next = text.charCodeAt(index + 1)
+    const pair = unit >= 0xd800 && unit < 0xdc00 && next >= 0xdc00 && next < 0xe000
     if (pair) {
       out += charNotation(text.slice(index, index + 2))
       index += 1

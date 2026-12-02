@@ -2159,6 +2159,11 @@ describe('review round 2', () => {
     expect(await sb.sh('uniq -i', { stdin: 'ΣΑΣ\nσασ\nσας\nΣΑΣ x\nσας x\n' })).toEqual(ok('ΣΑΣ\nΣΑΣ x\n'))
   })
 
+  it('cat -v keeps a tab raw after a lone high surrogate [N-4]', async () => {
+    sb.fs.write('/project/lone.txt', 'a\uD800\tb\uD800\x01😀\n')
+    expect(await sb.sh('cat -v lone.txt')).toEqual(ok('aM-oM-?M-=\tbM-oM-?M-=^AM-pM-^_M-^XM-^@\n'))
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
