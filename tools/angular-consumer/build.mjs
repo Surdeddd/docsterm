@@ -1,41 +1,12 @@
-import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import linker from '@angular/compiler-cli/linker/babel'
-import { transformAsync } from '@babel/core'
 import { build } from 'vite'
+import { angularLinker } from './linker.mjs'
+import { compile } from './ngc.mjs'
+import { SINGLETONS } from './plugin.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
 const compiled = join(here, 'node_modules', '.out')
-
-const PARTIAL = /ɵɵngDeclare/
-const DEDUPE = ['@angular/core', '@angular/common', '@angular/platform-browser', '@angular/compiler', 'rxjs', 'zone.js']
-
-export const angularLinker = () => ({
-  name: 'docsterm-angular-linker',
-  async transform(code, id) {
-    if (!PARTIAL.test(code)) return null
-    const result = await transformAsync(code, {
-      filename: id,
-      compact: false,
-      sourceMaps: false,
-      configFile: false,
-      babelrc: false,
-      plugins: [linker],
-    })
-    return result?.code ? { code: result.code, map: null } : null
-  },
-})
-
-export function compileApp() {
-  rmSync(compiled, { recursive: true, force: true })
-  const ngc = join(dirname(require.resolve('@angular/compiler-cli/package.json')), 'bundles', 'src', 'bin', 'ngc.js')
-  const run = spawnSync(process.execPath, [ngc, '-p', join(here, 'tsconfig.json')], { stdio: 'inherit' })
-  if (run.status !== 0) throw new Error(`ngc failed with status ${run.status ?? run.signal}`)
-}
 
 async function bundle(entry) {
   const output = await build({
@@ -43,7 +14,7 @@ async function bundle(entry) {
     configFile: false,
     logLevel: 'warn',
     plugins: [angularLinker()],
-    resolve: { dedupe: DEDUPE },
+    resolve: { dedupe: SINGLETONS },
     build: {
       write: false,
       minify: false,
@@ -57,6 +28,6 @@ async function bundle(entry) {
 }
 
 export async function bundleApps() {
-  compileApp()
+  compile(join(here, 'tsconfig.json'), compiled)
   return { zoneless: await bundle('zoneless'), zone: await bundle('zone') }
 }

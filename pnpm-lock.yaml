@@ -35,6 +35,15 @@ importers:
 
   demo:
     dependencies:
+      '@angular/common':
+        specifier: ^22.3.0
+        version: 22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2)
+      '@angular/core':
+        specifier: ^22.3.0
+        version: 22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3)
+      '@angular/platform-browser':
+        specifier: ^22.3.0
+        version: 22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)(zone.js@0.16.3))
       '@anthropic-ai/sdk':
         specifier: ^0.131.0
         version: 0.131.0
@@ -59,6 +68,9 @@ importers:
       react-dom:
         specifier: ^19.3.0
         version: 19.3.0(react@19.3.0)
+      rxjs:
+        specifier: ^7.8.2
+        version: 7.8.2
       solid-js:
         specifier: ^2.0.4
         version: 2.0.4
@@ -68,6 +80,9 @@ importers:
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@7.0.2)
+      zone.js:
+        specifier: ~0.16.0
+        version: 0.16.3
     devDependencies:
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.2
