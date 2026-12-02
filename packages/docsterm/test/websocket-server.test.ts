@@ -1320,7 +1320,7 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
-  it('answers the queued command when the sandbox that replaces an exited one cannot start', async () => {
+  it('gives the cancelled command 130 and the queued one 125 when the sandbox that replaces an exited one cannot start', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'docsterm-once-shell-'))
     const marker = join(dir, 'started')
     const shell = join(dir, 'sh')
@@ -1332,7 +1332,10 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await first.waitFor('started')
       first.cancel()
       const second = client.start(2, 'echo second')
-      expect((await first.done).output).toBe('started^Cexit\r\ndocsterm-server: the sandbox could not be restarted\r\n')
+      expect(await first.done).toMatchObject({
+        output: 'started^Cexit\r\ndocsterm-server: the sandbox could not be restarted\r\n',
+        code: 130,
+      })
       expect(await second.done).toMatchObject({
         output: 'docsterm-server: the sandbox could not be restarted\r\n',
         code: 125,

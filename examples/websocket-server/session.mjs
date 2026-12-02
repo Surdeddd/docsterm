@@ -195,14 +195,15 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     interrupt('limit')
   }
 
+  const exitCodeOf = (run, code) =>
+    run.reason === 'cancel' ? EXIT_INTERRUPTED : run.reason === 'timeout' ? EXIT_TIMED_OUT : code
+
   const finish = (code) => {
     const run = active
     if (!run) return
     active = null
     clearRunTimers(run)
-    const exitCode =
-      run.reason === 'cancel' ? EXIT_INTERRUPTED : run.reason === 'timeout' ? EXIT_TIMED_OUT : code
-    send({ type: 'exit', id: run.id, code: exitCode, prompt: currentPrompt() })
+    send({ type: 'exit', id: run.id, code: exitCodeOf(run, code), prompt: currentPrompt() })
     armIdle()
     startQueued()
   }
@@ -503,7 +504,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (active === run) {
         notice(run, 'restartFailed')
         active = null
-        send({ type: 'exit', id: run.id, code, prompt: currentPrompt() })
+        send({ type: 'exit', id: run.id, code: exitCodeOf(run, code), prompt: currentPrompt() })
       }
       abandonSession()
       return
