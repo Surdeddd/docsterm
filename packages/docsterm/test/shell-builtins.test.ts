@@ -1765,6 +1765,17 @@ describe('wc widths [SB-28]', () => {
   })
 })
 
+describe('option order [SB-29]', () => {
+  it('the last of -q/-v and -a/-A wins', async () => {
+    expect(await sb.sh('head -v -q -n 1 nums.txt regions.csv')).toEqual(ok('10\nname,region\n'))
+    expect(await sb.sh('head -q -v -n 1 nums.txt')).toEqual(ok('==> nums.txt <==\n10\n'))
+    expect(await sb.sh('tail -v --quiet -n 1 nums.txt')).toEqual(ok('10\n'))
+    sb.fs.write('/project/src/.env', 'X=1\n')
+    expect(await sb.sh('ls -aA src')).toEqual(ok('.env\nconfig.ts\nindex.ts\n'))
+    expect(await sb.sh('ls -Aa src')).toEqual(ok('.\n..\n.env\nconfig.ts\nindex.ts\n'))
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))

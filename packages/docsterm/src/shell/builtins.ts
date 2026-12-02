@@ -595,9 +595,10 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const blocks: string[] = []
   if (files.length > 0) blocks.push(formatListing(ctx, order(files), layout))
   const headers = operands.length > 1 || has('R')
+  const all = lastOf(options, ['a', 'A'])
   const visit = (dir: Listed): void => {
     const names = ctx.fs.list(dir.path) ?? []
-    const shown = has('a') ? ['.', '..', ...names] : has('A') ? names : names.filter((name) => !name.startsWith('.'))
+    const shown = all === 'a' ? ['.', '..', ...names] : all === 'A' ? names : names.filter((name) => !name.startsWith('.'))
     const entries = order(
       shown.map((name) => {
         const path = name === '.' ? dir.path : name === '..' ? dirnameOf(dir.path) : joinPath(dir.path, name)
@@ -1440,7 +1441,8 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
       return io.result()
     }
     const operands = options.operands.length > 0 ? options.operands : ['-']
-    const headers = options.flags.has('v') || (operands.length > 1 && !options.flags.has('q'))
+    const verbosity = lastOf(options, ['q', 'v'])
+    const headers = verbosity === 'v' || (operands.length > 1 && verbosity !== 'q')
     const range = command === 'head' ? headRange : tailRange
     let first = true
     for (const operand of operands) {
