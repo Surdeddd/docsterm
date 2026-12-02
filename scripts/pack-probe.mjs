@@ -1,5 +1,16 @@
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,9 +18,11 @@ import { displayPath, renderPackageReadme } from './sync-readme.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
-const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk']
+const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
+const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte', 'solid-js', 'preact']
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
-const NEEDS_PEERS = new Set(['react'])
+const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact'])
+const STUB_MODULE = 'export {};'
 const RESOLUTIONS = {
   nodenext: { module: 'nodenext', moduleResolution: 'nodenext' },
   bundler: { module: 'esnext', moduleResolution: 'bundler' },
@@ -174,14 +187,32 @@ async function pack(staged, temp) {
 
 const isFile = (path) => existsSync(path) && statSync(path).isFile()
 
+export function orphanFiles(files, hasSource) {
+  return files.filter((file) => {
+    if (!file.startsWith('dist/')) return false
+    const path = file.slice('dist/'.length)
+    if (hasSource(path)) return false
+    const base = path.replace(MODULE_FILE, '')
+    return !SOURCE_EXTENSIONS.some((extension) => hasSource(`${base}${extension}`))
+  })
+}
+
+export function importVerdict({ exports, stub }) {
+  if (exports > 0) return { ok: true, detail: '' }
+  return stub ? { ok: true, detail: 'stub: exports nothing yet' } : { ok: false, detail: 'no exports' }
+}
+
+export function usageFiles(dir = USAGE_DIR) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.ts') && isFile(join(dir, name)))
+    .sort()
+}
+
 function checkTarball(files, staged) {
   const tests = files.filter((file) => TEST_FILE.test(file))
   record('tarball has no test files', '-', tests.length === 0, tests.length ? tests.join(', ') : `${files.length} files`)
-  const orphans = files.filter((file) => {
-    if (!file.startsWith('dist/')) return false
-    const base = file.slice('dist/'.length).replace(MODULE_FILE, '')
-    return !SOURCE_EXTENSIONS.some((extension) => isFile(join(staged, 'src', `${base}${extension}`)))
-  })
+  const orphans = orphanFiles(files, (path) => isFile(join(staged, 'src', path)))
   record('every dist module has a src counterpart', '-', orphans.length === 0, orphans.join(', '))
 }
 
@@ -212,9 +243,16 @@ function checkFootprint(dir, consumer) {
 
 async function checkImports(dir, consumer, entries) {
   for (const { specifier } of entries) {
-    const code = `const entry = await import(${JSON.stringify(specifier)})\nif (Object.keys(entry).length === 0) throw new Error('no exports')`
+    const code = [
+      "import { readFileSync } from 'node:fs'",
+      `const specifier = ${JSON.stringify(specifier)}`,
+      'const entry = await import(specifier)',
+      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
+      `process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === ${JSON.stringify(STUB_MODULE)} }))`,
+    ].join('\n')
     const result = await run(process.execPath, ['--input-type=module', '--eval', code], dir)
-    record(`node import ${specifier}`, consumer, result.ok, result.ok ? '' : firstError(result.stderr))
+    const verdict = result.ok ? importVerdict(JSON.parse(result.stdout)) : { ok: false, detail: firstError(result.stderr) }
+    record(`node import ${specifier}`, consumer, verdict.ok, verdict.detail)
   }
 }
 
@@ -252,8 +290,13 @@ export function typeCheckSource(entries) {
 
 async function checkTypes(dir, consumer, entries) {
   writeFileSync(join(dir, 'check.ts'), typeCheckSource(entries))
+  const usages = usageFiles()
+  mkdirSync(join(dir, 'usage'))
+  for (const name of usages) copyFileSync(join(USAGE_DIR, name), join(dir, 'usage', name))
+  const files = ['check.ts', ...usages.map((name) => `usage/${name}`)]
   const tsc = join(dir, 'node_modules/typescript/bin/tsc')
-  const version = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
+  const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
+  const version = usages.length > 0 ? `${found}, usage: ${usages.join(', ')}` : found
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
     const config = {
       compilerOptions: {
@@ -265,7 +308,7 @@ async function checkTypes(dir, consumer, entries) {
         skipLibCheck: false,
         noEmit: true,
       },
-      files: ['check.ts'],
+      files,
     }
     writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
     const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)

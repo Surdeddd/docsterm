@@ -7,7 +7,15 @@ import { basename, delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { entryPoints, footprint, prepackProblems, typeCheckSource } from './pack-probe.mjs'
+import {
+  entryPoints,
+  footprint,
+  importVerdict,
+  orphanFiles,
+  prepackProblems,
+  typeCheckSource,
+  usageFiles,
+} from './pack-probe.mjs'
 
 const PROBE = fileURLToPath(new URL('./pack-probe.mjs', import.meta.url))
 const SYNC = fileURLToPath(new URL('./sync-readme.mjs', import.meta.url))
@@ -117,6 +125,49 @@ test('pack-probe: a docsterm-only install may hold @xterm/* and acorn and nothin
       unexpected: ['@xterm-tools/x', 'acorn-walk', 'react', 'scheduler'],
     },
   )
+})
+
+test('pack-probe: an entry without exports passes only while it is the untouched export {} stub', () => {
+  assert.deepEqual(
+    [
+      importVerdict({ exports: 3, stub: false }),
+      importVerdict({ exports: 0, stub: true }),
+      importVerdict({ exports: 0, stub: false }),
+    ],
+    [
+      { ok: true, detail: '' },
+      { ok: true, detail: 'stub: exports nothing yet' },
+      { ok: false, detail: 'no exports' },
+    ],
+  )
+})
+
+test('pack-probe: a dist file is an orphan unless src holds its module source or the same file', () => {
+  const sources = new Set(['index.ts', 'react/index.tsx', 'svelte/index.ts', 'svelte/DocsTerminal.svelte'])
+  assert.deepEqual(
+    orphanFiles(
+      [
+        'package.json',
+        'dist/index.js',
+        'dist/index.d.ts',
+        'dist/react/index.js',
+        'dist/svelte/index.js',
+        'dist/svelte/DocsTerminal.svelte',
+        'dist/svelte/Stale.svelte',
+        'dist/old/index.js',
+      ],
+      (path) => sources.has(path),
+    ),
+    ['dist/svelte/Stale.svelte', 'dist/old/index.js'],
+  )
+})
+
+test('pack-probe: the usage files are the .ts files of the usage folder in name order', () => {
+  const dir = mkdtempSync(join(temp, 'usage-'))
+  for (const name of ['vue.ts', 'svelte.ts', 'shims.d.ts', 'notes.md', 'preact.tsx']) writeFileSync(join(dir, name), '')
+  mkdirSync(join(dir, 'nested.ts'))
+  assert.deepEqual(usageFiles(dir), ['shims.d.ts', 'svelte.ts', 'vue.ts'])
+  assert.deepEqual(usageFiles(join(dir, 'missing')), [])
 })
 
 const isAlive = (pid) => {
