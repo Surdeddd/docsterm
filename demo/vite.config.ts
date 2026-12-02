@@ -37,6 +37,9 @@ export default defineConfig({
   define: {
     __DOCSTERM_VERSION__: JSON.stringify(manifest.version),
     __DOCSTERM_ENTRIES__: JSON.stringify(entries),
+    __VUE_OPTIONS_API__: false,
+    __VUE_PROD_DEVTOOLS__: false,
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
   },
   build: {
     target: 'es2022',
