@@ -216,6 +216,18 @@ const abortAfter = (backend: SimpleBackend, code: string, delay: number): Promis
 const realBackend = (probe: Probe, options: PyodideBackendOptions = {}) =>
   createPyodideBackend({ indexURL: INDEX_URL, createWorker: nodeWorkers(probe), ...options })
 
+const AWAITING_HANDLER = [
+  'import asyncio, time',
+  'try:',
+  '    while True:',
+  '        time.sleep(0.01)',
+  'except KeyboardInterrupt:',
+  "    print('handler start')",
+  '    await asyncio.sleep(0.2)',
+  '    time.sleep(0.05)',
+  "    print('cleanup done')",
+].join('\n')
+
 const SLEEP_PROBE = [
   'import time',
   "for value in (-1, -0.5, float('nan'), '1', None, 2**70, float('inf'), False, 0):",
@@ -1171,6 +1183,14 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect(await capture(backend, 'handled, state')).toEqual({ text: '(True, 41)\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    expect(await abortEach(AWAITING_HANDLER, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
 })
 
 it.runIf(JSPI_REQUIRED)('finds WebAssembly.Suspending on Node 24 and later, so the stack switching suite always runs there', () => {
@@ -1222,6 +1242,14 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
     })
     expect(await capture(backend, 'ticker.cancel()')).toEqual({ text: 'True\n', exitCode: 0 })
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    expect(await abortAfter(backend, AWAITING_HANDLER, 300)).toEqual({ text: '', exitCode: 0 })
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
 })
 

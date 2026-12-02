@@ -63,9 +63,9 @@ def _boundary(frame):
     return None
 
 
-def _signalled():
+def _signalled(own):
     _state['signalled'] = True
-    notify_interrupt(True)
+    notify_interrupt(True, own)
     return KeyboardInterrupt()
 
 
@@ -83,9 +83,9 @@ def _on_interrupt(signum, frame):
     if current is not None and current.get_context().get(_command) != task.get_context().get(_command):
         return
     if boundary.startswith(_USER_FILE):
-        raise _signalled()
+        raise _signalled(current is task)
     if current is not None and (current is not task or _state['armed']):
-        raise _signalled()
+        raise _signalled(current is task)
 
 
 signal.signal(signal.SIGINT, _on_interrupt)
@@ -103,8 +103,8 @@ asyncio.get_event_loop().set_exception_handler(_loop_error)
 
 def _raise_if_interrupted():
     task = _state['task']
-    if _state['interrupted'] and task is not None and not task.done():
-        raise KeyboardInterrupt from None
+    if _state['interrupted'] and not _state['signalled'] and task is not None and not task.done():
+        raise _signalled(True) from None
 
 
 _pyodide_sleep = time.sleep
@@ -451,9 +451,10 @@ def cancel():
     if task is None or task.done():
         return
     _state['interrupted'] = True
-    task.cancel()
     if task.get_coro().cr_running:
         _cancel_started_by(task)
+    else:
+        task.cancel()
 `
 
 export const PYODIDE_WORKER_SOURCE = String.raw`
@@ -530,9 +531,11 @@ const fatal = (error) => {
 }
 
 let notified = null
+let delivered = null
 
-const notifyInterrupt = (signalled) => {
+const notifyInterrupt = (signalled, own) => {
   if (signalled === true && buffer) buffer[1] = 1
+  if (own === true) delivered = current
   if (current === null || notified === current) return
   notified = current
   post({ type: 'interrupted', id: current })
@@ -656,6 +659,7 @@ const interrupt = (id) => {
   if (id === current) {
     cancelled = true
     notifyInterrupt()
+    if (delivered === id) return
     if (buffer) buffer[0] = 0
     driver.cancel()
   } else if (queued.has(id)) {
