@@ -1396,7 +1396,7 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
 })
 
 const GREP_SPEC: OptionSpec = {
-  flags: 'cEFGHhIiLlnoPqRrsvwxy',
+  flags: 'acEFGHhIiLlnoPqRrsvwxy',
   values: 'ABCem',
   numeric: 'C',
   long: {
@@ -1428,6 +1428,7 @@ const GREP_SPEC: OptionSpec = {
     recursive: 'r',
     regexp: 'e',
     silent: 'q',
+    text: 'a',
     'with-filename': 'H',
     'word-regexp': 'w',
   },
@@ -1662,6 +1663,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       ? false
       : operands.length > 1 || (recursive && (operands.length === 0 || isDirOperand(ctx, operands[0] as string)))
   const invert = has('v')
+  const binaries = lastOf(options, ['a', 'I'])
   const listing = lastOf(options, ['l', 'L'])
   const printing = !has('c') && listing === undefined && !has('q')
   const contextual = printing && !has('o') && ['A', 'B', 'C'].some((key) => options.values.has(key))
@@ -1683,7 +1685,8 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       if (!has('s')) io.err(`grep: ${target.name}: ${target.input.error}\n`, 2)
       continue
     }
-    const fileLines = has('I') && target.input.text.includes('\0') ? [] : lines(target.input.text)
+    const binary = binaries !== 'a' && target.input.text.includes('\0')
+    const fileLines = binary && binaries === 'I' ? [] : lines(target.input.text)
     const output: string[] = []
     const prefix = (index: number, separator: string): string =>
       `${withNames ? `${target.name}${separator}` : ''}${has('n') ? `${index + 1}${separator}` : ''}`
@@ -1710,6 +1713,10 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       count += 1
       if (has('q')) break
       if (!printing) continue
+      if (binary) {
+        io.note(`grep: ${target.name}: binary file matches\n`)
+        break
+      }
       if (contextual) {
         const start = Math.max(index - context.before, lastPrinted + 1)
         if (printedGroup && (lastPrinted === -1 || start > lastPrinted + 1)) output.push('--')

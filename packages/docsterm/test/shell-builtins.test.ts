@@ -1566,6 +1566,22 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh('grep -m 0 200 access.log')).toEqual(failed(''))
     expect(await sb.sh('grep -m x 200 access.log')).toEqual(failed('grep: invalid max count\n', 2))
   })
+
+  it("binary files report 'binary file matches' unless -a [SB-14]", async () => {
+    sb.fs.write('/project/bin.dat', 'abc\0def\nxyz\ndef2\n')
+    const matches = (name: string): Outcome => ({ stdout: '', stderr: `grep: ${name}: binary file matches\n`, exitCode: 0 })
+    expect(await sb.sh('grep def bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep -o def bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep -n -C1 xyz bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep def', { stdin: 'def\0\n' })).toEqual(matches('(standard input)'))
+    expect(await sb.sh('grep -a def bin.dat')).toEqual(ok('abc\0def\ndef2\n'))
+    expect(await sb.sh('grep --text -c def bin.dat')).toEqual(ok('2\n'))
+    expect(await sb.sh('grep -c def bin.dat')).toEqual(ok('2\n'))
+    expect(await sb.sh('grep -l def bin.dat')).toEqual(ok('bin.dat\n'))
+    expect(await sb.sh('grep zzz bin.dat')).toEqual(failed(''))
+    expect(await sb.sh('grep -I def bin.dat')).toEqual(failed(''))
+    expect(await sb.sh('grep -I -a def bin.dat')).toEqual(ok('abc\0def\ndef2\n'))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {
