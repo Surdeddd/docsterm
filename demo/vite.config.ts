@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 
@@ -32,7 +33,7 @@ const crossOriginIsolation = (): Plugin => ({
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url))
 
 export default defineConfig({
-  plugins: [react(), crossOriginIsolation()],
+  plugins: [react(), svelte(), crossOriginIsolation()],
   define: {
     __DOCSTERM_VERSION__: JSON.stringify(manifest.version),
     __DOCSTERM_ENTRIES__: JSON.stringify(entries),
@@ -43,6 +44,10 @@ export default defineConfig({
       input: {
         main: page('index.html'),
         react: page('react.html'),
+        vue: page('vue.html'),
+        svelte: page('svelte.html'),
+        solid: page('solid.html'),
+        preact: page('preact.html'),
       },
     },
   },
