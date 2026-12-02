@@ -259,6 +259,18 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   const timedOutText = (locale: Locale): string =>
     formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
 
+  const limited = (run: PendingRun, text: string | undefined): string[] => {
+    if (text === undefined || outputLimit === null) return text === undefined ? [] : [text]
+    if (run.budget.full) return []
+    const room = outputLimit - run.budget.used
+    if (text.length < room) return [text]
+    run.budget.full = true
+    let kept = text.slice(0, room)
+    if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
+    const note = formatMessage(getMessages(localeOf(run.context)).wasiOutputLimit, { limit: outputLimit })
+    return kept === '' ? [note] : [kept, note]
+  }
+
   const complete = (id: number, value: string | undefined, error: string | undefined, cancelled: boolean): void => {
     const run = active
     if (run === null || run.id !== id) return
@@ -268,7 +280,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     } else if (cancelled) {
       finish(run, { output: run.logs.join('\n'), exitCode: EXIT_INTERRUPTED })
     } else {
-      finish(run, buildOutput({ id, logs: run.logs, value, error }))
+      const shown = limited(run, error ?? value)
+      finish(run, { output: run.logs.concat(shown).join('\n'), exitCode: error === undefined ? 0 : 1 })
     }
     pump()
   }

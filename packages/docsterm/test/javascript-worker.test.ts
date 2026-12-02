@@ -410,7 +410,7 @@ describe('console output', () => {
     for (let round = 1; round <= 2; round += 1) {
       const { writes, context } = session()
       expect(await backend.run("for (let i = 0; i < 100000; i++) console.log('x'.repeat(1000)); 'end'", context)).toEqual({
-        output: "'end'",
+        output: '',
         exitCode: 0,
       })
       expect(writes).toEqual(lines)
@@ -435,7 +435,7 @@ describe('console output', () => {
     const { backend, workers } = await start({ outputLimit: 1000 })
     const { writes, context } = session()
     expect(await backend.run("console.log('x'.repeat(2e7)); console.log('more'); 'done'", context)).toEqual({
-      output: "'done'",
+      output: '',
       exitCode: 0,
     })
     expect(writes).toEqual(['x'.repeat(1000), '\noutput limit reached (1000 characters), the rest is dropped\n'])

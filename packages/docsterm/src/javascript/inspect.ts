@@ -88,6 +88,7 @@ export function createInspector(): Inspector {
   const COMPACT = 3
   const MIN_LINE_WIDTH = 16
   const PROTOTYPE_LIMIT = 1000
+  const PROPERTY_LIMIT = 1000
   const KEY_SCAN_LIMIT = 10_000
   const KEY_PATTERN = /^[a-zA-Z_][a-zA-Z_0-9]*$/
   const INDEX_PATTERN = /^(?:0|[1-9][0-9]*)$/
@@ -281,7 +282,7 @@ export function createInspector(): Inspector {
 
   const isRevokedProxy = (value: object): boolean => !passes(() => ArrayIsArray(value))
 
-  const errorText = (value: object, constructor: string | null, tag: string, nested: boolean): string => {
+  const errorText = (ctx: Context, value: object, constructor: string | null, tag: string, nested: boolean): string => {
     let name = 'Error'
     let message = ''
     try {
@@ -294,6 +295,10 @@ export function createInspector(): Inspector {
       message = raw === undefined ? '' : NativeString(raw)
     } catch {
       message = ''
+    }
+    if (message.length > ctx.maxStringLength) {
+      const remaining = message.length - ctx.maxStringLength
+      message = message.slice(0, ctx.maxStringLength) + '... ' + remaining + ' more character' + (remaining > 1 ? 's' : '')
     }
     let text = message === '' ? name : name + ': ' + message
     if (constructor === null || name.slice(-5) === 'Error') {
@@ -627,7 +632,7 @@ export function createInspector(): Inspector {
         if (prefix !== 'Date ') base = prefix + base
         if (keys.length === 0) return base
       } else if (isError(value, chain)) {
-        base = errorText(value, constructor, label, recurseTimes > 0)
+        base = errorText(ctx, value, constructor, label, recurseTimes > 0)
         if (keys.length === 0) return base
       } else if (bufferLength !== undefined && passes(() => bufferLength(value))) {
         braces[0] = prefixFor(constructor, label, 'ArrayBuffer') + '{'
@@ -664,9 +669,12 @@ export function createInspector(): Inspector {
     ctx.seen.push(value)
     ctx.currentDepth = depth
     const output = formatter(depth)
-    for (let index = 0; index < keys.length; index += 1) {
+    const shown = MathMin(keys.length, PROPERTY_LIMIT)
+    for (let index = 0; index < shown; index += 1) {
       output.push(formatProperty(ctx, value, depth, keys[index] as PropertyKey, extrasType))
     }
+    const hidden = keys.length - shown
+    if (hidden > 0) output.push('... ' + hidden + ' more propert' + (hidden > 1 ? 'ies' : 'y'))
     const reference = ctx.circular.get(value)
     if (reference !== undefined) {
       const marker = '<ref *' + reference + '>'

@@ -127,7 +127,7 @@ const backend = createJavaScriptBackend({
 })
 ```
 
-- The value of the last expression prints with Node-like formatting (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, quoted strings). A returned `Promise` is awaited; when the command is stopped before it settles (Ctrl+C or `timeoutMs`), `Promise { <pending> }` prints and the variables stay. Other thenables print as objects, so showing a query builder never runs it.
+- The value of the last expression prints with Node-like formatting (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, quoted strings) and is cut: 100 items of an array, map or set, 10000 characters of a string or an error message, 1000 properties of an object. A returned `Promise` is awaited; when the command is stopped before it settles (Ctrl+C or `timeoutMs`), `Promise { <pending> }` prints and the variables stay. Other thenables print as objects, so showing a query builder never runs it.
 - `const`, `let`, `class` and `function` declarations persist between commands, also with top-level `await`; running `const x = …` twice is allowed, as in DevTools. Assigning to a `const` throws `TypeError: Assignment to constant variable.`, and reading a `let`, `const` or `class` before its declaration in the same command throws `ReferenceError`. These bindings live on the worker's global object as non-enumerable properties, so `'x' in globalThis` is `true` and `let JSON = …` replaces the global `JSON`.
 - `console.log`, `info`, `warn`, `error`, `debug`, `table`, `dir`, `assert`, `count`, `countReset`, `time`, `timeEnd`, `group`, `groupEnd`, `trace` and the `%s %d %i %f %o %O %c` specifiers print to the terminal as they happen.
 - Incomplete code continues with the `'... '` prompt (parsed with acorn, which loads when the backend starts).
@@ -139,7 +139,7 @@ const backend = createJavaScriptBackend({
 | --- | --- | --- |
 | `timeoutMs` | `10000` | Wall-clock limit per command; `0`, a negative or a non-finite value disables it |
 | `initTimeoutMs` | `10000` | How long the worker may take to report ready |
-| `outputLimit` | `1048576` | Characters of output per command; the rest is dropped with a note. Output of timers between commands has a budget of the same size, renewed by each command |
+| `outputLimit` | `1048576` | Characters of output per command, the printed value and the error included; the rest is dropped with a note. Output of timers between commands has a budget of the same size, renewed by each command |
 | `globals` | none | Values defined in the worker; copied once with `structuredClone`, so functions and DOM objects are refused |
 | `baseURL` | `document.baseURI` at each worker start | Base for relative URLs |
 | `prompt` | `'> '` | Prompt |

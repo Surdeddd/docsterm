@@ -512,10 +512,10 @@ describe('output limit', () => {
     const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
     await backend.init(host())
     const { writes, context } = session()
-    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
     expect(writes).toEqual(['abcd\n', 'abcd\n', 'ab', `\n${LIMIT_NOTE(12)}\n`])
     await expect(backend.run('spam()')).resolves.toEqual({
-      output: `abcd\nabcd\nab\n${LIMIT_NOTE(12)}\n1`,
+      output: `abcd\nabcd\nab\n${LIMIT_NOTE(12)}`,
       exitCode: 0,
     })
   })
@@ -525,7 +525,7 @@ describe('output limit', () => {
     const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 8 })
     await backend.init(host())
     const { writes, context } = session('ru')
-    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
     expect(writes).toEqual(['abcde\n', 'x', '\nдостигнут предел вывода (8 символов), остальное отброшено\n'])
     const exact = new FakeWorker(flood(['abc', 'def', 'ghi']))
     const sized = createJavaScriptBackend({ createWorker: () => exact, outputLimit: 8 })
@@ -541,9 +541,29 @@ describe('output limit', () => {
     await backend.init(host())
     for (let round = 0; round < 2; round += 1) {
       const { writes, context } = session()
-      await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+      await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
       expect(writes).toEqual([`${'x'.repeat(600_000)}\n`, 'y'.repeat(448_575), `\n${LIMIT_NOTE(1_048_576)}\n`])
     }
+  })
+
+  it('the printed value counts toward outputLimit, and so does the error [JS-6]', async () => {
+    const reply = (code: string, id: number): WorkerMessage => {
+      if (code === 'fail()') return { type: 'result', id, error: `Error: ${'e'.repeat(20)}` }
+      if (code === 'small()') return { type: 'result', id, value: '1' }
+      return { type: 'result', id, value: 'v'.repeat(20) }
+    }
+    const worker = new FakeWorker((message, self) => {
+      self.emit({ type: 'log', id: message.id, text: message.code === 'flood()' ? 'x'.repeat(20) : 'abcd' })
+      queueMicrotask(() => self.emit(reply(message.code, message.id)))
+    })
+    const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
+    await backend.init(host())
+    const { writes, context } = session()
+    await expect(backend.run('big()', context)).resolves.toEqual({ output: `vvvvvvv\n${LIMIT_NOTE(12)}`, exitCode: 0 })
+    expect(writes).toEqual(['abcd\n'])
+    await expect(backend.run('fail()')).resolves.toEqual({ output: `abcd\nError: \n${LIMIT_NOTE(12)}`, exitCode: 1 })
+    await expect(backend.run('small()')).resolves.toEqual({ output: 'abcd\n1', exitCode: 0 })
+    await expect(backend.run('flood()')).resolves.toEqual({ output: `${'x'.repeat(12)}\n${LIMIT_NOTE(12)}`, exitCode: 0 })
   })
 
   it('caps output that arrives between commands as well [review: output cap]', async () => {

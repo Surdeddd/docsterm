@@ -156,6 +156,14 @@ describe('inspect: objects', () => {
     expect(calls).toBe(0)
   })
 
+  it('an object with 20000 keys is cut after 1000 of them [JS-6]', () => {
+    const wide = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`k${index}`, index]))
+    const lines = Array.from({ length: 1000 }, (_, index) => `  k${index}: ${index},`)
+    expect(inspect(wide)).toBe(`{\n${lines.join('\n')}\n  ... 19000 more properties\n}`)
+    const fits = Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`k${index}`, index]))
+    expect(inspect(fits).endsWith('  k999: 999\n}')).toBe(true)
+  })
+
   it('marks circular references', () => {
     const self: Record<string, unknown> = { name: 'a' }
     self.self = self
@@ -225,6 +233,11 @@ describe('inspect: built-in objects', () => {
     expect(inspect({ e: new TypeError('bad') })).toBe('{ e: [TypeError: bad] }')
     expect(inspect(Object.assign(new Error('x'), { code: 'E_X' }))).toBe("Error: x { code: 'E_X' }")
     expect(inspect(new RangeError())).toBe('RangeError')
+  })
+
+  it('cuts an error message longer than 10000 characters [JS-6]', () => {
+    expect(inspect(new Error('x'.repeat(50_000)))).toBe(`Error: ${'x'.repeat(10_000)}... 40000 more characters`)
+    expect(inspect(new Error('x'.repeat(30)), { maxStringLength: 10 })).toBe(`Error: ${'x'.repeat(10)}... 20 more characters`)
   })
 })
 
