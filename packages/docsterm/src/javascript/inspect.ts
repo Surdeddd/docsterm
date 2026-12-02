@@ -63,6 +63,7 @@ export function createInspector(): Inspector {
   const nativeIsError = (NativeError as unknown as { isError?: unknown }).isError
   const errorIsError = typeof nativeIsError === 'function' ? (nativeIsError as (value: unknown) => boolean) : null
   const SymbolToStringTag = Symbol.toStringTag
+  const SymbolToPrimitive = Symbol.toPrimitive
   const RegExpPrototype = RegExp.prototype
   const hasOwn = uncurry(Object.prototype.hasOwnProperty)
   const isEnumerable = uncurry(Object.prototype.propertyIsEnumerable)
@@ -821,11 +822,11 @@ export function createInspector(): Inspector {
 
   const hasCustomToString = (value: object): boolean => {
     try {
-      if (hasOwn(value, 'toString')) return true
+      if (hasOwn(value, 'toString') || hasOwn(value, SymbolToPrimitive)) return true
       const chain = prototypes(value)
       for (let index = 0; index < chain.length; index += 1) {
         const owner = chain[index] as object
-        if (!hasOwn(owner, 'toString')) continue
+        if (!hasOwn(owner, 'toString') && !hasOwn(owner, SymbolToPrimitive)) continue
         const descriptor = ObjectGetOwnPropertyDescriptor(owner, 'constructor')
         return !(descriptor !== undefined && typeof descriptor.value === 'function' && BUILT_INS.indexOf(descriptor.value.name) !== -1)
       }
@@ -854,12 +855,20 @@ export function createInspector(): Inspector {
     }
   }
 
+  const safeInspect = (value: unknown, options?: InspectOptions): string => {
+    try {
+      return inspect(value, options)
+    } catch {
+      return attempt(() => objectToString(value), '[object Unknown]')
+    }
+  }
+
   const placeholder = (code: number, argument: unknown, options: InspectOptions | undefined): string => {
     if (code === 115) {
       if (typeof argument === 'number') return formatNumber(argument)
       if (typeof argument === 'bigint') return NativeString(argument) + 'n'
       if (typeof argument !== 'object' || argument === null || hasCustomToString(argument)) return NativeString(argument)
-      return inspect(argument, withOptions(options, { depth: 0 }))
+      return safeInspect(argument, withOptions(options, { depth: 0 }))
     }
     if (code === 106) return stringify(argument)
     if (code === 100) {
@@ -867,12 +876,12 @@ export function createInspector(): Inspector {
       if (typeof argument === 'symbol') return 'NaN'
       return formatNumber(NativeNumber(argument))
     }
-    if (code === 79) return inspect(argument, options)
-    if (code === 111) return inspect(argument, withOptions(options, { depth: 4 }))
+    if (code === 79) return safeInspect(argument, options)
+    if (code === 111) return safeInspect(argument, withOptions(options, { depth: 4 }))
     if (code === 105) {
       if (typeof argument === 'bigint') return NativeString(argument) + 'n'
       if (typeof argument === 'symbol') return 'NaN'
-      return formatNumber(NativeParseInt(NativeString(argument), 10))
+      return formatNumber(NativeParseInt(NativeString(argument)))
     }
     if (typeof argument === 'symbol') return 'NaN'
     return formatNumber(NativeParseFloat(NativeString(argument)))
@@ -921,7 +930,7 @@ export function createInspector(): Inspector {
     }
     while (next < args.length) {
       const value = args[next]
-      text += join + (typeof value === 'string' ? value : inspect(value, options))
+      text += join + (typeof value === 'string' ? value : safeInspect(value, options))
       join = ' '
       next += 1
     }

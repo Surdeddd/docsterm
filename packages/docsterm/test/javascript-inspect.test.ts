@@ -318,6 +318,9 @@ describe('format: console.log arguments', () => {
     ['%d with a bigint', ['%d', 1n], '1n'],
     ['%i', ['%i', 3.9], '3'],
     ['%i with a symbol', ['%i', Symbol('s')], 'NaN'],
+    ['%i with a hex string [JS-24]', ['%i', '0x10'], '16'],
+    ['%s with Symbol.toPrimitive [JS-24]', ['%s', { [Symbol.toPrimitive]: () => 'prim' }], 'prim'],
+    ['%s with a Date, a built-in with Symbol.toPrimitive [JS-24]', ['%s', new Date(0)], '1970-01-01T00:00:00.000Z'],
     ['%f', ['%f', '2.5abc'], '2.5'],
     ['%j', ['%j', { a: [1] }], '{"a":[1]}'],
     ['%O', ['%O', { a: { b: { c: { d: { e: 1 } } } } }], '{ a: { b: { c: [Object] } } }'],
@@ -339,6 +342,14 @@ describe('format: console.log arguments', () => {
     const circular: Record<string, unknown> = { a: 1 }
     circular.self = circular
     expect(format(['%j', circular])).toBe('[Circular]')
+  })
+
+  it('lets an error of user conversion code through and degrades only values that cannot be inspected [JS-24]', () => {
+    expect(() => format(['%s', { toString: () => { throw new Error('ts') } }])).toThrow('ts')
+    expect(() => format(['%d', { valueOf: () => { throw new Error('v') } }])).toThrow('v')
+    const unreadable = new Proxy({}, { ownKeys: () => { throw new Error('keys') } })
+    expect(format(['label:', unreadable, 'tail', 3])).toBe('label: [object Object] tail 3')
+    expect(format(['%o and %s', unreadable, unreadable])).toBe('[object Object] and [object Object]')
   })
 })
 

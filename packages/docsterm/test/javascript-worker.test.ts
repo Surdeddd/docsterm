@@ -376,6 +376,16 @@ describe('console output', () => {
     expect(writes).toEqual(['label: [object Object] tail 3\n'])
   })
 
+  it('an error thrown by a toString that %s calls ends the command, as in Node [JS-24]', async () => {
+    const { backend } = await start()
+    const { writes, context } = session()
+    expect(await backend.run("console.log('%s', { toString() { throw new Error('ts') } }); 'after'", context)).toEqual({
+      output: 'Uncaught Error: ts',
+      exitCode: 1,
+    })
+    expect(writes).toEqual([])
+  })
+
   it('console.dir honours depth [JS-19]', async () => {
     const { backend } = await start()
     const { writes, context } = session()

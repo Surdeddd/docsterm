@@ -142,18 +142,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
 
   const describeThrown = (error: unknown): string => 'Uncaught ' + show(error)
 
-  const format = (args: unknown[]): string => {
-    try {
-      return inspector.format(args, options())
-    } catch {
-      let text = ''
-      for (let index = 0; index < args.length; index += 1) {
-        const value = args[index]
-        text += (index === 0 ? '' : ' ') + (typeof value === 'string' ? value : show(value))
-      }
-      return text
-    }
-  }
+  const format = (args: unknown[]): string => inspector.format(args, options())
 
   const labelOf = (label: unknown): string => (label === undefined ? 'default' : NativeString(label))
 
