@@ -242,7 +242,7 @@ describe('parse', () => {
 })
 
 describe('bracket expressions', () => {
-  const subjects = ['a', 'b', 'c', 'd', 'x', 'z', 'A', 'Z', '1', '-', '!', ']', '[', ':']
+  const subjects = ['a', 'b', 'c', 'd', 'x', 'z', 'A', 'Z', '1', '-', '!', ']', '[', ':', 'q']
   const except = (...missing: string[]): string[] => subjects.filter((subject) => !missing.includes(subject))
 
   it.each([
@@ -264,6 +264,12 @@ describe('bracket expressions', () => {
     ['[-[:alpha:]-z1]', ['-']],
     ['[!z-a[:alpha:]-z]', []],
     ['[ab[:digit:]-z]', ['a', 'b']],
+    ['[z-[:alpha:]q]', []],
+    ['[!a-[:digit:]]', []],
+    ['[qz-[:alpha:]x]', ['q']],
+    ['[1-[:alpha:]q]', []],
+    ['[[:digit:]z-[:alpha:]q]', ['1']],
+    ['[!qz-[:alpha:]]', []],
   ])('%s matches the single characters dash matches', (pattern, expected) => {
     const matches = compilePattern([...pattern].map((char) => ({ char, active: true })))
     expect(subjects.filter((subject) => matches([subject]))).toEqual(expected)

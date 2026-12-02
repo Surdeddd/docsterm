@@ -798,9 +798,10 @@ const classBody = (members: readonly ClassMember[]): { body: string; stopped: bo
     const last = members[at + 2]
     if (dash && 'dash' in dash && dash.dash && last) {
       at += 2
-      if ('source' in member) return { body, stopped: true }
-      const valid = 'char' in last && (member.char.codePointAt(0) as number) <= (last.char.codePointAt(0) as number)
-      if (valid) body += `${escapeClassChar(member.char)}-${escapeClassChar(last.char)}`
+      if ('source' in member || 'source' in last) return { body, stopped: true }
+      if ((member.char.codePointAt(0) as number) <= (last.char.codePointAt(0) as number)) {
+        body += `${escapeClassChar(member.char)}-${escapeClassChar(last.char)}`
+      }
       continue
     }
     body += 'char' in member ? escapeClassChar(member.char) : member.source
