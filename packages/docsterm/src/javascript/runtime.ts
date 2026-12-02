@@ -140,15 +140,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     }
   }
 
-  const isErrorLike = (value: unknown): boolean => {
-    try {
-      return inspector.isError(value)
-    } catch {
-      return false
-    }
-  }
-
-  const describeThrown = (error: unknown): string => (isErrorLike(error) ? show(error) : 'Uncaught ' + show(error))
+  const describeThrown = (error: unknown): string => 'Uncaught ' + show(error)
 
   const format = (args: unknown[]): string => {
     try {

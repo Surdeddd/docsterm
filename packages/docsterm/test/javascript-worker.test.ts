@@ -287,7 +287,7 @@ describe('console output', () => {
     expect(writes).toEqual(['sync\n', 'micro\n', 'then\n'])
     const failing = session()
     expect(await backend.run("queueMicrotask(() => console.log('queued')); throw new Error('sync')", failing.context)).toEqual({
-      output: 'Error: sync',
+      output: 'Uncaught Error: sync',
       exitCode: 1,
     })
     expect(failing.writes).toEqual(['queued\n'])
@@ -514,24 +514,34 @@ describe('evaluation', () => {
     expect(await backend.run('globalThis.counter = 0')).toEqual({ output: '0', exitCode: 0 })
     const failed = await backend.run("counter++; JSON.parse('{')")
     expect(failed.exitCode).toBe(1)
-    expect(failed.output).toMatch(/^SyntaxError: /)
+    expect(failed.output).toMatch(/^Uncaught SyntaxError: /)
     expect(await backend.run('counter')).toEqual({ output: '1', exitCode: 0 })
     const { writes, context } = session()
     const regexp = await backend.run("console.log('once'); new RegExp('[')", context)
     expect(regexp.exitCode).toBe(1)
-    expect(regexp.output).toMatch(/^SyntaxError: Invalid regular expression/)
+    expect(regexp.output).toMatch(/^Uncaught SyntaxError: Invalid regular expression/)
     expect(writes).toEqual(['once\n'])
   })
 
   it("reports the parser's own error for code that does not parse [js-6]", async () => {
     const { backend } = await start()
-    expect(await backend.run('1 +')).toEqual({ output: 'SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+    expect(await backend.run('1 +')).toEqual({ output: 'Uncaught SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+  })
+
+  it('prefixes every uncaught value with Uncaught, as the Node.js REPL and DevTools do [JS-20]', async () => {
+    const { backend, host } = await start()
+    expect(await backend.run("throw new Error('x')")).toEqual({ output: 'Uncaught Error: x', exitCode: 1 })
+    expect(await backend.run("throw 'x'")).toEqual({ output: "Uncaught 'x'", exitCode: 1 })
+    expect(await backend.run('1 +)')).toEqual({ output: 'Uncaught SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+    expect(await backend.run("setTimeout(() => { throw new Error('x') }); 'ok'")).toEqual({ output: "'ok'", exitCode: 0 })
+    await until(() => host.length > 0)
+    expect(host).toEqual(['Uncaught Error: x\n'])
   })
 
   it('reports a rejected await as the error of the command [js-2]', async () => {
     const { backend } = await start()
     expect(await backend.run("await Promise.reject(new RangeError('too far'))")).toEqual({
-      output: 'RangeError: too far',
+      output: 'Uncaught RangeError: too far',
       exitCode: 1,
     })
     expect(await backend.run("await Promise.reject('plain')")).toEqual({ output: "Uncaught 'plain'", exitCode: 1 })
@@ -561,7 +571,7 @@ describe('evaluation', () => {
     }
     expect(await backend.run('throw { code: 1 }')).toEqual({ output: 'Uncaught { code: 1 }', exitCode: 1 })
     expect(await backend.run('notDefined()')).toEqual({
-      output: 'ReferenceError: notDefined is not defined',
+      output: 'Uncaught ReferenceError: notDefined is not defined',
       exitCode: 1,
     })
   })
@@ -674,7 +684,7 @@ describe('evaluation', () => {
   it('defines the top-level functions of code with top-level await before it runs, as a script does [review: accessor globals]', async () => {
     const { backend } = await start()
     expect(await backend.run("throw new Error('first'); await 0; function hoisted() { return 'ready' }")).toEqual({
-      output: 'Error: first',
+      output: 'Uncaught Error: first',
       exitCode: 1,
     })
     expect(await backend.run('hoisted()')).toEqual({ output: "'ready'", exitCode: 0 })
@@ -706,7 +716,7 @@ describe('evaluation', () => {
       ['failure', 'TypeError: bad', 0],
       ['[/x/g, -0, 10n, [undefined]]', '[ /x/g, -0, 10n, [ undefined ] ]', 0],
       ['await null; ({ a: { b: 1 } })', '{ a: { b: 1 } }', 0],
-      ['null.x', "TypeError: Cannot read properties of null (reading 'x')", 1],
+      ['null.x', "Uncaught TypeError: Cannot read properties of null (reading 'x')", 1],
       ["new URL('/x?q=1').href", "'https://docs.example/x?q=1'", 0],
       ["URL.canParse('../up')", 'true', 0],
       ["importScripts('/lib.js'); importedScripts", "[ 'https://docs.example/lib.js' ]", 0],
@@ -829,7 +839,7 @@ describe('evaluation', () => {
     ).toEqual({ output: '1', exitCode: 0 })
     expect(await backend.run('[s, t, u(), typeof V, w]')).toEqual({ output: "[ 2, 3, 4, 'function', 5 ]", exitCode: 0 })
     expect(await backend.run("'use strict'; let declared = 1; undeclared = 1")).toEqual({
-      output: 'ReferenceError: undeclared is not defined',
+      output: 'Uncaught ReferenceError: undeclared is not defined',
       exitCode: 1,
     })
     expect(await backend.run("'use strict'")).toEqual({ output: "'use strict'", exitCode: 0 })
@@ -883,7 +893,7 @@ describe('evaluation', () => {
 
   it('assigning to a const throws TypeError in the same and in a later command; redeclaring it is still allowed [JS-2]', async () => {
     const { backend } = await start()
-    const locked = { output: 'TypeError: Assignment to constant variable.', exitCode: 1 }
+    const locked = { output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 }
     expect(await backend.run('const k = 1; k = 2')).toEqual(locked)
     expect(await backend.run('k')).toEqual({ output: '1', exitCode: 0 })
     expect(await backend.run('const k2 = 1; k2++')).toEqual(locked)
@@ -907,7 +917,7 @@ describe('evaluation', () => {
     ]
     for (const [source, name] of cases) {
       expect(await backend.run(source), source).toEqual({
-        output: `ReferenceError: Cannot access '${name}' before initialization`,
+        output: `Uncaught ReferenceError: Cannot access '${name}' before initialization`,
         exitCode: 1,
       })
     }
@@ -926,7 +936,7 @@ describe('evaluation', () => {
       exitCode: 0,
     })
     expect(await backend.run('let undefined = 5')).toEqual({
-      output: "SyntaxError: Identifier 'undefined' has already been declared",
+      output: "Uncaught SyntaxError: Identifier 'undefined' has already been declared",
       exitCode: 1,
     })
     expect(await backend.run('typeof undefined')).toEqual({ output: "'undefined'", exitCode: 0 })
@@ -1319,7 +1329,7 @@ describe('page integration', () => {
       output: '[ [Function: canParse], [Function: parse], 1, 1 ]',
       exitCode: 0,
     })
-    expect(await backend.run('URL.canParse()')).toEqual({ output: expect.stringMatching(/^TypeError: /), exitCode: 1 })
+    expect(await backend.run('URL.canParse()')).toEqual({ output: expect.stringMatching(/^Uncaught TypeError: /), exitCode: 1 })
   })
 
   it('keeps fetch a function named fetch that always returns a promise [js-9, review: fetch wrapper]', async () => {

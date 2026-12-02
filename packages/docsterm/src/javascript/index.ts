@@ -533,7 +533,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       const late = unavailable(locale)
       if (late !== null) return late
       if (transformed === null) return { output: parserFailed(locale), exitCode: 1 }
-      if (!transformed.ok) return { output: transformed.error, exitCode: 1 }
+      if (!transformed.ok) return { output: `Uncaught ${transformed.error}`, exitCode: 1 }
       return new Promise<BackendRunResult>((resolve) => {
         const run: PendingRun = {
           id: (counter += 1),
