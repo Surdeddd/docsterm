@@ -2068,6 +2068,15 @@ describe('review round 1', () => {
     })
   })
 
+  it('printf reads C99 hex floats and stacked length modifiers [R-12]', async () => {
+    expect(await sb.sh("printf '%f %f %f %f %f %g\\n' 0x1p3 0x1.8 0x.8 -0x1P-2 0xA 0x1p10")).toEqual(
+      ok('8.000000 1.500000 0.500000 -0.250000 10.000000 1024\n'),
+    )
+    expect(await sb.sh("printf '%lhd|%llLd|%hhd\\n' 7 8 9")).toEqual(ok('7|8|9\n'))
+    const partial = (arg: string): string => `printf: '${arg}': value not completely converted\n`
+    expect(await sb.sh("printf '%f|%f\\n' 0x1p 0x")).toEqual(failed(partial('0x1p') + partial('0x'), 1, '1.000000|0.000000\n'))
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

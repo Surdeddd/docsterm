@@ -792,7 +792,7 @@ const printfError = (state: PrintfState, message: string): void => {
 }
 
 const MAX_FIELD = 1_000_000
-const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|h|ll|l|L|j|z|t)?([a-zA-Z%])?/y
+const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([hlLjzt]*)([a-zA-Z%])?/y
 
 const parseInteger = (text: string): number => {
   const match = /^([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)$/.exec(text)
@@ -807,7 +807,14 @@ const parseInteger = (text: string): number => {
 }
 
 const INTEGER_PREFIX = /^\s*[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)/
-const REAL_PREFIX = /^\s*[+-]?(?:inf(?:inity)?|nan|0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i
+const REAL_PREFIX =
+  /^\s*[+-]?(?:inf(?:inity)?|nan|0x(?:[0-9a-f]+\.?[0-9a-f]*|\.[0-9a-f]+)(?:p[+-]?\d+)?|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i
+const HEX_REAL = /^0x([0-9a-f]*)\.?([0-9a-f]*)(?:p([+-]?\d+))?$/
+
+const hexReal = (body: string): number => {
+  const [, whole = '', fraction = '', exponent = '0'] = HEX_REAL.exec(body) ?? []
+  return (parseInt(`${whole}${fraction}` || '0', 16) / 16 ** fraction.length) * 2 ** Number(exponent)
+}
 
 const numericPrefix = (arg: string, pattern: RegExp, state: PrintfState): string | null => {
   const found = pattern.exec(arg)?.[0]
@@ -821,7 +828,13 @@ const numericPrefix = (arg: string, pattern: RegExp, state: PrintfState): string
 
 const parseReal = (text: string): number => {
   const body = text.replace(/^[+-]/, '').toLowerCase()
-  const magnitude = body.startsWith('inf') ? Infinity : body === 'nan' ? NaN : Number(body)
+  const magnitude = body.startsWith('inf')
+    ? Infinity
+    : body === 'nan'
+      ? NaN
+      : body.startsWith('0x')
+        ? hexReal(body)
+        : Number(body)
   return text.startsWith('-') ? -magnitude : magnitude
 }
 
