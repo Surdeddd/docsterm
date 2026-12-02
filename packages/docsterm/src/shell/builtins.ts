@@ -830,8 +830,45 @@ const toInteger = (arg: string | undefined, state: PrintfState, unsigned: boolea
   return value
 }
 
-const exponential = (value: number, digits: number): string =>
-  value.toExponential(digits).replace(/e([+-])(\d)$/, 'e$10$2')
+const exactDecimal = (value: number): { digits: string; exponent: number } => {
+  if (value === 0) return { digits: '0', exponent: 0 }
+  const view = new DataView(new ArrayBuffer(8))
+  view.setFloat64(0, value)
+  const bits = view.getBigUint64(0)
+  const biased = Number((bits >> 52n) & 0x7ffn)
+  const fraction = bits & 0xfffffffffffffn
+  const mantissa = biased === 0 ? fraction : fraction | (1n << 52n)
+  const power = Math.max(biased, 1) - 1075
+  if (power >= 0) return { digits: (mantissa << BigInt(power)).toString(), exponent: 0 }
+  return { digits: (mantissa * 5n ** BigInt(-power)).toString(), exponent: power }
+}
+
+const roundDigits = (digits: string, keep: number): bigint => {
+  if (keep >= digits.length) return BigInt(digits) * 10n ** BigInt(keep - digits.length)
+  if (keep < 0) return 0n
+  const head = keep === 0 ? 0n : BigInt(digits.slice(0, keep))
+  const first = digits[keep] as string
+  const above = first > '5' || (first === '5' && /[1-9]/.test(digits.slice(keep + 1)))
+  return above || (first === '5' && head % 2n === 1n) ? head + 1n : head
+}
+
+const fixed = (value: number, precision: number): string => {
+  const { digits, exponent } = exactDecimal(value)
+  const scaled = roundDigits(digits, digits.length + exponent + precision).toString().padStart(precision + 1, '0')
+  return precision === 0 ? scaled : `${scaled.slice(0, -precision)}.${scaled.slice(-precision)}`
+}
+
+const exponential = (value: number, precision: number): string => {
+  const { digits, exponent } = exactDecimal(value)
+  let power = value === 0 ? 0 : digits.length - 1 + exponent
+  let mantissa = roundDigits(digits, precision + 1).toString().padEnd(precision + 1, '0')
+  if (mantissa.length > precision + 1) {
+    mantissa = mantissa.slice(0, -1)
+    power += 1
+  }
+  const body = precision === 0 ? mantissa : `${mantissa[0]}.${mantissa.slice(1)}`
+  return `${body}e${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`
+}
 
 const stripZeros = (text: string): string =>
   text.includes('e') ? text.replace(/\.?0+e/, 'e') : text.includes('.') ? text.replace(/\.?0+$/, '') : text
@@ -839,14 +876,14 @@ const stripZeros = (text: string): string =>
 const formatFloat = (value: number, conversion: string, precision: number, alternate: boolean): string => {
   if (!Number.isFinite(value)) return Number.isNaN(value) ? 'nan' : 'inf'
   const kind = conversion.toLowerCase()
-  if (kind === 'f') return value.toFixed(precision)
+  if (kind === 'f') return fixed(value, precision)
   if (kind === 'e') return exponential(value, precision)
   const significant = precision === 0 ? 1 : precision
-  const exponent = value === 0 ? 0 : Number(value.toExponential(significant - 1).split('e')[1])
+  const exponent = Number(exponential(value, significant - 1).split('e')[1])
   const text =
     exponent < -4 || exponent >= significant
       ? exponential(value, significant - 1)
-      : value.toFixed(Math.max(significant - 1 - exponent, 0))
+      : fixed(value, Math.max(significant - 1 - exponent, 0))
   return alternate ? text : stripZeros(text)
 }
 

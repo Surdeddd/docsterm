@@ -1401,6 +1401,18 @@ describe('printf', () => {
     expect(await sb.sh('printf hi')).toEqual(ok('hi'))
   })
 
+  it('printf rounds exact halves to even and prints large %f without an exponent [SB-19]', async () => {
+    expect(await sb.sh("printf '%.0f %.0f %.0f %.2f\\n' 0.5 1.5 2.5 0.125")).toEqual(ok('0 2 2 0.12\n'))
+    expect(await sb.sh("printf '%f\\n' 1e21")).toEqual(ok('1000000000000000000000.000000\n'))
+    expect(await sb.sh("printf '%.0f\\n' 1e22")).toEqual(ok('10000000000000000000000\n'))
+    expect(await sb.sh("printf '%.0e %.1e %e\\n' 2.5 0.125 1e300")).toEqual(ok('2e+00 1.2e-01 1.000000e+300\n'))
+    expect(await sb.sh("printf '%.1g %.2g %g %g %g\\n' 2.5 0.125 1e21 0.0001 123456789")).toEqual(
+      ok('2 0.12 1e+21 0.0001 1.23457e+08\n'),
+    )
+    expect(await sb.sh("printf '%f %e %g %.2e\\n' 0 0 0 9.995")).toEqual(ok('0.000000 0.000000e+00 0 9.99e+00\n'))
+    expect(await sb.sh("printf '%G %E %f\\n' 1e-10 123.456 -2.5")).toEqual(ok('1E-10 1.234560E+02 -2.500000\n'))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))
