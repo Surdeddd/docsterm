@@ -1,4 +1,12 @@
-export type AIErrorCode = 'key-missing' | 'refused' | 'truncated' | 'empty' | 'invalid' | 'http' | 'network'
+export type AIErrorCode =
+  | 'key-missing'
+  | 'unauthorized'
+  | 'refused'
+  | 'truncated'
+  | 'empty'
+  | 'invalid'
+  | 'http'
+  | 'network'
 
 export class AIProviderError extends Error {
   readonly code: AIErrorCode

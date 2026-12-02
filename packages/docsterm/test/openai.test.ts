@@ -619,6 +619,30 @@ describe('createOpenAIProvider errors', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('maps 401 and 403 to unauthorized', async () => {
+    const replies: Array<() => Response> = [
+      () =>
+        jsonResponse(
+          { error: { message: 'Incorrect API key provided: sk-test. You can find your API key at the dashboard.', code: 'invalid_api_key' } },
+          401,
+        ),
+      () => jsonResponse({ error: { message: 'Project does not have access to model test-model' } }, 403),
+    ]
+    const seen: unknown[] = []
+    for (const reply of replies) {
+      const { ai } = provider({}, reply)
+      seen.push(outcome(await rejection(ai.suggestCommand(suggestInput))))
+    }
+    expect(seen).toEqual([
+      {
+        code: 'unauthorized',
+        status: 401,
+        message: '401: Incorrect API key provided: sk-test. You can find your API key at the dashboard.',
+      },
+      { code: 'unauthorized', status: 403, message: '403: Project does not have access to model test-model' },
+    ])
+  })
+
   it('formats plain-text error bodies and strips control sequences from them', async () => {
     const { ai } = provider({}, () => new Response('quota \x1b[31mexceeded\x1b[0m', { status: 429 }))
     expect(outcome(await rejection(ai.suggestCommand(suggestInput)))).toEqual({

@@ -458,14 +458,34 @@ describe('createAnthropicProvider', () => {
   })
 
   it('maps SDK http errors to AIProviderError http with the status and the API message', async () => {
-    const unauthorized = APIError.generate(
-      401,
-      { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } },
+    const limited = APIError.generate(
+      429,
+      { type: 'error', error: { type: 'rate_limit_error', message: 'Number of requests has exceeded your rate limit' } },
       undefined,
       new Headers(),
     )
-    const error = await rejection(provider({ error: unauthorized }).ai.suggestCommand(suggestInput))
-    expect([error.code, error.status, error.message]).toEqual(['http', 401, '401: invalid x-api-key'])
+    const error = await rejection(provider({ error: limited }).ai.suggestCommand(suggestInput))
+    expect([error.code, error.status, error.message]).toEqual([
+      'http',
+      429,
+      '429: Number of requests has exceeded your rate limit',
+    ])
+  })
+
+  it('maps 401 and 403 to unauthorized', async () => {
+    const seen: Array<[string, number | undefined, string]> = []
+    for (const [status, type, message] of [
+      [401, 'authentication_error', 'invalid x-api-key'],
+      [403, 'permission_error', 'Your API key does not have permission to use the specified resource.'],
+    ] as const) {
+      const failure = APIError.generate(status, { type: 'error', error: { type, message } }, undefined, new Headers())
+      const error = await rejection(provider({ error: failure }).ai.explainError(explainInput))
+      seen.push([error.code, error.status, error.message])
+    }
+    expect(seen).toEqual([
+      ['unauthorized', 401, '401: invalid x-api-key'],
+      ['unauthorized', 403, '403: Your API key does not have permission to use the specified resource.'],
+    ])
   })
 
   it('maps SDK connection errors to network errors', async () => {

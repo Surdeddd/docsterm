@@ -191,7 +191,8 @@ const providerError = async (
   }
   const message = serverMessage(error, status) || getMessages(locale ?? 'en').aiServiceError
   if (status === undefined) return new AIProviderError('http', message, { cause: error })
-  return new AIProviderError('http', `${status}: ${message}`, { status, cause: error })
+  const code = status === 401 || status === 403 ? 'unauthorized' : 'http'
+  return new AIProviderError(code, `${status}: ${message}`, { status, cause: error })
 }
 
 const rejectedFields = (shape: RequestShape, error: unknown): Field[] => {

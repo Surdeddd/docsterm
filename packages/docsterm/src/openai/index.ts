@@ -352,7 +352,8 @@ const httpFailure = async (
   })
   if (signal?.aborted) throw abortError()
   const message = `${response.status}: ${errorDetail(body) || fallback}`
-  return { error: new AIProviderError('http', message, { status: response.status }), body }
+  const code = response.status === 401 || response.status === 403 ? 'unauthorized' : 'http'
+  return { error: new AIProviderError(code, message, { status: response.status }), body }
 }
 
 const readText = async (response: Response, signal?: AbortSignal): Promise<string> => {
