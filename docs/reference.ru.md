@@ -185,6 +185,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 | `indexURL` | `https://cdn.jsdelivr.net/pyodide/v314.0.7/full/` | Откуда грузится среда. Относительное значение считается от `document.baseURI`. В собственной папке нужны `pyodide.mjs`, `pyodide.asm.mjs`, `pyodide.asm.wasm`, `python_stdlib.zip`, `pyodide-lock.json` и нужные вам пакеты |
 | `packages` | `['micropip']` | Загружаются при старте; список заменяет значение по умолчанию; ошибки загрузки старт не срывают |
 | `prompt` | `'>>> '` | Приглашение |
+| `outputLimit` | `1048576` | Символов вывода на команду; после пометки остальное отбрасывается, а команда работает дальше |
 | `createWorker` | модульный воркер по `blob:`-адресу | `(source) => WorkerLike`; например, модульный воркер со своего домена с `PYODIDE_WORKER_SOURCE`, если CSP запрещает `blob:`-воркеры. Глобальный объект воркера должен поддерживать `addEventListener` для `error` и `unhandledrejection` (любой браузерный воркер умеет) |
 
 Другие экспорты: `DEFAULT_PYODIDE_VERSION` (`'314.0.7'`, он же `PYODIDE_VERSION`), `PYODIDE_WORKER_SOURCE`, тип `PyodideWorker` и `formatPythonError`, которым бэкенд больше не пользуется.

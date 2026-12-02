@@ -31,10 +31,18 @@ type WorkerReply =
   | { type: 'checked'; id: number; complete: boolean }
   | { type: 'pieces'; id: number; pieces: string[] }
   | { type: 'fatal'; status: number | null; reason: string }
+  | { type: 'truncated'; id: number }
 
 interface RunSlot {
   write(text: string): void
+  note(): void
   finish(exitCode: number): void
+}
+
+export interface RunRequest {
+  inputMessage: string
+  outputLimit: number
+  limitNote: string
 }
 
 const SIGINT = 2
@@ -78,6 +86,8 @@ const parseReply = (data: unknown): WorkerReply | null => {
       return typeof reply.reason === 'string' && (reply.status === null || isId(reply.status))
         ? { type: 'fatal', status: reply.status, reason: reply.reason }
         : null
+    case 'truncated':
+      return isId(reply.id) ? { type: 'truncated', id: reply.id } : null
     default:
       return null
   }
@@ -123,11 +133,12 @@ export class WorkerSession {
     return !this.closed
   }
 
-  run(code: string, inputMessage: string, context?: RunContext): Promise<BackendRunResult> {
+  run(code: string, request: RunRequest, context?: RunContext): Promise<BackendRunResult> {
     return new Promise((resolve) => {
       const id = (this.counter += 1)
       const signal = context?.signal
       let output = ''
+      let lineOpen = false
       let aborted = false
       let timer: ReturnType<typeof setTimeout> | undefined
       let repeat: ReturnType<typeof setInterval> | undefined
@@ -144,12 +155,15 @@ export class WorkerSession {
           this.buffer ? ISOLATED_INTERRUPT_GRACE_MS : INTERRUPT_GRACE_MS,
         )
       }
+      const write = (text: string) => {
+        if (aborted) return
+        if (context) context.write(text)
+        else output += text
+        lineOpen = !text.endsWith('\n')
+      }
       this.runs.set(id, {
-        write: (text) => {
-          if (aborted) return
-          if (context) context.write(text)
-          else output += text
-        },
+        write,
+        note: () => write(`${lineOpen ? '\n' : ''}${request.limitNote}\n`),
         finish: (exitCode) => {
           this.runs.delete(id)
           clearTimeout(timer)
@@ -164,7 +178,7 @@ export class WorkerSession {
       }
       signal?.addEventListener('abort', onAbort)
       if (this.buffer) this.buffer[0] = 0
-      this.post({ type: 'run', id, code, inputMessage })
+      this.post({ type: 'run', id, code, inputMessage: request.inputMessage, outputLimit: request.outputLimit })
     })
   }
 
@@ -256,6 +270,8 @@ export class WorkerSession {
       this.splits.get(reply.id)?.(reply.pieces)
     } else if (reply.type === 'fatal') {
       this.settings.onFatal(this, reply.reason, reply.status)
+    } else if (reply.type === 'truncated') {
+      this.runs.get(reply.id)?.note()
     }
   }
 

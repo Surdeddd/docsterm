@@ -627,6 +627,17 @@ describe('pyodide backend REPL', () => {
     })
   }, RUN_TIMEOUT)
 
+  it('caps a flood of prints at 1 MiB with a note and keeps the session', async () => {
+    const note = 'output limit reached (1048576 characters), the rest is dropped\n'
+    const printed = Array.from({ length: 200_000 }, (_, index) => `${index}\n`).join('').slice(0, 1_048_576)
+    expect(await capture(backend, 'for i in range(200000): print(i)')).toEqual({
+      text: `${printed}${printed.endsWith('\n') ? '' : '\n'}${note}`,
+      exitCode: 0,
+    })
+    expect(await capture(backend, "'x' * 10_000_000")).toEqual({ text: `'${'x'.repeat(1_048_575)}\n${note}`, exitCode: 0 })
+    expect(await capture(backend, '1 + 1')).toEqual({ text: '2\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
   it('runs in a worker realm that cannot reach page globals or the DOM', async () => {
     vi.stubGlobal('docstermPageSecret', 'sk-page-secret')
     try {
@@ -1013,6 +1024,24 @@ describe('pyodide backend output ownership', () => {
     })
     expect(host.writes.slice(seen)).toEqual([])
   }, RUN_TIMEOUT)
+
+  it('applies outputLimit per command in the run locale, without counting the output of other commands', async () => {
+    const small = realBackend(newProbe(), { packages: [], outputLimit: 8 })
+    await small.init(recordingHost())
+    try {
+      expect(await capture(small, "print('abc'); print('defghij')", { locale: 'ru' })).toEqual({
+        text: 'abc\ndefg\nдостигнут предел вывода (8 символов), остальное отброшено\n',
+        exitCode: 0,
+      })
+      expect(await small.run("print('1234567')")).toEqual({ output: '1234567', exitCode: 0 })
+      expect(await small.run("print('a' + '😀' * 5)")).toEqual({
+        output: 'a😀😀😀\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 0,
+      })
+    } finally {
+      small.dispose()
+    }
+  }, BOOT_TIMEOUT)
 
   it('keeps the output of the tasks a command awaits in that command', async () => {
     const code = [

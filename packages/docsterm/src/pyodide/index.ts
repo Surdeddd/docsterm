@@ -11,12 +11,14 @@ export const PYODIDE_VERSION = DEFAULT_PYODIDE_VERSION
 
 const DEFAULT_INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${DEFAULT_PYODIDE_VERSION}/full/`
 const DEFAULT_PACKAGES = ['micropip']
+const DEFAULT_OUTPUT_LIMIT = 1_048_576
 const WORKER_DIRECTIVE = 'worker-src blob:'
 
 export interface PyodideBackendOptions {
   indexURL?: string
   packages?: readonly string[]
   prompt?: string
+  outputLimit?: number
   createWorker?: (source: string) => PyodideWorker
 }
 
@@ -97,6 +99,7 @@ const describeRuntime = (runtime: RuntimeInfo | null, locale: Locale): string =>
 
 export function createPyodideBackend(options: PyodideBackendOptions = {}): SimpleBackend {
   const packages = [...(options.packages ?? DEFAULT_PACKAGES)]
+  const outputLimit = options.outputLimit ?? DEFAULT_OUTPUT_LIMIT
   const createWorker = options.createWorker ?? createBlobWorker
   let host: BackendHost | null = null
   let session: WorkerSession | null = null
@@ -166,7 +169,8 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
     crashes = 0
     if (!current || born !== generation || context?.signal.aborted) return { output: '', exitCode: 130 }
     lastLocale = localeOf(context)
-    return current.run(command, messages.inputUnsupported, context)
+    const limitNote = formatMessage(messages.wasiOutputLimit, { limit: outputLimit })
+    return current.run(command, { inputMessage: messages.inputUnsupported, outputLimit, limitNote }, context)
   }
 
   const judge = async (source: string, born: number): Promise<boolean> => {

@@ -354,6 +354,8 @@ let buffer = null
 let current = null
 let cancelled = false
 let chain = Promise.resolve()
+let budget = Infinity
+let used = 0
 const queued = new Set()
 const interrupted = new Set()
 const decoders = [new TextDecoder(), new TextDecoder()]
@@ -362,7 +364,23 @@ const post = (message) => self.postMessage(message)
 const errorText = (error) => (error instanceof Error ? error.message : String(error))
 
 const emit = (text, owner) => {
-  if (text) post({ type: 'output', id: typeof owner === 'number' ? owner : null, text })
+  if (!text) return
+  const id = typeof owner === 'number' ? owner : null
+  if (id === null || id !== current) {
+    post({ type: 'output', id, text })
+    return
+  }
+  if (used >= budget) return
+  if (used + text.length <= budget) {
+    used += text.length
+    post({ type: 'output', id, text })
+    return
+  }
+  let kept = text.slice(0, budget - used)
+  if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
+  used = budget
+  if (kept) post({ type: 'output', id, text: kept })
+  post({ type: 'truncated', id })
 }
 
 const line = (text, owner) => emit(String(text) + '\n', owner)
@@ -492,6 +510,8 @@ const run = async (request) => {
   }
   current = request.id
   cancelled = false
+  budget = request.outputLimit > 0 ? request.outputLimit : Infinity
+  used = 0
   let exitCode = 1
   let task = null
   try {
