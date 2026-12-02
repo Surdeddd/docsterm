@@ -87,6 +87,7 @@ export interface Messages {
   shellSyntaxTime: string
   shellBraceLimit: string
   shellNeedsTerminal: string
+  shellPerlEscape: string
   wsServerSilent: string
   wsReconnectAttempt: string
   wsReconnectFailed: string
@@ -195,6 +196,7 @@ const en: Messages = {
   shellSyntaxTime: 'command timing ({token})',
   shellBraceLimit: 'brace expansion: too many words',
   shellNeedsTerminal: '{name}: needs an interactive terminal',
+  shellPerlEscape: 'unsupported Perl escape: {escape}',
   wsServerSilent: 'the server stopped answering, connection dropped',
   wsReconnectAttempt: 'reconnecting, attempt {attempt} of {attempts}...',
   wsReconnectFailed: 'could not reconnect after {attempts} attempts; the next command will try again',
@@ -305,6 +307,7 @@ const ru: Messages = {
   shellSyntaxTime: 'замер времени команд ({token})',
   shellBraceLimit: 'раскрытие фигурных скобок: слишком много слов',
   shellNeedsTerminal: '{name}: нужен интерактивный терминал',
+  shellPerlEscape: 'экранирование Perl не поддерживается: {escape}',
   wsServerSilent: 'сервер перестал отвечать, соединение разорвано',
   wsReconnectAttempt: 'переподключаюсь, попытка {attempt} из {attempts}...',
   wsReconnectFailed: 'не удалось переподключиться за {attempts} попыток; следующая команда попробует снова',

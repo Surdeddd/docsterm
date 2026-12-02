@@ -1,3 +1,5 @@
+import { formatMessage, getMessages } from '../messages.js'
+import type { Locale } from '../types.js'
 import { displayWidth } from '../width.js'
 import type { CommandContext, CommandResult, ShellCommand } from './context.js'
 import { DEV_NULL, FsError, basenameOf, dirnameOf } from './fs.js'
@@ -1407,12 +1409,50 @@ interface GrepTarget {
 
 type Compiled = { matcher: RegExp | null; warnings: string[] } | { error: string }
 
-const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolean): Compiled => {
+const PERL_FLAGS = /^\(\?([ims]+)\)/
+const SHARED_ESCAPES = 'bBcdDfknrsStuvwWx'
+
+const keepOut = (pattern: string): string => {
+  let depth = 0
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index] as string
+    if (char === '\\') {
+      if (depth === 0 && pattern[index + 1] === 'K') return `(?<=${pattern.slice(0, index)})${pattern.slice(index + 2)}`
+      index += 1
+    } else if (char === '[') {
+      const close = bracketEnd(pattern, index, '^')
+      if (close !== -1) index = close
+    } else if (char === '(') {
+      depth += 1
+    } else if (char === ')') {
+      depth -= 1
+    } else if (char === '|' && depth === 0) {
+      return pattern
+    }
+  }
+  return pattern
+}
+
+const foreignEscape = (pattern: string): string | null => {
+  for (const [, letter] of pattern.matchAll(/\\([\s\S])/g)) {
+    if (/[A-Za-z]/.test(letter as string) && !SHARED_ESCAPES.includes(letter as string)) return `\\${letter}`
+  }
+  return null
+}
+
+const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolean, locale: Locale): Compiled => {
   const sources: string[] = []
   const warnings: string[] = []
+  let foldCase = has('i') || has('y')
   for (const part of patterns.flatMap((pattern) => pattern.split('\n'))) {
-    if (has('F') || has('P')) {
-      sources.push(has('F') ? escapeRegExp(part) : part)
+    if (has('F')) {
+      sources.push(escapeRegExp(part))
+      continue
+    }
+    if (has('P')) {
+      const flags = PERL_FLAGS.exec(part)
+      if (flags?.[1]?.includes('i')) foldCase = true
+      sources.push(keepOut(flags ? part.slice(flags[0].length) : part))
       continue
     }
     const translated = translateRegex(part, has('E'))
@@ -1426,12 +1466,16 @@ const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolea
     if (has('x')) source = `^(?:${source})$`
     else if (has('w')) source = `(?<!${word})(?:${source})(?!${word})`
     try {
-      return new RegExp(source, `g${has('i') || has('y') ? 'i' : ''}${unicode ? 'u' : ''}`)
+      return new RegExp(source, `g${foldCase ? 'i' : ''}${unicode ? 'u' : ''}`)
     } catch {
       return null
     }
   }
-  return { matcher: compile(true) ?? (has('P') ? compile(false) : null), warnings }
+  const matcher = compile(true)
+  if (matcher || !has('P')) return { matcher, warnings }
+  const foreign = sources.map(foreignEscape).find((escape) => escape !== null)
+  if (foreign) return { error: formatMessage(getMessages(locale).shellPerlEscape, { escape: foreign }) }
+  return { matcher: compile(false), warnings }
 }
 
 interface NameRule {
@@ -1537,7 +1581,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     return io.result()
   }
   const max = maxRaw === undefined ? Infinity : Number(maxRaw)
-  const compiled = buildMatcher(patterns, has)
+  const compiled = buildMatcher(patterns, has, ctx.locale ?? 'en')
   if ('error' in compiled) {
     io.err(`grep: ${compiled.error}\n`, 2)
     return io.result()

@@ -1510,6 +1510,15 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh("grep -E 'a$b' r.txt")).toEqual(failed(''))
     expect(await sb.sh("grep -E 'a^b' r.txt")).toEqual(failed(''))
   })
+
+  it('grep -oP supports \\K and a leading (?i) [SB-4]', async () => {
+    sb.fs.write('/project/kv.txt', 'name=alpha\nNAME=Beta\nid=7\n')
+    expect(await sb.sh("grep -oP 'name=\\K\\w+' kv.txt")).toEqual(ok('alpha\n'))
+    expect(await sb.sh("grep -P '(?i)beta' kv.txt")).toEqual(ok('NAME=Beta\n'))
+    expect(await sb.sh("grep -oP '(?i)name=\\K\\w+' kv.txt")).toEqual(ok('alpha\nBeta\n'))
+    expect(await sb.sh("grep -cP 'id\\=\\d' kv.txt")).toEqual(ok('1\n'))
+    expect(await sb.sh("grep -P '\\Qa.b\\E' kv.txt")).toEqual(failed('grep: unsupported Perl escape: \\Q\n', 2))
+  })
 })
 
 describe('golden table through createShellBackend', () => {
