@@ -486,7 +486,12 @@ describe('console output', () => {
     expect(await backend.run(flood)).toEqual({ output: "'started'", exitCode: 0 })
     await until(() => host.join('').includes('output limit reached'))
     await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(workers[0]?.logged).toBeLessThanOrEqual(10_000)
+    const kept = Array.from({ length: 2000 }, (_, index) => `tick ${index}\n`)
+      .join('')
+      .slice(0, 10_000)
+    const note = 'output limit reached (10000 characters), the rest is dropped\n'
+    expect(host.join('')).toBe(`${kept}${kept.endsWith('\n') ? '' : '\n'}${note}`)
+    expect(workers[0]?.logged).toBe(kept.replaceAll('\n', '').length)
     expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
     expect(await backend.run('clearInterval(timer)')).toEqual({ output: '', exitCode: 0 })
     expect(workers).toHaveLength(1)
@@ -1127,6 +1132,21 @@ describe('cancellation and timeouts', () => {
     expect(await backend.run('await query')).toEqual({ output: "'rows'", exitCode: 0 })
     expect(await backend.run('[Promise.resolve(8), await null]')).toEqual({ output: '[ Promise {}, null ]', exitCode: 0 })
     expect(workers).toHaveLength(1)
+  })
+
+  it('drops the late result of a cancelled await, so the next command prints only its own value [R-13]', async () => {
+    const { backend, host } = await start()
+    const first = session()
+    const late = backend.run("await new Promise((resolve) => setTimeout(() => resolve('LATE'), 300))", first.context)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    first.controller.abort()
+    expect(await late).toEqual({ output: '', exitCode: 130 })
+    const second = session()
+    expect(await backend.run("await new Promise((resolve) => setTimeout(resolve, 500)); 'second'", second.context)).toEqual({
+      output: "'second'",
+      exitCode: 0,
+    })
+    expect([first.writes, second.writes, host]).toEqual([[], [], []])
   })
 
   it('abandons an await that never settles on Ctrl+C [js-3]', async () => {
