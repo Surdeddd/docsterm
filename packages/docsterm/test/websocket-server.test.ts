@@ -838,6 +838,27 @@ describe('websocket reference server: sessions', () => {
     expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
   }, 30_000)
 
+  it('writes held input at once instead of dropping it when it would go over MAX_STDIN_LENGTH', async () => {
+    const client = await connectReady(server.url)
+    const block = (char: string) => `${char.repeat(199)}\r`.repeat(100)
+    const counts: string[] = []
+    for (const [id, withCtrlC] of [
+      [1, true],
+      [2, false],
+    ] as const) {
+      const run = client.start(id, "stty -echo; trap '' INT; sleep 1; wc -c | tr -d ' '", {}, 20_000)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      if (withCtrlC) run.stdin('\u0003')
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      run.stdin(block('x'))
+      run.stdin(block('y'))
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      run.stdin('\u0004')
+      counts.push((await run.done).output)
+    }
+    expect(counts).toEqual(['40000\r\n', '40000\r\n'])
+  }, 30_000)
+
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
     const client = await connectReady(server.url)
     expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
