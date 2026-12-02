@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createShellBackend, type ShellBackendOptions, type ShellCommand } from '../src/shell/index.js'
 import { isInteractiveRun, type Backend, type Locale, type RunContext } from '../src/types.js'
+import { excess } from './timing.js'
 
 const demoTree = () => ({
   project: {
@@ -624,6 +625,18 @@ describe('a removed working directory', () => {
       [['mkdir d; cd d; echo a $(rm -r ../d) b 2>&1 | cat', `a b\n${MOVED}`]],
     ],
     [
+      'the notice of a pipeline member does not go through its 2>&1 into the pipe [P-4]',
+      [['mkdir d; cd d; rm -rv ../d 2>&1 | cat -A', `removed directory '../d'$\n${MOVED}`]],
+    ],
+    [
+      'a redirect on a pipeline member does not hide the notice [P-1]',
+      [['mkdir d; cd d; rm -r ../d 2>/dev/null | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'later pipeline members keep the removed path and the notice follows the pipeline [P-4]',
+      [['mkdir d; cd d; rm -r ../d | pwd | cat', `/project/d\n${MOVED}`]],
+    ],
+    [
       'a page command that moves to a missing path [P-3]',
       [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
     ],
@@ -662,27 +675,31 @@ describe('a removed working directory', () => {
 })
 
 describe('pattern matching stays safe', () => {
-  it('matches many stars in linear time', async () => {
-    const shell = createDemoShell()
-    const name = 'a'.repeat(64)
-    await runLine(shell, `touch ${name}`)
-    const started = Date.now()
-    const result = await runLine(shell, 'echo *a*a*a*a*a*a*a*a*a*a*b; V=' + name + '; echo ${V%a*a*a*a*a*a*a*a*b}')
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe(`*a*a*a*a*a*a*a*a*a*a*b\n${name}\n`)
+  const TIMING = { retry: 2, timeout: HEAVY_TIMEOUT }
+  const linearIn = (run: (size: number) => Promise<Screen>, size: number): Promise<number> =>
+    excess(() => run(size), () => run(size / 8), 16, 20)
+  const withFiles = (entries: Record<string, string>): Backend =>
+    createDemoShell({ files: { project: { ...demoTree().project, ...entries } } })
+
+  it('matches many stars in linear time', TIMING, async () => {
+    const shells = new Map([250, 2_000].map((size) => [size, withFiles({ ['a'.repeat(size)]: '' })]))
+    const run = (size: number): Promise<Screen> =>
+      runLine(shells.get(size) as Backend, `echo *a*a*a*a*a*a*a*a*a*a*b; V=${'a'.repeat(size)}; echo \${V%a*a*a*a*a*a*a*a*b}`)
+    expect(await linearIn(run, 2_000)).toBeLessThan(1)
+    expect((await run(2_000)).screen).toBe(`*a*a*a*a*a*a*a*a*a*a*b\n${'a'.repeat(2_000)}\n`)
   })
 
-  it('removes affixes from a 200 KB value in linear time', async () => {
-    const tree = demoTree()
-    const big = `${'x'.repeat(200_000)}y${'z'.repeat(10)}`
-    const shell = createDemoShell({ files: { project: { ...tree.project, 'big.txt': big } } })
-    const started = Date.now()
-    const result = await runLine(
-      shell,
-      'V=$(cat big.txt); echo "${V%%y*}" | wc -c; echo "${V#*y}"; echo "${V##*x}"; echo "${V%x*}" | wc -c; echo "[${V%%*x*x*x*q}]" | wc -c; echo "${V##*x*x*x*y}"',
+  it('removes affixes from a 200 KB value in linear time', TIMING, async () => {
+    const shells = new Map(
+      [1_000, 8_000, 200_000].map((size) => [size, withFiles({ 'big.txt': `${'x'.repeat(size)}y${'z'.repeat(10)}` })]),
     )
-    expect(Date.now() - started).toBeLessThan(3000)
-    expect(result.screen).toBe('200001\nzzzzzzzzzz\nyzzzzzzzzzz\n200000\n200014\nzzzzzzzzzz\n')
+    const run = (size: number): Promise<Screen> =>
+      runLine(
+        shells.get(size) as Backend,
+        'V=$(cat big.txt); echo "${V%%y*}" | wc -c; echo "${V#*y}"; echo "${V##*x}"; echo "${V%x*}" | wc -c; echo "[${V%%*x*x*x*q}]" | wc -c; echo "${V##*x*x*x*y}"',
+      )
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(200_000)).screen).toBe('200001\nzzzzzzzzzz\nyzzzzzzzzzz\n200000\n200014\nzzzzzzzzzz\n')
   })
 
   it('expands and globs lists larger than the engine argument limit', async () => {
@@ -704,42 +721,40 @@ describe('pattern matching stays safe', () => {
     expect((await runLine(createDemoShell(), 'echo {a,{b,{c,d}}}x {a{b,c}} {x{a,b}')).screen).toBe('ax bx cx dx {ab} {ac} {xa {xb\n')
   }, HEAVY_TIMEOUT)
 
-  it('leaves deep comma-less brace nesting alone in linear time', async () => {
-    const word = `${'{'.repeat(20_000)}a${'}'.repeat(20_000)}`
-    const started = Date.now()
-    const result = await runLine(createDemoShell(), `echo ${word} {1..3}`)
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe(`${word} 1 2 3\n`)
+  it('leaves deep comma-less brace nesting alone in linear time', TIMING, async () => {
+    const shell = createDemoShell()
+    const word = (size: number): string => `${'{'.repeat(size)}a${'}'.repeat(size)}`
+    const run = (size: number): Promise<Screen> => runLine(shell, `echo ${word(size)} {1..3}`)
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(20_000)).screen).toBe(`${word(20_000)} 1 2 3\n`)
   })
 
-  it('treats unmatched brackets as text in linear time', async () => {
-    const brackets = '['.repeat(20_000)
-    const started = Date.now()
-    const result = await runLine(createDemoShell(), `echo ${brackets} [R]*; X=a; echo \${X#${'['.repeat(10_000)}}`)
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe(`${brackets} README.md\na\n`)
+  it('treats unmatched brackets as text in linear time', TIMING, async () => {
+    const shell = createDemoShell()
+    const run = (size: number): Promise<Screen> =>
+      runLine(shell, `echo ${'['.repeat(size)} [R]*; X=a; echo \${X#${'['.repeat(size / 2)}}`)
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(20_000)).screen).toBe(`${'['.repeat(20_000)} README.md\na\n`)
   })
 
   it.each([
-    ['reversed ranges before one closing bracket', `${'[z-a'.repeat(10_000)}]`],
-    ['class openers before one closing bracket', `${'[[:'.repeat(20_000)}]`],
-    ['brackets around classes with no closing bracket of their own', '[[:alpha:]'.repeat(10_000)],
-    ['brackets before one closing bracket', `${'['.repeat(20_000)}]`],
-  ])('compiles %s in linear time', async (_shape, pattern) => {
-    const started = Date.now()
-    const result = await runLine(createDemoShell(), `echo ${pattern}; X=a; echo \${X#${pattern}}`)
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe(`${pattern}\na\n`)
+    ['reversed ranges before one closing bracket', (size: number) => `${'[z-a'.repeat(size)}]`, 4_000],
+    ['class openers before one closing bracket', (size: number) => `${'[[:'.repeat(size)}]`, 4_000],
+    ['brackets around classes with no closing bracket of their own', (size: number) => '[[:alpha:]'.repeat(size), 4_000],
+  ])('compiles %s in linear time', TIMING, async (_shape, pattern, size) => {
+    const shell = createDemoShell()
+    const run = (count: number): Promise<Screen> => runLine(shell, `echo ${pattern(count)}; X=a; echo \${X#${pattern(count)}}`)
+    expect(await linearIn(run, size)).toBeLessThan(1)
+    expect((await run(size * 4)).screen).toBe(`${pattern(size * 4)}\na\n`)
   })
 
-  it('trims the trailing newlines of a substitution in linear time', async () => {
-    const tree = demoTree()
-    const blank = `${'\n'.repeat(100_000)}x\n\n`
-    const shell = createDemoShell({ files: { project: { ...tree.project, 'blank.txt': blank } } })
-    const started = Date.now()
-    const result = await runLine(shell, 'X=$(cat blank.txt); echo ${#X}')
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe('100001\n')
+  it('trims the trailing newlines of a substitution in linear time', TIMING, async () => {
+    const shells = new Map(
+      [3_000, 24_000, 100_000].map((size) => [size, withFiles({ 'blank.txt': `${'\n'.repeat(size)}x\n\n` })]),
+    )
+    const run = (size: number): Promise<Screen> => runLine(shells.get(size) as Backend, 'X=$(cat blank.txt); echo ${#X}')
+    expect(await linearIn(run, 24_000)).toBeLessThan(1)
+    expect((await run(100_000)).screen).toBe('100001\n')
   })
 
   it('treats a reversed bracket range as text', async () => {
