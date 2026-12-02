@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../src/prompts.js'
+import {
+  buildExplainSystem,
+  buildSuggestSystem,
+  renderExplainMessage,
+  renderExplainUser,
+  renderSuggestMessage,
+  renderSuggestUser,
+} from '../src/prompts.js'
 import type { ExplainInput, PageContext, SuggestInput } from '../src/types.js'
 
 const context: PageContext = {
@@ -61,7 +68,7 @@ describe('environment hints', () => {
   })
 
   it('opens the request with the page context and keeps it out of the system prompt', () => {
-    expect(renderSuggestUser(suggestInput())).toBe(`${PAGE}\n\nRequest: deploy the app\n\nAnswer in English.`)
+    expect(renderSuggestMessage(suggestInput())).toBe(`${PAGE}\n\nRequest: deploy the app\n\nAnswer in English.`)
     expect(buildSuggestSystem('shell')).not.toContain('Orbit')
   })
 })
@@ -76,14 +83,14 @@ describe('suggestion request', () => {
       }),
     )
     expect(text).toBe(
-      `${PAGE}\n\nEnvironment details:\nvirtual shell with ls and orbit\n\nRequest: deploy the app\n\nRecent commands:\n$ ls (exit 0)\n\nAnswer in Russian.`,
+      `Environment details:\nvirtual shell with ls and orbit\n\nRequest: deploy the app\n\nRecent commands:\n$ ls (exit 0)\n\nAnswer in Russian.`,
     )
   })
 
   it('answers in English by default and skips empty blocks', () => {
     expect(renderSuggestUser(suggestInput({ context: blank }))).toBe('Request: deploy the app\n\nAnswer in English.')
     expect(
-      renderSuggestUser(
+      renderSuggestMessage(
         suggestInput({ context: { ...blank, title: ' \n ', headings: ['', '\t'] }, locale: 'en', backendDescription: '  ' }),
       ),
     ).toBe('Request: deploy the app\n\nAnswer in English.')
@@ -97,7 +104,7 @@ describe('suggestion request', () => {
       }),
     )
     expect(text).toBe(
-      `${PAGE}\n\nEnvironment details:\nshell\n\nRequest: deploy the app\n\nRecent commands:\n$ ls (exit 2)\n\nAnswer in English.`,
+      `Environment details:\nshell\n\nRequest: deploy the app\n\nRecent commands:\n$ ls (exit 2)\n\nAnswer in English.`,
     )
   })
 })
@@ -132,10 +139,10 @@ describe('page text', () => {
         rule,
       ].join('\n\n'),
     )
-    expect(renderSuggestUser(suggestInput({ context: hostile }))).toBe(
+    expect(renderSuggestMessage(suggestInput({ context: hostile }))).toBe(
       `${page}\n\nRequest: deploy the app\n\nAnswer in English.`,
     )
-    expect(renderExplainUser(explainInput({ context: hostile }))).toBe(
+    expect(renderExplainMessage(explainInput({ context: hostile }))).toBe(
       `${page}\n\nCommand: orbit destroy\n\nExit code: 1\n\nOutput:\nboom\n\nAnswer in English.`,
     )
   })
@@ -157,7 +164,7 @@ describe('prompt size', () => {
       `Description: ${'d'.repeat(499)}…`,
       `Headings: ${Array.from({ length: 15 }, () => `${'h'.repeat(119)}…`).join('; ')}`,
     ].join('\n')
-    expect(renderSuggestUser(suggestInput({ context: big, request: 'r'.repeat(100_000), history }))).toBe(
+    expect(renderSuggestMessage(suggestInput({ context: big, request: 'r'.repeat(100_000), history }))).toBe(
       `${page}\n\nRequest: ${'r'.repeat(1999)}…\n\n${recent}\n\nAnswer in English.`,
     )
     expect(renderExplainUser(explainInput({ context: blank, command: 'x'.repeat(100_000), history }))).toBe(
@@ -183,13 +190,13 @@ describe('explanation request', () => {
       }),
     )
     expect(text).toBe(
-      `${PAGE}\n\nEnvironment details:\nvirtual shell\n\nCommand: orbit destroy\n\nExit code: 1\n\nOutput:\nboom\n\nRecent commands:\n$ orbit destroy (exit 1)\n\nAnswer in Russian.`,
+      `Environment details:\nvirtual shell\n\nCommand: orbit destroy\n\nExit code: 1\n\nOutput:\nboom\n\nRecent commands:\n$ orbit destroy (exit 1)\n\nAnswer in Russian.`,
     )
   })
 
   it('marks missing output and answers in English by default', () => {
     expect(renderExplainUser(explainInput({ output: '' }))).toBe(
-      `${PAGE}\n\nCommand: orbit destroy\n\nExit code: 1\n\nOutput:\n(no output)\n\nAnswer in English.`,
+      `Command: orbit destroy\n\nExit code: 1\n\nOutput:\n(no output)\n\nAnswer in English.`,
     )
   })
 })

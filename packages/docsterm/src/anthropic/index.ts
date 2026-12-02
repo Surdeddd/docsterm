@@ -2,7 +2,7 @@ import { AIProviderError, isAbortError } from '../errors.js'
 import { keyStore } from '../key-store.js'
 import { getMessages } from '../messages.js'
 import { JSON_INSTRUCTION, parseSuggestionText, SUGGESTION_SCHEMA } from '../openai/suggestion.js'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../prompts.js'
+import { buildExplainSystem, buildSuggestSystem, renderExplainMessage, renderSuggestMessage } from '../prompts.js'
 import { sanitizeProse } from '../text.js'
 import type { AIProvider, CommandSuggestion, ExplainInput, Locale, SuggestInput } from '../types.js'
 
@@ -277,7 +277,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
     async suggestCommand(input: SuggestInput): Promise<CommandSuggestion> {
       try {
         const system = buildSuggestSystem(input.backendId)
-        const result = await send(system, renderSuggestUser(input), SUGGESTION_FORMAT, input.signal, (messages, params) =>
+        const result = await send(system, renderSuggestMessage(input), SUGGESTION_FORMAT, input.signal, (messages, params) =>
           messages.create(params, { signal: input.signal }),
         )
         return parseSuggestionText(answerOf(result))
@@ -289,7 +289,7 @@ export function createAnthropicProvider(options: AnthropicProviderOptions = {}):
     async explainError(input: ExplainInput, onChunk?: (text: string) => void): Promise<string> {
       try {
         const system = buildExplainSystem(input.backendId)
-        const result = await send(system, renderExplainUser(input), undefined, input.signal, (messages, params) => {
+        const result = await send(system, renderExplainMessage(input), undefined, input.signal, (messages, params) => {
           const stream = messages.stream(params, { signal: input.signal })
           if (onChunk) stream.on('text', (delta) => onChunk(delta))
           return stream.finalMessage()

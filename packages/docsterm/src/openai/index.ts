@@ -4,8 +4,8 @@ import { getMessages } from '../messages.js'
 import {
   buildExplainSystem,
   buildSuggestSystem,
-  renderExplainUser,
-  renderSuggestUser,
+  renderExplainMessage,
+  renderSuggestMessage,
 } from '../prompts.js'
 import { sanitizeProse } from '../text.js'
 import type { AIProvider, CommandSuggestion, ExplainInput, Locale, SuggestInput } from '../types.js'
@@ -490,7 +490,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         [tokenParam]: maxTokens,
         messages: [
           { role: 'system', content: `${buildSuggestSystem(input.backendId)}\n\n${JSON_INSTRUCTION}` },
-          { role: 'user', content: renderSuggestUser(input) },
+          { role: 'user', content: renderSuggestMessage(input) },
         ],
       }
       const fallback = serviceError(input.locale)
@@ -511,7 +511,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         [tokenParam]: maxTokens,
         messages: [
           { role: 'system', content: buildExplainSystem(input.backendId) },
-          { role: 'user', content: renderExplainUser(input) },
+          { role: 'user', content: renderExplainMessage(input) },
         ],
       }
       const fallback = serviceError(input.locale)

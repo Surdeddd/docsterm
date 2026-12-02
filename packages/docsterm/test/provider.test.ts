@@ -10,7 +10,7 @@ import {
   type AnthropicRequest,
 } from '../src/anthropic/index.js'
 import { AIProviderError, isAbortError } from '../src/errors.js'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../src/prompts.js'
+import { buildExplainSystem, buildSuggestSystem, renderExplainMessage, renderSuggestMessage } from '../src/prompts.js'
 import type { ExplainInput, PageContext, SuggestInput } from '../src/types.js'
 
 const context: PageContext = {
@@ -214,7 +214,7 @@ const exactSuggest = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
   system: SUGGEST_SYSTEM,
-  messages: [{ role: 'user', content: renderSuggestUser(suggestInput) }],
+  messages: [{ role: 'user', content: renderSuggestMessage(suggestInput) }],
   ...fields,
 })
 
@@ -222,7 +222,7 @@ const exactExplain = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
   system: buildExplainSystem('mock'),
-  messages: [{ role: 'user', content: renderExplainUser(explainInput) }],
+  messages: [{ role: 'user', content: renderExplainMessage(explainInput) }],
   ...fields,
 })
 
@@ -364,8 +364,8 @@ describe('createAnthropicProvider', () => {
     await ai.suggestCommand(suggest)
     await ai.explainError(explain)
     expect(calls.map((recorded) => [recorded.params.system, recorded.params.messages])).toEqual([
-      [buildSuggestSystem('mock'), [{ role: 'user', content: renderSuggestUser(suggest) }]],
-      [buildExplainSystem('mock'), [{ role: 'user', content: renderExplainUser(explain) }]],
+      [buildSuggestSystem('mock'), [{ role: 'user', content: renderSuggestMessage(suggest) }]],
+      [buildExplainSystem('mock'), [{ role: 'user', content: renderExplainMessage(explain) }]],
     ])
   })
 

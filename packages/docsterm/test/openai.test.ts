@@ -11,7 +11,7 @@ import {
   type OpenAIPreset,
   type OpenAIProviderOptions,
 } from '../src/openai/index.js'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../src/prompts.js'
+import { buildExplainSystem, buildSuggestSystem, renderExplainMessage, renderSuggestMessage } from '../src/prompts.js'
 import type { ExplainInput, PageContext, SuggestInput } from '../src/types.js'
 
 const context: PageContext = {
@@ -475,11 +475,11 @@ describe('createOpenAIProvider request shape', () => {
     await ai.explainError(explain, () => undefined)
     expect(call(calls, 0).body.messages).toEqual([
       { role: 'system', content: `${buildSuggestSystem('mock')}\n\n${JSON_INSTRUCTION}` },
-      { role: 'user', content: renderSuggestUser(suggest) },
+      { role: 'user', content: renderSuggestMessage(suggest) },
     ])
     expect(call(calls, 1).body.messages).toEqual([
       { role: 'system', content: buildExplainSystem('mock') },
-      { role: 'user', content: renderExplainUser(explain) },
+      { role: 'user', content: renderExplainMessage(explain) },
     ])
   })
 

@@ -74,7 +74,6 @@ export function buildSuggestSystem(backendId: string): string {
 
 export function renderSuggestUser(input: SuggestInput): string {
   return join([
-    pageBlock(input.context),
     environmentBlock(input.backendDescription),
     `Request: ${clip(input.request, MAX_INPUT)}`,
     historyBlock(input.history),
@@ -91,7 +90,6 @@ export function buildExplainSystem(backendId: string): string {
 
 export function renderExplainUser(input: ExplainInput): string {
   return join([
-    pageBlock(input.context),
     environmentBlock(input.backendDescription),
     `Command: ${clip(input.command, MAX_INPUT)}`,
     `Exit code: ${input.exitCode}`,
@@ -99,4 +97,12 @@ export function renderExplainUser(input: ExplainInput): string {
     historyBlock(input.history),
     answerLine(input.locale),
   ])
+}
+
+export function renderSuggestMessage(input: SuggestInput): string {
+  return join([pageBlock(input.context), renderSuggestUser(input)])
+}
+
+export function renderExplainMessage(input: ExplainInput): string {
+  return join([pageBlock(input.context), renderExplainUser(input)])
 }
