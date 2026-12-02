@@ -293,7 +293,7 @@ const tildeChunks = (value: string, atStart: boolean, lastPart: boolean, mode: T
       const prefixEnd = end === -1 ? rest.length : end
       const home = end === -1 && !lastPart ? undefined : tildeValue(rest.slice(1, prefixEnd), env)
       if (home !== undefined) {
-        chunks.push({ text: home, kind: 'quoted' })
+        if (home !== '') chunks.push({ text: home, kind: 'quoted' })
         rest = rest.slice(prefixEnd)
       }
     }

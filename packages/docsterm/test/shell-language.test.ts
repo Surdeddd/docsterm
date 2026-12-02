@@ -385,6 +385,7 @@ const golden: Array<[string, Step[]]> = [
       ['echo hi > $HOME/y.txt; cat ~/y.txt', 'hi\n'],
       ['echo ~ ~/a "~" ~reader', '/home/reader /home/reader/a ~ ~reader\n'],
       ['cd src; echo ~+ ~-', '/project/src /project\n'],
+      ["HOME=; printf '[%s]\\n' ~ ~/x", '[/x]\n'],
     ],
   ],
   [
