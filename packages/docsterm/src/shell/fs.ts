@@ -259,7 +259,7 @@ export class ShellFileSystem {
 
   private assertParentDirectory(path: string): void {
     const parent = dirnameOf(path)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', path)
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', path)
     if (!this.isDir(parent)) throw new FsError('ENOENT', path)
   }
 

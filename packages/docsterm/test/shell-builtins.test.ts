@@ -2175,6 +2175,14 @@ describe('review round 2', () => {
     expect(await sb.sh('echo hi | cp /dev/fd/0 f.txt | cat f.txt')).toEqual(ok('hi\n'))
   })
 
+  it('cp -r and mv under a device say Not a directory [R-6 leftover]', async () => {
+    expect(await sb.sh('cp -r src /dev/null/x')).toEqual(
+      failed("cp: cannot create directory '/dev/null/x': Not a directory\n"),
+    )
+    expect(await sb.sh('mv src /dev/null/x')).toEqual(failed("mv: cannot move 'src' to '/dev/null/x': Not a directory\n"))
+    expect(sb.fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
