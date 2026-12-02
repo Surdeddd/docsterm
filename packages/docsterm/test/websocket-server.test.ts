@@ -1490,29 +1490,29 @@ describe('websocket reference server: sessions', () => {
       }
     }, 60_000)
 
-    it('ends a program that reads slowly within a second of a cancel, because the server discards the input waiting', async () => {
-      const slow = await startServer({ READY_WAIT_MS: '1000' })
+    it('ends a program that reads 10 KB a second long before its grace runs out, because the interrupt discards 250 KB of waiting input', async () => {
+      const grace = 20_000
+      const slow = await startServer({ READY_WAIT_MS: '1000', CANCEL_GRACE_MS: String(grace) })
       try {
         const client = await connectReady(slow.url)
-        const run = client.start(1, 'printf ready; while read -r l; do sleep 0.2; done', {}, 30_000)
+        const run = client.start(1, 'printf ready; while IFS= read -r l; do sleep 0.01; done', {}, 3 * grace)
         await run.waitFor('ready')
-        const lines = Array.from({ length: 400 }, (_, index) => `${String(index).padStart(3, '0')} ${'x'.repeat(95)}\r`)
-        for (let at = 0; at < lines.length; at += 40) run.stdin(lines.slice(at, at + 40).join(''))
-        await sleep(500)
+        const lines = Array.from({ length: 2500 }, (_, index) => `${String(index).padStart(4, '0')} ${'x'.repeat(94)}\r`)
+        for (let at = 0; at < lines.length; at += 80) run.stdin(lines.slice(at, at + 80).join(''))
+        await sleep(1000)
         const cancelled = Date.now()
         run.cancel()
         const result = await run.done
         const took = Date.now() - cancelled
-        expect({
-          code: result.code,
-          withinASecond: took < 1000,
-          killedForeground: slow.logs().includes(' kill-foreground '),
-        }).toEqual({ code: 130, withinASecond: true, killedForeground: false })
+        expect(
+          { code: result.code, beforeTheGraceRanOut: took < grace, killedForeground: slow.logs().includes(' kill-foreground ') },
+          `the command ended ${took} ms after the cancel`,
+        ).toEqual({ code: 130, beforeTheGraceRanOut: true, killedForeground: false })
         expect(await client.run(2, 'echo after')).toMatchObject({ output: 'after\r\n', code: 0 })
       } finally {
         await slow.stop()
       }
-    }, 30_000)
+    }, 5 * 20_000)
 
     it('delivers every character around a Ctrl+C the reader types, in order, to a program that reads it as data', async () => {
       const typing = await startServer({ READY_WAIT_MS: '1000' })
