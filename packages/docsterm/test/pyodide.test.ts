@@ -742,6 +742,16 @@ describe('pyodide backend REPL', () => {
       text: "uninstall ['six'] [('verbose', True)]\n",
       exitCode: 0,
     })
+    expect(await capture(backend, 'pip show')).toEqual({
+      text: 'ERROR: Please provide a package name or names.\n',
+      exitCode: 1,
+    })
+    for (const line of ['pip uninstall', 'pip uninstall -y']) {
+      expect([line, await capture(backend, line)]).toEqual([
+        line,
+        { text: 'ERROR: You must give at least one requirement to uninstall (see "pip help uninstall")\n', exitCode: 1 },
+      ])
+    }
     expect(await capture(backend, '%pip install -q --pre --no-deps -U a "b>=1"')).toEqual({
       text: "install ['a', 'b>=1'] [('deps', False), ('pre', True), ('verbose', False)]\n",
       exitCode: 0,

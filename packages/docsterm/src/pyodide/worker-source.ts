@@ -375,6 +375,9 @@ def _pip_list(micropip):
 
 
 def _pip_show(micropip, names):
+    if not names:
+        print('ERROR: Please provide a package name or names.', file=sys.stderr)
+        return 1
     installed = micropip.list()
     missing = [name for name in names if name not in installed]
     if missing:
@@ -386,8 +389,12 @@ def _pip_show(micropip, names):
 
 
 def _pip_uninstall(micropip, words):
+    names = [word for word in words if word not in _PIP_YES]
+    if not names:
+        print('ERROR: You must give at least one requirement to uninstall (see "pip help uninstall")', file=sys.stderr)
+        return 1
     try:
-        micropip.uninstall([word for word in words if word not in _PIP_YES], verbose=True)
+        micropip.uninstall(names, verbose=True)
     except Exception as error:
         print(f'ERROR: {str(error).strip()}', file=sys.stderr)
         return 1
