@@ -34,7 +34,7 @@ export const PEERS = [
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
 const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact', 'angular'])
 const STUB_MODULE = 'export {};'
-const MODERN_RESOLUTION_ONLY = new Set(['angular'])
+const NEEDS_PACKAGE_EXPORTS = { angular: '@angular/core' }
 const PRELOAD = { 'docsterm/angular': ['@angular/compiler'] }
 const UNCHECKED_USAGE = /\.(?:tsx|mts|cts|jsx|js|mjs|cjs)$/
 const RESOLUTIONS = {
@@ -339,13 +339,36 @@ export function typeCheckSource(entries) {
   return `${lines.join('\n')}\n`
 }
 
-export function checkedBy(mode, entries, usages) {
-  const dropped = mode === 'node10' ? entries.filter((entry) => MODERN_RESOLUTION_ONLY.has(entry.name)) : []
+export function checkedBy(mode, entries, usages, unresolved = {}) {
+  const dropped = mode === 'node10' ? entries.filter((entry) => entry.name in unresolved) : []
   return {
     entries: entries.filter((entry) => !dropped.includes(entry)),
     usages: usages.filter((name) => !dropped.some((entry) => name === `${entry.name}.ts`)),
-    dropped: dropped.map((entry) => entry.name),
+    dropped: dropped.map((entry) => ({ name: entry.name, peer: NEEDS_PACKAGE_EXPORTS[entry.name], error: unresolved[entry.name] })),
   }
+}
+
+export const droppedNote = (dropped) =>
+  dropped.length === 0
+    ? ''
+    : `, not checked: ${dropped.map(({ name, peer, error }) => `${name} (the typings of ${peer} do not resolve under node10: ${error})`).join('; ')}`
+
+async function unresolvedUnderNode10(dir, tsc, entries) {
+  const unresolved = {}
+  for (const { name } of entries) {
+    const peer = NEEDS_PACKAGE_EXPORTS[name]
+    if (!peer) continue
+    const file = `peer-${name}.ts`
+    writeFileSync(join(dir, file), `import type * as peer from '${peer}'\nexport type Peer = typeof peer\n`)
+    const config = {
+      compilerOptions: { ...RESOLUTIONS.node10, target: 'es2022', lib: ['es2022', 'dom'], types: [], strict: true, skipLibCheck: false, noEmit: true },
+      files: [file],
+    }
+    writeFileSync(join(dir, `tsconfig.peer-${name}.json`), `${JSON.stringify(config, null, 2)}\n`)
+    const result = await run(process.execPath, [tsc, '-p', `tsconfig.peer-${name}.json`], dir)
+    if (!result.ok) unresolved[name] = firstError(result.stdout + result.stderr)
+  }
+  return unresolved
 }
 
 async function checkTypes(dir, consumer, entries) {
@@ -357,8 +380,9 @@ async function checkTypes(dir, consumer, entries) {
   const ignored = ignoredUsageFiles()
   if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
   const version = usageSummary(found, usages, ignored)
+  const unresolved = await unresolvedUnderNode10(dir, tsc, entries)
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
-    const checked = checkedBy(mode, entries, usages)
+    const checked = checkedBy(mode, entries, usages, unresolved)
     const check = `check.${mode}.ts`
     writeFileSync(join(dir, check), typeCheckSource(checked.entries))
     const config = {
@@ -376,8 +400,7 @@ async function checkTypes(dir, consumer, entries) {
     writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
     const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)
     const errors = result.stdout.split('\n').filter((line) => line.includes('error TS'))
-    const skipped = checked.dropped.length > 0 ? `, not checked: ${checked.dropped.join(', ')} (needs package exports)` : ''
-    const detail = result.ok ? `${version}${skipped}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
+    const detail = result.ok ? `${version}${droppedNote(checked.dropped)}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
     record(`tsc --noEmit moduleResolution=${mode}`, consumer, result.ok, detail)
   }
 }

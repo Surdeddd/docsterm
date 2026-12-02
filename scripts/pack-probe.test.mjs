@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import {
   checkedBy,
   declarationOf,
+  droppedNote,
   entryPoints,
   footprint,
   importNote,
@@ -105,17 +106,25 @@ test('pack-probe: a passing angular import says that the compiler was loaded fir
   assert.equal(importNote('docsterm/vue', { ok: true, detail: 'stub: exports nothing yet' }), 'stub: exports nothing yet')
 })
 
-test('pack-probe: node10 resolution skips the angular entry and its usage file, the others check everything', () => {
+test('pack-probe: node10 skips an entry whose peer fails to resolve there, with the error in the note', () => {
   const entries = [{ name: 'root' }, { name: 'react' }, { name: 'angular' }]
   const usages = ['angular.ts', 'react.ts', 'shims.d.ts']
-  assert.deepEqual(checkedBy('node10', entries, usages), {
+  const unresolved = { angular: "x.d.ts(12,86): error TS2307: Cannot find module '@angular/core/primitives/di'" }
+  const checked = checkedBy('node10', entries, usages, unresolved)
+  assert.deepEqual(checked, {
     entries: [{ name: 'root' }, { name: 'react' }],
     usages: ['react.ts', 'shims.d.ts'],
-    dropped: ['angular'],
+    dropped: [{ name: 'angular', peer: '@angular/core', error: unresolved.angular }],
   })
+  assert.equal(
+    droppedNote(checked.dropped),
+    ", not checked: angular (the typings of @angular/core do not resolve under node10: x.d.ts(12,86): error TS2307: Cannot find module '@angular/core/primitives/di')",
+  )
+  assert.equal(droppedNote([]), '')
   for (const mode of ['nodenext', 'bundler']) {
-    assert.deepEqual(checkedBy(mode, entries, usages), { entries, usages, dropped: [] })
+    assert.deepEqual(checkedBy(mode, entries, usages, unresolved), { entries, usages, dropped: [] })
   }
+  assert.deepEqual(checkedBy('node10', entries, usages, {}), { entries, usages, dropped: [] })
 })
 
 test('pack-probe: the prepack script and every script it runs point at existing files', () => {
