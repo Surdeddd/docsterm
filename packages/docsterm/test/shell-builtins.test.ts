@@ -1442,6 +1442,15 @@ describe('printf', () => {
     expect(await sb.sh("printf 'a%zb'")).toEqual(failed('printf: %zb: invalid conversion specification\n', 1, 'a'))
   })
 
+  it('printf with precision 101 pads with zeros and never throws [SB-24]', async () => {
+    expect(await sb.sh("printf '%.101f\\n' 1")).toEqual(ok(`1.${'0'.repeat(101)}\n`))
+    expect(await sb.sh("printf '%.150e|%.120g\\n' 1 1")).toEqual(ok(`1.${'0'.repeat(150)}e+00|1\n`))
+    expect(await sb.sh("printf '%.*f|%*d|\\n' -1 2.5 -3 7")).toEqual(ok('2.500000|7  |\n'))
+    const range = (spec: string): string => `printf: ${spec}: Numerical result out of range\n`
+    expect(await sb.sh("printf 'a%600000000d|' 1")).toEqual(failed(range('%600000000d'), 1, 'a'))
+    expect(await sb.sh("printf '%.*f|' 600000000 1")).toEqual(failed(range('%.*f')))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))

@@ -774,6 +774,7 @@ const printfError = (state: PrintfState, message: string): void => {
   state.io.err(message)
 }
 
+const MAX_FIELD = 1_000_000
 const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|h|ll|l|L|j|z|t)?([a-zA-Z%])?/y
 
 const parseInteger = (text: string): number => {
@@ -996,8 +997,13 @@ const formatOnce = (format: string, state: PrintfState): void => {
       return value
     }
     const width = widthRaw === '*' ? starValue() : widthRaw === undefined ? undefined : Number(widthRaw)
-    const precision =
-      precisionRaw === undefined ? undefined : precisionRaw === '*' ? starValue() : Number(precisionRaw || 0)
+    const given = precisionRaw === undefined ? undefined : precisionRaw === '*' ? starValue() : Number(precisionRaw || 0)
+    const precision = given !== undefined && given < 0 ? undefined : given
+    if (Math.abs(width ?? 0) > MAX_FIELD || (precision ?? 0) > MAX_FIELD) {
+      printfError(state, `printf: ${whole}: Numerical result out of range\n`)
+      state.stop = true
+      break
+    }
     const leftFromWidth = width !== undefined && width < 0
     const text = formatConversion(
       conversion,

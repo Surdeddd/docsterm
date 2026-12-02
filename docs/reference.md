@@ -110,6 +110,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `head -c`, `tail -c` and `printf '\xHH'` work on characters, not bytes.
 - `ls missing` exits 1, as on BSD; GNU exits 2.
 - Brace expansion stops at 10 000 words and 256 nesting levels.
+- A `printf` field width or precision above 1 000 000 fails with `Numerical result out of range`. `printf` reads numbers as doubles, while GNU reads long doubles, so the last digits of `%.20f` can differ.
 - `grep -E` and `grep -P` run JavaScript regular expressions on the page's main thread with no time limit: a pattern with catastrophic backtracking freezes the tab.
 - Missing: pager `/` search, `grep -f`, the `total` line of `ls -l`.
 - The shell runs on the page's main thread: a custom command that computes synchronously for a long time blocks the page. Ctrl+C reaches commands through `ctx.signal`.
