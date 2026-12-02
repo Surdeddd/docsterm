@@ -214,6 +214,17 @@ describe('createWebSocketBackend', () => {
     })
   })
 
+  it('keeps only the last 1048576 characters of a run without a context, with a note in the host language', async () => {
+    const { socket, backend } = await connected({}, 'ru')
+    const running = backend.run('cat big.log')
+    for (const mark of ['a', 'b', 'c']) socket().emit({ type: 'output', id: 1, chunk: `${mark}${'x'.repeat(524_287)}` })
+    socket().emit({ type: 'exit', id: 1, code: 0 })
+    await expect(running).resolves.toEqual({
+      output: `вывод длиннее 1048576 символов; сохранён только его конец\nb${'x'.repeat(524_287)}c${'x'.repeat(524_287)}`,
+      exitCode: 0,
+    })
+  })
+
   it('passes a non-zero exit code through so explain can use it', async () => {
     const { socket, backend } = await connected()
     const running = backend.run('git push')

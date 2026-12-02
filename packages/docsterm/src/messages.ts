@@ -92,6 +92,7 @@ export interface Messages {
   wsReconnectFailed: string
   wsNewSession: string
   wsPtyDescription: string
+  wsOutputCut: string
   runButton: string
   runButtonLabel: string
   elementNeedsUrl: string
@@ -201,6 +202,7 @@ const en: Messages = {
   wsNewSession: 'reconnected to a new session: the working directory and variables start over',
   wsPtyDescription:
     'Commands run in a real terminal (pty) on the server: full-screen programs and input prompts work.',
+  wsOutputCut: 'the output was longer than {limit} characters; only its end is kept',
   runButton: 'run',
   runButtonLabel: 'run in the terminal: {command}',
   elementNeedsUrl: 'the websocket backend needs a url attribute',
@@ -311,6 +313,7 @@ const ru: Messages = {
   wsNewSession: 'подключён новый сеанс: рабочий каталог и переменные начинаются заново',
   wsPtyDescription:
     'Команды выполняются на сервере в настоящем терминале (pty): полноэкранные программы и запросы ввода работают.',
+  wsOutputCut: 'вывод длиннее {limit} символов; сохранён только его конец',
   runButton: 'запустить',
   runButtonLabel: 'запустить в терминале: {command}',
   elementNeedsUrl: 'бэкенду websocket нужен атрибут url',

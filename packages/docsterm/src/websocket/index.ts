@@ -90,6 +90,7 @@ const RETRY_ATTEMPTS = 5
 const RETRY_FIRST_MS = 500
 const RETRY_LAST_MS = 8_000
 const STDIN_CHUNK = 4096
+const BUFFER_LIMIT = 1_048_576
 
 type Timer = ReturnType<typeof setTimeout>
 type Interval = ReturnType<typeof setInterval>
@@ -99,6 +100,7 @@ interface PendingRun {
   readonly context?: RunContext
   pty: boolean
   buffered: string
+  cut: string
   atLineStart: boolean
   timer: Timer | undefined
   done: boolean
@@ -180,7 +182,8 @@ const closeNotice = (messages: Messages, event: unknown): string => {
 const outputOf = (run: PendingRun, notice: string): string => {
   const separated = notice && !run.atLineStart ? `\n${notice}` : notice
   if (run.context) return separated
-  return notice ? `${run.buffered}${separated}` : run.buffered.replace(/\r?\n$/, '')
+  const kept = run.cut ? `${run.cut}\n${run.buffered}` : run.buffered
+  return notice ? `${kept}${separated}` : kept.replace(/\r?\n$/, '')
 }
 
 export function createWebSocketBackend(options: WebSocketBackendOptions): Backend {
@@ -270,8 +273,15 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     if (!run) return
     arm(run)
     if (chunk.length > 0) run.atLineStart = chunk.endsWith('\n')
-    if (run.context) run.context.write(chunk)
-    else run.buffered += chunk
+    if (run.context) {
+      run.context.write(chunk)
+      return
+    }
+    run.buffered += chunk
+    if (run.buffered.length <= BUFFER_LIMIT) return
+    const start = run.buffered.length - BUFFER_LIMIT
+    run.buffered = run.buffered.slice(isHighSurrogate(run.buffered.charCodeAt(start - 1)) ? start + 1 : start)
+    run.cut = formatMessage(messagesFor().wsOutputCut, { limit: BUFFER_LIMIT })
   }
 
   const abandonedIndex = (id: number | undefined): number => {
@@ -529,6 +539,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
         context,
         pty,
         buffered: '',
+        cut: '',
         atLineStart: true,
         timer: undefined,
         done: false,
