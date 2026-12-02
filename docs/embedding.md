@@ -186,7 +186,74 @@ Project initialized.`}</code></pre>
 
 ## Solid
 
-`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+`docsterm/solid` is a component for Solid 2. Install it with its peers:
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+- **Solid 2 only.** The peers are `solid-js` and `@solidjs/web` `^2.0.0`; the component was run against 2.0.0 and 2.0.4. Solid 1.x is not supported: there is no `@solidjs/web` for it, and `onSettled`, `omit`, `merge` and `deep`, which the component uses, are missing from solid-js 1.9.20.
+- **The component body runs once.** Create the backend there or at module level. A new `backend` object remounts the terminal and wipes the session. A signal that is `undefined` until a dynamic `import()` finishes works as `backend={backend()}`: nothing mounts until it has a value, and a value that goes back to `undefined` disposes the terminal.
+- **Props are read when they change.** Write `theme={dark() ? 'dark' : 'light'}` and do not destructure `props` in a wrapper component. `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal; `welcome` is read at mount. `theme` and `pageContext` are compared by value, so a store works: after `theme={state.theme}`, `setState((draft) => { draft.theme.background = '#ffffff' })` reaches the terminal, which always receives a plain copy and never the store proxy.
+- **Callbacks.** `onReady(terminal)`, `onError(error)` (without it a failed mount goes to `console.error`) and `onEvent(event)` are read when they are called, so the newest function runs and replacing one costs the terminal nothing.
+- **Ref handle.** `ref={(handle) => …}` receives the handle as soon as the component is created. `DocsTerminalHandle` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the host `div` once it is on the page, `null` before and after). Calls made before the terminal exists, for example from the `ref` callback or while `backend` is `undefined`, wait for it in order; after the component is disposed `run()` rejects with an `AbortError`.
+- **Host attributes.** `id`, `title`, `class`, `style`, `role`, `aria-*` and `data-*` go to the host `<div>`; `class` takes Solid's string, object and array forms and `style` a string or an object. `aria-label` labels the terminal itself unless `ariaLabel` is set.
+
+### Server rendering in Solid 2
+
+Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration. `clientOnly` is not needed. A backend that must not load on the server is imported in the browser from `onSettled`, which does not run on the server:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal, onSettled } from 'solid-js'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/solid'
+
+export default function Playground() {
+  const [backend, setBackend] = createSignal<Backend>()
+  onSettled(() => {
+    void import('docsterm/javascript').then((module) => setBackend(module.createJavaScriptBackend()))
+  })
+  return <DocsTerminal backend={backend()} theme="auto" style={{ height: '320px' }} />
+}
+```
+
+- The callback of `onSettled` returns nothing or a cleanup function, so it cannot be `async`; chain `.then()` as above.
+- This page was checked in the Solid 2 full-stack template (`solidjs/templates/solid-v2/fullstack`, which uses `@solidjs/vite-plugin` with server rendering on), in a production build and in the dev server. The server HTML holds `<div id="terminal" style="height:300px" …></div>`, the page hydrates onto that element, the terminal mounts once the `import()` finishes, `run()` through the handle and a `theme` change both work, and the browser console stays empty.
+- SolidStart: when this was written, `@solidjs/start` on the `latest` tag of npm (2.2.4) listed `solid-js ^1.9.15` as its peer, so it runs Solid 1, which `docsterm/solid` does not support. Use the component in a Solid 2 app such as the template above, or use [the `<docs-terminal>` element](#the-docs-terminal-element) in a Solid 1 app.
 
 ## Preact
 

@@ -637,7 +637,75 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Solid
 
-`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+`docsterm/solid` is a component for Solid 2 (`solid-js` and `@solidjs/web` `^2.0.0`); [the embedding guide](./embedding.md#solid) has the recipes, including server rendering.
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+| Prop | Type | Notes |
+| --- | --- | --- |
+| `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value and may be a store; the terminal receives a plain copy. |
+| `welcome` | `string` | Read at mount. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
+
+| Notification | Called with | When |
+| --- | --- | --- |
+| `onReady(terminal)` | the `DocsTerminal` | The first prompt is shown. |
+| `onError(error)` | the reason | A mount fails; without it the error goes to `console.error`. |
+| `onEvent(event)` | a `DocsTerminalEvent`, see [Control API](#control-api) | Each event. |
+
+All three are read when they are called, so the newest function runs and replacing one does not touch the terminal.
+
+| Handle | Notes |
+| --- | --- |
+| `run(text)` | Returns `Promise<RunReport>`; rejects with an `AbortError` after the component is disposed. |
+| `insert(text)`, `focus()`, `clear()` | Do what the [control API](#control-api) says; ignored after the component is disposed. |
+| `element` | Read-only: the terminal's element, else the host `div` once it is on the page, `null` before and after. |
+
+Calls made before the terminal exists, for example from the `ref` callback or while `backend` is `undefined`, wait for it in order.
+
+- Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration, and `clientOnly` is not needed.
+- Do not destructure `props` in a wrapper component, and keep the backend in the component body or at module level: the body runs once, and a new `backend` object remounts the terminal.
 
 ## Preact
 

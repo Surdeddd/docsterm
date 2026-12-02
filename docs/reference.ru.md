@@ -637,7 +637,75 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Solid
 
-`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+`docsterm/solid` — компонент для Solid 2 (`solid-js` и `@solidjs/web` `^2.0.0`); рецепты, включая серверный рендеринг, есть в [руководстве по встраиванию](./embedding.ru.md#solid).
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+| Проп | Тип | Примечания |
+| --- | --- | --- |
+| `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению и могут быть store; терминал получает простую копию. |
+| `welcome` | `string` | Читается при монтировании. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Получает хэндл, когда компонент создан. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` | типы атрибутов Solid | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. |
+
+| Уведомление | Получает | Когда |
+| --- | --- | --- |
+| `onReady(terminal)` | `DocsTerminal` | Показано первое приглашение. |
+| `onError(error)` | причину | Монтирование не удалось; без него ошибка уходит в `console.error`. |
+| `onEvent(event)` | `DocsTerminalEvent`, см. [Управляющий API](#управляющий-api) | Каждое событие. |
+
+Все три читаются в момент вызова, поэтому запускается самая новая функция, а замена любой из них терминал не затрагивает.
+
+| Хэндл | Примечания |
+| --- | --- |
+| `run(text)` | Возвращает `Promise<RunReport>`; после уничтожения компонента отклоняется с `AbortError`. |
+| `insert(text)`, `focus()`, `clear()` | Делают то, что описывает [управляющий API](#управляющий-api); после уничтожения компонента игнорируются. |
+| `element` | Только для чтения: элемент терминала, а без него — хост-`div`, когда он уже на странице; до этого и после — `null`. |
+
+Вызовы до появления терминала, например из колбэка `ref` или пока `backend` равен `undefined`, ждут его по порядку.
+
+- Импорт `docsterm/solid` на сервере не трогает DOM, а рендер даёт только пустой хост-`<div>`; терминал монтируется в браузере после гидрации, `clientOnly` не нужен.
+- Не деструктурируйте `props` в обёртке и держите бэкенд в теле компонента или на уровне модуля: тело выполняется один раз, а новый объект `backend` перемонтирует терминал.
 
 ## Preact
 
