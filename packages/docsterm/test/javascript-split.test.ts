@@ -61,6 +61,7 @@ describe('split', () => {
     expect(await split('a();\n;\nb()')).toEqual(['a();', ';\nb()'])
     expect(await split(';;')).toEqual([';;'])
     expect(await split('{\n  "a": 1,\n  "b": 2\n}')).toEqual(['{\n  "a": 1,\n  "b": 2\n}'])
+    expect(await split('{}\n[1, 2].map((n) => n)')).toEqual(['{}', '[1, 2].map((n) => n)'])
     expect(await split('#!/usr/bin/env node\nconsole.log(1)\n2')).toEqual(['#!/usr/bin/env node\nconsole.log(1)', '2'])
   })
 

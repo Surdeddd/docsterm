@@ -250,6 +250,16 @@ describe('transformed code', () => {
     expect(await run('typeof inner')).toBe('undefined')
   })
 
+  it('{a:1}.a evaluates the property: any input that starts with { and does not end with ; is tried as an expression first [JS-22]', async () => {
+    const run = await repl()
+    expect(await run('{a:1}.a')).toBe(1)
+    expect(await run("{ a: 1, b: 2 }['b']")).toBe(2)
+    expect(JSON.stringify(await run('{ a: 1 } // note'))).toBe('{"a":1}')
+    expect(await run('{ x: 1 };')).toBe(1)
+    expect(await run('{ let inner = 2; inner }')).toBe(2)
+    expect(await isCompleteSource('{a:1}.a')).toBe(true)
+  })
+
   it('returns the completion value of any statement, and declarations do not replace it [review: completion values]', async () => {
     const run = await repl()
     expect(await run('if (true) { 5 }')).toBe(5)

@@ -81,12 +81,16 @@ function parseFailure(acorn: Acorn, source: string): Error | null {
   }
 }
 
-function parseProgram(acorn: Acorn, source: string): { program: Program; source: string } | { error: Error } {
+function wrapObject(acorn: Acorn, source: string): string | null {
   const trimmed = source.trim()
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    const wrapped = `(${source})`
-    if (parseFailure(acorn, wrapped) === null) return { program: acorn.parse(wrapped, OPTIONS), source: wrapped }
-  }
+  if (!trimmed.startsWith('{') || trimmed.endsWith(';')) return null
+  const wrapped = `(${source}\n)`
+  return parseFailure(acorn, wrapped) === null ? wrapped : null
+}
+
+function parseProgram(acorn: Acorn, source: string): { program: Program; source: string } | { error: Error } {
+  const wrapped = wrapObject(acorn, source)
+  if (wrapped !== null) return { program: acorn.parse(wrapped, OPTIONS), source: wrapped }
   try {
     return { program: acorn.parse(source, OPTIONS), source }
   } catch (error) {
@@ -343,12 +347,15 @@ function lineBreakBetween(source: string, comments: readonly Comment[], from: nu
 function splitWith(acorn: Acorn, text: string): string[] {
   if (text.trim() === '') return []
   const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
-  const parsed = parseProgram(acorn, source)
-  if ('error' in parsed) return [text]
-  const statements = parsed.program.body.filter((statement) => statement.type !== 'EmptyStatement')
-  if (parsed.source !== source || statements.length === 0) return [trimBlankLines(text)]
   const comments: Comment[] = []
-  acorn.parse(source, { ...OPTIONS, onComment: comments })
+  let program: Program
+  try {
+    program = acorn.parse(source, { ...OPTIONS, onComment: comments })
+  } catch {
+    return wrapObject(acorn, source) === null ? [text] : [trimBlankLines(text)]
+  }
+  const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
+  if (statements.length === 0) return [trimBlankLines(text)]
   const pieces: string[] = []
   let start = 0
   for (let index = 0; index < statements.length - 1; index += 1) {
