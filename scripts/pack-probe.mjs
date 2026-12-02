@@ -19,13 +19,14 @@ import { displayPath, renderPackageReadme } from './sync-readme.mjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
 const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
-const PEERS = [
+export const PEERS = [
   'react',
   'react-dom',
   '@anthropic-ai/sdk',
   'vue',
   'svelte',
   'solid-js',
+  '@solidjs/web',
   'preact',
   '@angular/core',
   '@angular/compiler',
@@ -35,6 +36,7 @@ const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact', 'angul
 const STUB_MODULE = 'export {};'
 const MODERN_RESOLUTION_ONLY = new Set(['angular'])
 const PRELOAD = { 'docsterm/angular': ['@angular/compiler'] }
+const UNCHECKED_USAGE = /\.(?:tsx|mts|cts|jsx|js|mjs|cjs)$/
 const RESOLUTIONS = {
   nodenext: { module: 'nodenext', moduleResolution: 'nodenext' },
   bundler: { module: 'esnext', moduleResolution: 'bundler' },
@@ -214,11 +216,36 @@ export function importVerdict({ exports, stub }) {
   return stub ? { ok: true, detail: 'stub: exports nothing yet' } : { ok: false, detail: 'no exports' }
 }
 
+export const isStub = (module, declaration) =>
+  module.trim() === STUB_MODULE && declaration.trim() === STUB_MODULE
+
+export function declarationOf(dir, name) {
+  const installed = join(dir, 'node_modules/docsterm')
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  const types = manifest.exports?.[name === 'root' ? '.' : `./${name}`]?.types
+  const file = typeof types === 'string' ? join(installed, types) : ''
+  return isFile(file) ? readFileSync(file, 'utf8') : ''
+}
+
 export function usageFiles(dir = USAGE_DIR) {
   if (!existsSync(dir)) return []
   return readdirSync(dir)
     .filter((name) => name.endsWith('.ts') && isFile(join(dir, name)))
     .sort()
+}
+
+export function ignoredUsageFiles(dir = USAGE_DIR) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => UNCHECKED_USAGE.test(name) && isFile(join(dir, name)))
+    .sort()
+}
+
+export function usageSummary(version, usages, ignored) {
+  const parts = [version]
+  if (usages.length > 0) parts.push(`usage: ${usages.join(', ')}`)
+  if (ignored.length > 0) parts.push(`ignored (not .ts): ${ignored.join(', ')}`)
+  return parts.join(', ')
 }
 
 function checkTarball(files, staged) {
@@ -259,15 +286,18 @@ export function importProgram(specifier) {
     `const specifier = ${JSON.stringify(specifier)}`,
     ...(PRELOAD[specifier] ?? []).map((name) => `await import(${JSON.stringify(name)})`),
     'const entry = await import(specifier)',
-    "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
-    `process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === ${JSON.stringify(STUB_MODULE)} }))`,
+    "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8')",
+    'process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, module: text }))',
   ].join('\n')
 }
 
+const importOutcome = ({ exports, module }, declaration) =>
+  importVerdict({ exports, stub: isStub(module, declaration) })
+
 async function checkImports(dir, consumer, entries) {
-  for (const { specifier } of entries) {
+  for (const { name, specifier } of entries) {
     const result = await run(process.execPath, ['--input-type=module', '--eval', importProgram(specifier)], dir)
-    const verdict = result.ok ? importVerdict(JSON.parse(result.stdout)) : { ok: false, detail: firstError(result.stderr) }
+    const verdict = result.ok ? importOutcome(JSON.parse(result.stdout), declarationOf(dir, name)) : { ok: false, detail: firstError(result.stderr) }
     record(`node import ${specifier}`, consumer, verdict.ok, verdict.detail)
   }
 }
@@ -319,7 +349,9 @@ async function checkTypes(dir, consumer, entries) {
   for (const name of usages) copyFileSync(join(USAGE_DIR, name), join(dir, 'usage', name))
   const tsc = join(dir, 'node_modules/typescript/bin/tsc')
   const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
-  const version = usages.length > 0 ? `${found}, usage: ${usages.join(', ')}` : found
+  const ignored = ignoredUsageFiles()
+  if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
+  const version = usageSummary(found, usages, ignored)
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
     const checked = checkedBy(mode, entries, usages)
     const check = `check.${mode}.ts`

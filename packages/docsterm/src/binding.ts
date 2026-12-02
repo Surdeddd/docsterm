@@ -1,22 +1,28 @@
 import { DocsTerminal } from './index.js'
 import type { DocsTerminalLiveOptions } from './docs-terminal.js'
-import type { Backend, DocsTerminalOptions } from './types.js'
+import type { Backend, DocsTerminalEvent, DocsTerminalOptions } from './types.js'
 
 export interface TerminalBindingCallbacks {
   onReady?(terminal: DocsTerminal): void
   onError?(error: unknown): void
+  onEvent?(event: DocsTerminalEvent): void
 }
 
 export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
 
 type ControlKind = 'result' | 'queued' | 'ready'
 
+interface Control {
+  kind: ControlKind
+  params: number
+}
+
 const CONTROLS = {
-  run: 'result',
-  insert: 'queued',
-  focus: 'ready',
-  clear: 'queued',
-} as const satisfies Partial<Record<keyof DocsTerminal, ControlKind>>
+  run: { kind: 'result', params: 1 },
+  insert: { kind: 'queued', params: 1 },
+  focus: { kind: 'ready', params: 0 },
+  clear: { kind: 'queued', params: 0 },
+} as const satisfies Partial<Record<keyof DocsTerminal, Control>>
 
 type ControlName = keyof typeof CONTROLS
 
@@ -73,17 +79,32 @@ const notMounted = () => new DOMException('DocsTerminal is not mounted', 'AbortE
 const invoke = (terminal: DocsTerminal, name: ControlName, args: unknown[]): unknown =>
   (terminal[name] as Method).apply(terminal, args)
 
+const declared = (name: ControlName, call: Method): Method => {
+  const { params } = CONTROLS[name]
+  return Object.defineProperty((...args: unknown[]) => call(...args.slice(0, params)), 'length', { value: params })
+}
+
+type LiveName = (typeof LIVE_OPTIONS)[number]
+
+type Baseline = Partial<Record<LiveName, unknown>>
+
 const valueKey = (value: unknown): unknown =>
   typeof value === 'object' && value !== null ? JSON.stringify(value) : value
 
-function changedOptions(next: TerminalBindingOptions, applied: TerminalBindingOptions): DocsTerminalLiveOptions | null {
+const baselineOf = (options: TerminalBindingOptions): Baseline =>
+  Object.fromEntries(
+    LIVE_OPTIONS.map((name) => [name, COMPARED_BY_VALUE.has(name) ? valueKey(options[name]) : options[name]]),
+  )
+
+function changedOptions(
+  next: TerminalBindingOptions,
+  keys: Baseline,
+  applied: Baseline,
+): DocsTerminalLiveOptions | null {
   const patch: Record<string, unknown> = {}
   let changed = false
   for (const name of LIVE_OPTIONS) {
-    const same = COMPARED_BY_VALUE.has(name)
-      ? valueKey(next[name]) === valueKey(applied[name])
-      : Object.is(next[name], applied[name])
-    if (same) continue
+    if (Object.is(keys[name], applied[name])) continue
     patch[name] = next[name]
     changed = true
   }
@@ -107,23 +128,51 @@ export function createTerminalBinding(
   let widget: DocsTerminal | null = null
   let mounted: Backend | undefined
   let latest = options
-  let applied = options
+  let applied: Baseline = {}
   let notifications = callbacks
+  let forwarding = callbacks.onEvent !== undefined
   const waiting: Waiting[] = []
   const whenReady = new Map<ControlName, unknown[]>()
 
+  const forward = (event: DocsTerminalEvent): void => {
+    const { onEvent: fromOptions } = latest
+    if (fromOptions) safely(() => fromOptions(event))
+    const { onEvent: fromCallbacks } = notifications
+    if (fromCallbacks) safely(() => fromCallbacks(event))
+  }
+
+  const forwarded = (source: TerminalBindingOptions): TerminalBindingOptions =>
+    forwarding ? { ...source, onEvent: forward } : source
+
   const mount = (target: HTMLElement, backend: Backend): void => {
-    const instance = new DocsTerminal({ ...latest, backend })
+    const mountOptions = forwarded(latest)
+    const baseline = baselineOf(mountOptions)
+    const instance = new DocsTerminal({ ...mountOptions, backend })
     widget = instance
     mounted = backend
-    applied = latest
-    for (const item of waiting.splice(0)) item.apply(instance)
-    instance.mount(target).then(
+    applied = baseline
+    const queued = waiting.splice(0)
+    let reached = 0
+    let settling: Promise<void>
+    try {
+      for (const item of queued) {
+        item.apply(instance)
+        reached += 1
+      }
+      settling = instance.mount(target)
+    } catch (error) {
+      teardown()
+      queued[reached]?.fail(error)
+      waiting.unshift(...queued.slice(reached + 1))
+      throw error
+    }
+    settling.then(
       () => {
         if (widget !== instance) return
         for (const [name, args] of whenReady) invoke(instance, name, args)
         whenReady.clear()
-        safely(() => notifications.onReady?.(instance))
+        const { onReady } = notifications
+        if (onReady) safely(() => onReady(instance))
       },
       (error: unknown) => {
         if (widget !== instance) return
@@ -146,11 +195,10 @@ export function createTerminalBinding(
     }
   }
 
-  const control =
-    (name: ControlName): Method =>
-    (...args) => {
+  const control = (name: ControlName): Method =>
+    declared(name, (...args) => {
       if (widget) return invoke(widget, name, args)
-      const kind: ControlKind = CONTROLS[name]
+      const { kind } = CONTROLS[name]
       if (kind === 'result') {
         return new Promise((resolve, reject) => {
           const item: Waiting = {
@@ -165,7 +213,7 @@ export function createTerminalBinding(
       if (kind === 'ready') whenReady.set(name, args)
       else waiting.push({ apply: (terminal) => invoke(terminal, name, args), fail: () => {} })
       return undefined
-    }
+    })
 
   const binding = {
     get terminal() {
@@ -182,7 +230,10 @@ export function createTerminalBinding(
     },
     update(next: TerminalBindingOptions, nextCallbacks?: TerminalBindingCallbacks): void {
       latest = next
-      if (nextCallbacks) notifications = nextCallbacks
+      if (nextCallbacks) {
+        notifications = nextCallbacks
+        if (nextCallbacks.onEvent) forwarding = true
+      }
       if (state !== 'attached' || !host) return
       if (next.backend !== mounted) {
         teardown()
@@ -190,9 +241,11 @@ export function createTerminalBinding(
         return
       }
       if (!widget) return
-      const patch = changedOptions(next, applied)
+      const nextOptions = forwarded(next)
+      const keys = baselineOf(nextOptions)
+      const patch = changedOptions(nextOptions, keys, applied)
       if (!patch) return
-      applied = next
+      applied = keys
       widget.setOptions(patch)
     },
     detach(): void {
@@ -212,7 +265,7 @@ export function createTerminalBinding(
 
 export function terminalHandle(binding: TerminalHandle): TerminalHandle {
   const methods = Object.fromEntries(
-    CONTROL_NAMES.map((name) => [name, (...args: unknown[]) => (binding[name] as Method)(...args)]),
+    CONTROL_NAMES.map((name) => [name, declared(name, (...args) => (binding[name] as Method)(...args))]),
   )
   return {
     get element() {
