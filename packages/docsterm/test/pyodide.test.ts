@@ -1249,6 +1249,23 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish when the interrupt stops a busy loop', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      'try:',
+      '    while True: pass',
+      'except KeyboardInterrupt:',
+      "    print('handler start')",
+      '    await asyncio.sleep(0.2)',
+      "    print('cleanup done')",
+    ].join('\n')
+    expect(await abortEach(code, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
 })
 
 it.runIf(JSPI_REQUIRED)('finds WebAssembly.Suspending on Node 24 and later, so the stack switching suite always runs there', () => {
