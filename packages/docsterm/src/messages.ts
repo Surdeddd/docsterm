@@ -57,6 +57,7 @@ export interface Messages {
   wasiWorkerFailed: string
   wasiTrap: string
   wasiForeignImport: string
+  wasiImportedMemory: string
   shellBuiltins: string
   shellPageCommands: string
   shellDescription: string
@@ -168,6 +169,7 @@ const en: Messages = {
   wasiWorkerFailed: 'the WebAssembly worker could not start',
   wasiTrap: 'program aborted (wasm trap: {detail})',
   wasiForeignImport: 'the module imports {name}, which a WASI preview1 host does not provide',
+  wasiImportedMemory: 'the module imports its memory ({name}); build it without --import-memory',
   shellBuiltins: 'shell builtins: {names}',
   shellPageCommands: 'page commands: {names}',
   shellDescription:
@@ -284,6 +286,7 @@ const ru: Messages = {
   wasiWorkerFailed: 'WebAssembly-воркер не смог запуститься',
   wasiTrap: 'программа аварийно завершилась (wasm trap: {detail})',
   wasiForeignImport: 'модуль импортирует {name}, а хост WASI preview1 такого не даёт',
+  wasiImportedMemory: 'модуль импортирует свою память ({name}); собери его без --import-memory',
   shellBuiltins: 'встроенные команды оболочки: {names}',
   shellPageCommands: 'команды страницы: {names}',
   shellDescription:

@@ -96,9 +96,10 @@ const download = async (url: string, messages: Messages): Promise<WebAssembly.Mo
 const WASI_MODULES = ['wasi_snapshot_preview1', 'wasi_unstable']
 
 const importProblem = (module: WebAssembly.Module, messages: Messages): string | null => {
-  const foreign = WebAssembly.Module.imports(module).find(
-    (entry) => !WASI_MODULES.includes(entry.module) || entry.kind !== 'function',
-  )
+  const imports = WebAssembly.Module.imports(module)
+  const memory = imports.find((entry) => entry.kind === 'memory')
+  if (memory) return formatMessage(messages.wasiImportedMemory, { name: `${memory.module}.${memory.name}` })
+  const foreign = imports.find((entry) => !WASI_MODULES.includes(entry.module) || entry.kind !== 'function')
   return foreign ? formatMessage(messages.wasiForeignImport, { name: `${foreign.module}.${foreign.name}` }) : null
 }
 

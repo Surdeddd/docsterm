@@ -863,6 +863,17 @@ describe('createWasiBackend module loading', () => {
     )
   })
 
+  it('names an imported memory at init', async () => {
+    const shared = wasmModule({ imports: [[WASI, 'proc_exit', TAKES_I32]], funcs: [[]], memory: 'import' })
+    const backend = createWasiBackend({ bytes: shared, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^the module imports its memory \(env\.memory\); build it without --import-memory$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^модуль импортирует свою память \(env\.memory\); собери его без --import-memory$/,
+    )
+  })
+
   it('fails at init when the module is not a WASI command', async () => {
     const reactor = wasmCommand({ imports: [], body: [], start: false })
     const backend = createWasiBackend({ bytes: reactor, program: 'lib', worker: false })
