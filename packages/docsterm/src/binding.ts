@@ -151,8 +151,22 @@ export function createTerminalBinding(
     widget = instance
     mounted = backend
     applied = baseline
-    for (const item of waiting.splice(0)) item.apply(instance)
-    instance.mount(target).then(
+    const queued = waiting.splice(0)
+    let reached = 0
+    let settling: Promise<void>
+    try {
+      for (const item of queued) {
+        item.apply(instance)
+        reached += 1
+      }
+      settling = instance.mount(target)
+    } catch (error) {
+      teardown()
+      queued[reached]?.fail(error)
+      waiting.unshift(...queued.slice(reached + 1))
+      throw error
+    }
+    settling.then(
       () => {
         if (widget !== instance) return
         for (const [name, args] of whenReady) invoke(instance, name, args)

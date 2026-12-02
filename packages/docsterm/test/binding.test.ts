@@ -533,6 +533,70 @@ describe('createTerminalBinding', () => {
     expect([onReady.mock.calls, onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [], [], []])
   })
 
+  it('disposes a widget that was never mounted when a waiting call throws, lets the error out and keeps the calls behind it', async () => {
+    const failure = new Error('insert blew up')
+    const mount = vi.spyOn(FakeWidget.prototype, 'mount')
+    const insert = vi.spyOn(FakeWidget.prototype, 'insert').mockImplementationOnce(() => {
+      throw failure
+    })
+    const binding = bind({ backend })
+    binding.clear()
+    binding.insert('boom')
+    const report = binding.run('after')
+    binding.insert('tail')
+    expect(() => binding.attach(host)).toThrow(failure)
+    expect([instances.length, widget(0).calls, mount.mock.calls.length, binding.terminal]).toEqual([
+      1,
+      [
+        ['clear', undefined],
+        ['dispose', undefined],
+      ],
+      0,
+      null,
+    ])
+    binding.update({ backend })
+    expect(instances).toHaveLength(2)
+    expect([widget(1).calls, mount.mock.calls.length, binding.terminal, insert.mock.calls]).toEqual([
+      [
+        ['run', 'after'],
+        ['insert', 'tail'],
+      ],
+      1,
+      widget(1),
+      [['boom'], ['tail']],
+    ])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake after' })
+    expect(unhandled).toEqual([])
+  })
+
+  it('rejects the caller of a waiting run whose call throws while the widget is being created', async () => {
+    const failure = new Error('run blew up')
+    vi.spyOn(FakeWidget.prototype, 'run').mockImplementationOnce(() => {
+      throw failure
+    })
+    const binding = bind({})
+    const report = binding.run('ls').then(
+      () => 'resolved',
+      (error: unknown) => error,
+    )
+    binding.attach(host)
+    expect(() => binding.update({ backend })).toThrow(failure)
+    expect(await Promise.race([report, settle().then(() => 'still waiting')])).toBe(failure)
+    expect([widget().calls, binding.terminal]).toEqual([[['dispose', undefined]], null])
+  })
+
+  it('disposes a widget whose mount() throws before it returns and lets the error out', () => {
+    const failure = new Error('mount blew up')
+    vi.spyOn(FakeWidget.prototype, 'mount').mockImplementationOnce(() => {
+      throw failure
+    })
+    const binding = bind({ backend })
+    expect(() => binding.attach(host)).toThrow(failure)
+    expect([widget(0).calls, binding.terminal]).toEqual([[['dispose', undefined]], null])
+    binding.update({ backend })
+    expect([instances.length, widget(1).calls, binding.terminal]).toEqual([2, [], widget(1)])
+  })
+
   it('reports the element of the widget once it has one, the host before that and null without a host', () => {
     vi.spyOn(FakeWidget.prototype, 'mount').mockImplementation(() => new Promise<void>(() => {}))
     const inner = document.createElement('div')
