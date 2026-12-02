@@ -35,7 +35,9 @@ export function createInspector(): Inspector {
 
   const ObjectKeys = Object.keys
   const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor
+  const ObjectGetOwnPropertyNames = Object.getOwnPropertyNames
   const ObjectGetOwnPropertySymbols = Object.getOwnPropertySymbols
+  const ObjectPrototype: object = Object.prototype
   const ObjectGetPrototypeOf = Object.getPrototypeOf
   const ObjectCreate = Object.create
   const ObjectAssign = Object.assign
@@ -93,6 +95,8 @@ export function createInspector(): Inspector {
   const KEY_PATTERN = /^[a-zA-Z_][a-zA-Z_0-9]*$/
   const INDEX_PATTERN = /^(?:0|[1-9][0-9]*)$/
   const CLASS_PATTERN = /^class[\s{]/
+  const NATIVE_PATTERN = /\{\s*\[native code\]\s*\}\s*$/
+  const ENTRY_TAGS = ['Headers', 'URLSearchParams', 'FormData']
 
   const getter = (target: object, key: PropertyKey): ((self: unknown) => unknown) | undefined => {
     const descriptor = ObjectGetOwnPropertyDescriptor(target, key)
@@ -357,29 +361,85 @@ export function createInspector(): Inspector {
     return null
   }
 
+  const isNative = (callable: unknown): callable is (...args: unknown[]) => unknown =>
+    typeof callable === 'function' && attempt(() => NATIVE_PATTERN.test(functionToString(callable)), false)
+
+  const propertyName = (key: PropertyKey, enumerable: boolean | undefined): string => {
+    if (typeof key === 'symbol') return symbolToString(key)
+    if (key === '__proto__') return "['__proto__']"
+    if (enumerable === false) return '[' + NativeString(key) + ']'
+    if (KEY_PATTERN.test(NativeString(key))) return NativeString(key)
+    return quote(NativeString(key))
+  }
+
+  const nested = (ctx: Context, value: unknown, recurseTimes: number): string => {
+    ctx.indentationLvl += 2
+    const text = formatValue(ctx, value, recurseTimes)
+    ctx.indentationLvl -= 2
+    return text
+  }
+
   const formatProperty = (ctx: Context, value: object, recurseTimes: number, key: PropertyKey, type: number): string => {
     let descriptor = ObjectGetOwnPropertyDescriptor(value, key)
     if (descriptor === undefined) descriptor = { value: (value as Bag)[key], enumerable: true }
+    const read = descriptor.get
     let text: string
     if (descriptor.value !== undefined) {
-      ctx.indentationLvl += 2
-      text = formatValue(ctx, descriptor.value, recurseTimes)
-      ctx.indentationLvl -= 2
-    } else if (descriptor.get !== undefined) {
-      text = descriptor.set !== undefined ? '[Getter/Setter]' : '[Getter]'
+      text = nested(ctx, descriptor.value, recurseTimes)
+    } else if (read !== undefined) {
+      const shown = isNative(read) ? attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null) : null
+      if (shown !== null) text = nested(ctx, shown.value, recurseTimes)
+      else text = descriptor.set !== undefined ? '[Getter/Setter]' : '[Getter]'
     } else if (descriptor.set !== undefined) {
       text = '[Setter]'
     } else {
       text = 'undefined'
     }
     if (type === ARRAY_TYPE) return text
-    let name: string
-    if (typeof key === 'symbol') name = symbolToString(key)
-    else if (key === '__proto__') name = "['__proto__']"
-    else if (descriptor.enumerable === false) name = '[' + NativeString(key) + ']'
-    else if (KEY_PATTERN.test(NativeString(key))) name = NativeString(key)
-    else name = quote(NativeString(key))
-    return name + ': ' + text
+    return propertyName(key, descriptor.enumerable) + ': ' + text
+  }
+
+  const nativeFields = (value: object, chain: readonly object[], keys: readonly PropertyKey[]): Array<[string, unknown]> => {
+    const fields: Array<[string, unknown]> = []
+    const seen: string[] = []
+    for (let index = 0; index < chain.length && chain[index] !== ObjectPrototype; index += 1) {
+      const owner = chain[index] as object
+      const names = attempt(() => ObjectGetOwnPropertyNames(owner), [] as string[])
+      for (let position = 0; position < names.length; position += 1) {
+        const name = names[position] as string
+        if (name === 'constructor' || includes(seen, name) || includes(keys, name)) continue
+        seen.push(name)
+        const read = attempt(() => ObjectGetOwnPropertyDescriptor(owner, name), undefined)?.get
+        if (!isNative(read)) continue
+        const shown = attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null)
+        if (shown !== null) fields.push([name, shown.value])
+      }
+    }
+    return fields
+  }
+
+  const entryPairs = (value: object, tag: string): Array<[unknown, unknown]> | null => {
+    if (!includes(ENTRY_TAGS, tag)) return null
+    return attempt(() => {
+      const iterator = ReflectApply((value as Bag).entries as () => Iterator<unknown>, value, []) as Iterator<unknown>
+      const pairs: Array<[unknown, unknown]> = []
+      for (let step = iterator.next(); !step.done; step = iterator.next()) {
+        const pair = step.value as [unknown, unknown]
+        pairs.push([pair[0], pair[1]])
+      }
+      return pairs
+    }, null)
+  }
+
+  const formatPairs = (ctx: Context, pairs: ReadonlyArray<[unknown, unknown]>, recurseTimes: number): string[] => {
+    const limit = MathMin(MathMax(0, ctx.maxArrayLength), pairs.length)
+    const output: string[] = []
+    for (let index = 0; index < limit; index += 1) {
+      const pair = pairs[index] as [unknown, unknown]
+      output.push(nested(ctx, pair[0], recurseTimes) + ' => ' + nested(ctx, pair[1], recurseTimes))
+    }
+    if (pairs.length > limit) output.push(remainingText(pairs.length - limit))
+    return output
   }
 
   const formatSparseArray = (ctx: Context, value: unknown[], recurseTimes: number, limit: number, output: string[], start: number): string[] => {
@@ -655,8 +715,20 @@ export function createInspector(): Inspector {
           if (type === 'String') keys = nonIndexKeys(value, textLength)
           if (keys.length === 0) return base
         } else {
-          if (keys.length === 0) return prefixFor(constructor, label, 'Object') + '{}'
-          braces[0] = prefixFor(constructor, label, 'Object') + '{'
+          const prefix = prefixFor(constructor, label, 'Object')
+          const pairs = entryPairs(value, label)
+          const fields = pairs === null ? nativeFields(value, chain, keys) : []
+          if (keys.length === 0 && fields.length === 0 && (pairs === null || pairs.length === 0)) return prefix + '{}'
+          braces[0] = prefix + '{'
+          formatter = (depth) => {
+            if (pairs !== null) return formatPairs(ctx, pairs, depth)
+            const output: string[] = []
+            for (let index = 0; index < fields.length; index += 1) {
+              const field = fields[index] as [string, unknown]
+              output.push(propertyName(field[0], true) + ': ' + nested(ctx, field[1], depth))
+            }
+            return output
+          }
         }
       }
     }

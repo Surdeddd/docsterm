@@ -228,6 +228,43 @@ describe('inspect: built-in objects', () => {
     expect(inspect(value)).toBe(expected)
   })
 
+  it('Response, URL and Headers show their fields: native getters are read, entries of Headers, URLSearchParams and FormData listed [JS-7]', () => {
+    const state = new WeakMap<object, { status: number; headers: Headers }>()
+    const native = (read: (self: object) => unknown) => new Proxy(function () {}, { apply: (_target, self: object) => read(self) })
+    class FakeResponse {
+      constructor(status: number) {
+        state.set(this, { status, headers: new Headers({ 'content-type': 'text/plain' }) })
+      }
+    }
+    const field = (read: (self: { status: number; headers: Headers }) => unknown) =>
+      native((self) => {
+        const fields = state.get(self)
+        if (fields === undefined) throw new TypeError('Illegal invocation')
+        return read(fields)
+      })
+    Object.defineProperties(FakeResponse.prototype, {
+      status: { get: field((fields) => fields.status), configurable: true },
+      ok: { get: field((fields) => fields.status < 300), configurable: true },
+      headers: { get: field((fields) => fields.headers), configurable: true },
+      broken: { get: native(() => { throw new Error('nope') }), configurable: true },
+      derived: { get: () => 'user getter, never called', configurable: true },
+    })
+    const headers = "headers: Headers { 'content-type' => 'text/plain' }"
+    expect(inspect(new FakeResponse(201))).toBe(`FakeResponse {\n  status: 201,\n  ok: true,\n  ${headers}\n}`)
+    expect(inspect(new FakeResponse(201), { breakLength: 120 })).toBe(`FakeResponse { status: 201, ok: true, ${headers} }`)
+    expect(inspect(Object.create(FakeResponse.prototype))).toBe('FakeResponse {}')
+    const event = Object.defineProperty(new FakeResponse(404), 'isTrusted', { get: native(() => false), enumerable: true })
+    expect(inspect(event, { breakLength: 120 })).toBe(`FakeResponse { status: 404, ok: false, ${headers}, isTrusted: false }`)
+    expect(inspect({ deep: { deeper: { response: new FakeResponse(200) } } })).toBe('{ deep: { deeper: { response: [FakeResponse] } } }')
+    const form = new FormData()
+    form.append('name', 'ada')
+    expect([new URLSearchParams('a=1&b=2'), form, new Headers()].map((value) => inspect(value))).toEqual([
+      "URLSearchParams { 'a' => '1', 'b' => '2' }",
+      "FormData { 'name' => 'ada' }",
+      'Headers {}',
+    ])
+  })
+
   it('prints an error as its name and message, in brackets when nested', () => {
     expect(inspect(new Error('boom'))).toBe('Error: boom')
     expect(inspect({ e: new TypeError('bad') })).toBe('{ e: [TypeError: bad] }')
