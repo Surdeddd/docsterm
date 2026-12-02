@@ -66,6 +66,8 @@ describe('split', () => {
     expect(await split('#!/usr/bin/env node\nconsole.log(1)\nfoo(')).toEqual(['#!/usr/bin/env node\nconsole.log(1)', 'foo('])
     expect(await split('a();\n;\nb(')).toEqual(['a();', ';\nb('])
     expect(await split('a()\nb()\n/* note')).toEqual(['a()', 'b()\n/* note'])
+    expect(await split('a() // note\nfoo(')).toEqual(['a() // note', 'foo('])
+    expect(await split('a() /* c */\nfoo(')).toEqual(['a() /* c */', 'foo('])
   })
 
   it('keeps an unfinished tail with the statements that share its line, or that it continues', async () => {
