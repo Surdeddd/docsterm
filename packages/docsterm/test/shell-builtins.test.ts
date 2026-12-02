@@ -1545,6 +1545,18 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh('grep -A0 a m.txt')).toEqual(ok('a\na\n--\na\n--\na\n'))
     expect(await sb.sh('grep a m.txt')).toEqual(ok('a\na\na\na\n'))
   })
+
+  it('stacked ERE quantifiers are greedy and valid [SB-12]', async () => {
+    const stdin = 'aaa\n'
+    expect(await sb.sh("grep -oE 'a+?'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -oE 'a{1}{2}'", { stdin })).toEqual(ok('aa\n'))
+    expect(await sb.sh("grep -oE 'a+*'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -oE 'a??'", { stdin })).toEqual(ok('a\na\na\n'))
+    expect(await sb.sh("grep -o 'a**'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -o 'a\\{1\\}\\{2\\}'", { stdin })).toEqual(ok('aa\n'))
+    expect(await sb.sh("grep -oE '(ab)+?'", { stdin: 'ababx\n' })).toEqual(ok('abab\n'))
+    expect(await sb.sh("grep -cE 'a**' regions.csv")).toEqual(ok('4\n'))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {

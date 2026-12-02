@@ -260,7 +260,30 @@ const endsBasic = (pattern: string, index: number): boolean =>
 const translateRegex = (pattern: string, extended: boolean): Translation => {
   let out = ''
   let start = true
+  let atom = 0
+  let quantified = false
+  const groups: number[] = []
   const warnings: string[] = []
+  const emit = (text: string): void => {
+    atom = out.length
+    out += text
+    quantified = false
+  }
+  const quantify = (text: string): void => {
+    if (quantified) out = `${out.slice(0, atom)}(?:${out.slice(atom)})`
+    out += text
+    quantified = true
+  }
+  const special = (char: string): void => {
+    if (char === '(') groups.push(out.length)
+    if (char === ')') atom = groups.pop() ?? atom
+    if (char === '+' || char === '?' || char === '*') {
+      quantify(char)
+      return
+    }
+    out += char
+    quantified = false
+  }
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string
     const atStart = start
@@ -270,33 +293,33 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
       if (close === -1) return { error: UNMATCHED_BRACKET }
       const body = pattern.slice(index + 1, close)
       if (confusingClass(body)) return { error: CLASS_SYNTAX }
-      out += translateBracket(body, '^')
+      emit(translateBracket(body, '^'))
       index = close
       continue
     }
     if (atStart && (char === '*' || (extended && (char === '+' || char === '?')))) {
       if (extended) warnings.push(`${char} at start of expression`)
-      else out += '\\*'
+      else emit('\\*')
       start = extended
       continue
     }
     if (atStart && char === '^' && (extended || !out.endsWith('^'))) {
-      out += char
+      emit(char)
       start = true
       continue
     }
     if (extended && (char === '(' || char === '|')) {
-      out += char
+      special(char)
       start = true
       continue
     }
     if (extended ? char === '{' : char === '\\' && pattern[index + 1] === '{') {
       const interval = readInterval(pattern, index + (extended ? 1 : 2), extended ? '}' : '\\}')
       if (interval) {
-        out += interval.text
+        quantify(interval.text)
         index = interval.end
       } else {
-        out += extended ? '\\{' : '{'
+        emit(extended ? '\\{' : '{')
         if (!extended) index += 1
       }
       continue
@@ -304,18 +327,21 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
     if (char === '\\' && index + 1 < pattern.length) {
       index += 1
       const next = pattern[index] as string
-      if (!extended && atStart && (next === '+' || next === '?')) out += `\\${next}`
-      else if (!extended && BRE_SPECIAL.includes(next)) out += next === '}' ? '\\}' : next
-      else if (Object.hasOwn(GNU_ESCAPES, next)) out += GNU_ESCAPES[next]
-      else if (JS_ESCAPES.includes(next)) out += `\\${next}`
-      else out += escapeRegExp(next)
+      if (!extended && atStart && (next === '+' || next === '?')) emit(`\\${next}`)
+      else if (!extended && BRE_SPECIAL.includes(next)) {
+        if (next === '}') emit('\\}')
+        else special(next)
+      } else if (Object.hasOwn(GNU_ESCAPES, next)) emit(GNU_ESCAPES[next] as string)
+      else if (JS_ESCAPES.includes(next)) emit(`\\${next}`)
+      else emit(escapeRegExp(next))
       start = !extended && (next === '(' || next === '|')
       continue
     }
-    if (!extended && BRE_SPECIAL.includes(char)) out += `\\${char}`
-    else if (char === ']' || char === '}') out += `\\${char}`
-    else if (!extended && (char === '^' || (char === '$' && !endsBasic(pattern, index)))) out += `\\${char}`
-    else out += char
+    if (!extended && BRE_SPECIAL.includes(char)) emit(`\\${char}`)
+    else if (char === ']' || char === '}') emit(`\\${char}`)
+    else if (!extended && (char === '^' || (char === '$' && !endsBasic(pattern, index)))) emit(`\\${char}`)
+    else if ('*+?)'.includes(char)) special(char)
+    else emit(char)
   }
   return { source: out, warnings }
 }
