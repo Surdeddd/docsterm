@@ -516,7 +516,7 @@ const golden: Array<[string, Step[]]> = [
   [
     'the working directory falls back when it is removed',
     [
-      ['cd src; rm -r /project/src', 'docsterm: the working directory was removed; now in /project\n'],
+      ['cd src; rm -r /project/src', 'docsterm: the working directory no longer exists; now in /project\n'],
       ['pwd; echo $PWD', '/project\n/project\n'],
     ],
   ],
@@ -554,7 +554,7 @@ describe('shell language golden table', () => {
 })
 
 describe('a removed working directory', () => {
-  const MOVED = 'docsterm: the working directory was removed; now in /project\n'
+  const MOVED = 'docsterm: the working directory no longer exists; now in /project\n'
   const rows: Array<[string, Step[]]> = [
     [
       'rm -r of the directory itself, after the command output',
@@ -589,6 +589,14 @@ describe('a removed working directory', () => {
       'a page command that moves to an existing directory',
       [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
     ],
+    [
+      'a page command that moves to a missing path [P-3]',
+      [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
+    ],
+    [
+      'a page command that moves to a file [P-3]',
+      [['goto /project/README.md; pwd', `${MOVED}/project\n`]],
+    ],
   ]
 
   it.each(rows)('%s', async (_name, steps) => {
@@ -610,7 +618,7 @@ describe('a removed working directory', () => {
   it('says so in the run locale', async () => {
     const shell = createDemoShell()
     expect((await runLine(shell, 'cd src; rm -r ../src', 'ru')).screen).toBe(
-      'docsterm: рабочий каталог удалён; теперь в /project\n',
+      'docsterm: рабочего каталога больше нет; теперь в /project\n',
     )
   })
 })

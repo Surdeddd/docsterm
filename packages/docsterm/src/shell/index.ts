@@ -774,7 +774,7 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
     }
   } finally {
     if (relocate(state, rt.fs)) {
-      complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdRemoved, { path: state.cwd }))
+      complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdGone, { path: state.cwd }))
     }
   }
   if (!rt.stopped()) state.status = pipeline.negated ? Number(status === 0) : status
