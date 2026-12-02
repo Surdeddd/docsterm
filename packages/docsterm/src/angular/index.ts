@@ -8,10 +8,10 @@ import {
   NgZone,
   Output,
   ViewEncapsulation,
-  type OnChanges,
+  type DoCheck,
   type OnDestroy,
 } from '@angular/core'
-import { createTerminalBinding, OPTION_NAMES, type TerminalBindingOptions, type TerminalHandle } from '../binding.js'
+import { createTerminalBinding, OPTION_NAMES, type TerminalBindingOptions } from '../binding.js'
 import type { DocsTerminal } from '../index.js'
 import type {
   AIProvider,
@@ -23,7 +23,13 @@ import type {
   ThemePreference,
 } from '../types.js'
 
-export type DocsTerminalHandle = TerminalHandle
+export interface DocsTerminalHandle {
+  readonly element: HTMLElement | null
+  run(text: string): Promise<RunReport>
+  insert(text: string): void
+  focus(): void
+  clear(): void
+}
 
 type InputName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
 
@@ -35,7 +41,7 @@ const INPUT_NAMES = OPTION_NAMES.filter((name): name is InputName => name !== 'o
   styles: 'docsterm-terminal { display: block; }',
   encapsulation: ViewEncapsulation.None,
 })
-export class DocsTerminalComponent implements DocsTerminalHandle, OnChanges, OnDestroy {
+export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDestroy {
   @Input() backend?: Backend
   @Input() ai?: AIProvider
   @Input() locale?: Locale
@@ -53,11 +59,11 @@ export class DocsTerminalComponent implements DocsTerminalHandle, OnChanges, OnD
 
   private readonly zone = inject(NgZone)
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement
-  private readonly onEvent = (event: DocsTerminalEvent) => this.zone.run(() => this.terminalEvent.emit(event))
   private readonly binding = createTerminalBinding(
     {},
     {
       onReady: (terminal) => this.zone.run(() => this.terminalReady.emit(terminal)),
+      onEvent: (event) => this.zone.run(() => this.terminalEvent.emit(event)),
       onError: (error) => {
         if (this.terminalError.observed) this.zone.run(() => this.terminalError.emit(error))
         else console.error(error)
@@ -97,7 +103,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, OnChanges, OnD
     this.zone.runOutsideAngular(() => this.binding.clear())
   }
 
-  ngOnChanges(): void {
+  ngDoCheck(): void {
     if (this.labels) this.sync()
   }
 
@@ -112,7 +118,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, OnChanges, OnD
   }
 
   private options(): TerminalBindingOptions {
-    const options: Record<string, unknown> = { onEvent: this.onEvent }
+    const options: Record<string, unknown> = {}
     for (const name of INPUT_NAMES) {
       if (this[name] !== undefined) options[name] = this[name]
     }

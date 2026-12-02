@@ -13,7 +13,7 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing'
 import { BrowserTestingModule, platformBrowserTesting } from '@angular/platform-browser/testing'
 import * as xterm from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { CONTROL_NAMES, OPTION_NAMES } from '../src/binding.js'
+import { CONTROL_NAMES, OPTION_NAMES, type TerminalHandle } from '../src/binding.js'
 import { DocsTerminal as RealDocsTerminal } from '../src/docs-terminal.js'
 import { createMockBackend } from '../src/mock/index.js'
 import type { AIProvider, Backend, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../src/types.js'
@@ -357,7 +357,7 @@ describe('DocsTerminalComponent', () => {
     expect(first?.calls).toEqual([['dispose', undefined]])
   })
 
-  it('passes the event output to the widget as onEvent and emits each event once', async () => {
+  it('hands the widget one forwarding function for events and emits each event once', async () => {
     const view = mount(undefined, { backend })
     const onEvent = instances[0]?.options.onEvent
     expect(onEvent).toBeTypeOf('function')
@@ -368,7 +368,30 @@ describe('DocsTerminalComponent', () => {
       { type: 'command', command: 'ls', source: 'typed', exitCode: 0, durationMs: 5 },
     ])
     view.render({ theme: 'dark' })
-    expect(instances[0]?.calls).toStrictEqual([['setOptions', { theme: 'dark' }]])
+    view.render({ theme: 'light' })
+    expect(instances[0]?.calls).toStrictEqual([
+      ['setOptions', { theme: 'dark' }],
+      ['setOptions', { theme: 'light' }],
+    ])
+    expect(instances[0]?.options.onEvent).toBe(onEvent)
+  })
+
+  it('sends a theme or a page context changed in place, once, and ignores a copy equal by value', () => {
+    const theme = { background: '#000000' }
+    const pageContext = { title: 'Install' }
+    const view = mount(undefined, { backend, theme, pageContext })
+    theme.background = '#ffffff'
+    view.render()
+    expect(instances[0]?.calls).toStrictEqual([['setOptions', { theme: { background: '#ffffff' } }]])
+    view.render()
+    pageContext.title = 'Configure'
+    view.render()
+    expect(instances[0]?.calls).toStrictEqual([
+      ['setOptions', { theme: { background: '#ffffff' } }],
+      ['setOptions', { pageContext: { title: 'Configure' } }],
+    ])
+    view.render({ theme: { background: '#ffffff' }, pageContext: { title: 'Configure' } })
+    expect(instances[0]?.calls).toHaveLength(2)
   })
 
   it('has one input for every option but onEvent, and one output for each notification', () => {
@@ -443,13 +466,11 @@ describe('DocsTerminalComponent handle', () => {
   it('has a public method for every name of the core handle', () => {
     for (const name of CONTROL_NAMES) expect(DocsTerminalComponent.prototype[name]).toBeTypeOf('function')
     expectTypeOf<DocsTerminalComponent>().toExtend<DocsTerminalHandle>()
-    expectTypeOf<DocsTerminalHandle>().toEqualTypeOf<{
-      readonly element: HTMLElement | null
-      run(text: string): Promise<RunReport>
-      insert(text: string): void
-      focus(): void
-      clear(): void
-    }>()
+    expectTypeOf<DocsTerminalHandle>().toEqualTypeOf<TerminalHandle>()
+    expectTypeOf<Pick<DocsTerminalComponent, 'run' | 'insert' | 'focus' | 'clear'>>().toEqualTypeOf<
+      Omit<TerminalHandle, 'element'>
+    >()
+    expectTypeOf<DocsTerminalComponent['element']>().toEqualTypeOf<TerminalHandle['element']>()
   })
 
   it('is reachable through a template reference variable', async () => {
@@ -609,7 +630,7 @@ describe('DocsTerminalComponent before the first render', () => {
     const fixture = TestBed.createComponent(DocsTerminalComponent)
     const read = vi.spyOn(fixture.nativeElement as HTMLElement, 'getAttribute')
     fixture.componentInstance.backend = backend
-    fixture.componentInstance.ngOnChanges()
+    fixture.componentInstance.ngDoCheck()
     expect(read).not.toHaveBeenCalled()
     expect(instances).toHaveLength(0)
   })
