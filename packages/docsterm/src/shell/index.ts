@@ -174,12 +174,13 @@ const changeDirectory = (state: ShellState, path: string): void => {
   state.cwd = target
 }
 
-const relocate = (state: ShellState, fs: ShellFileSystem): void => {
-  if (fs.isDir(state.cwd)) return
+const relocate = (state: ShellState, fs: ShellFileSystem): boolean => {
+  if (fs.isDir(state.cwd)) return false
   let cwd = state.cwd
   while (!fs.isDir(cwd)) cwd = dirnameOf(cwd)
   state.cwd = cwd
   state.env.PWD = cwd
+  return true
 }
 
 const readFailure = (fs: ShellFileSystem, path: string): string => {
@@ -772,7 +773,9 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
       stdin = pipe?.text() ?? ''
     }
   } finally {
-    relocate(state, rt.fs)
+    if (relocate(state, rt.fs)) {
+      complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdRemoved, { path: state.cwd }))
+    }
   }
   if (!rt.stopped()) state.status = pipeline.negated ? Number(status === 0) : status
 }

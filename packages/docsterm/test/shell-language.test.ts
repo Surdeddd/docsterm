@@ -516,7 +516,7 @@ const golden: Array<[string, Step[]]> = [
   [
     'the working directory falls back when it is removed',
     [
-      ['cd src; rm -r /project/src', ''],
+      ['cd src; rm -r /project/src', 'docsterm: the working directory was removed; now in /project\n'],
       ['pwd; echo $PWD', '/project\n/project\n'],
     ],
   ],
@@ -550,6 +550,68 @@ describe('shell language golden table', () => {
       const result = await runLine(shell, line)
       expect({ line, screen: result.screen, exitCode: result.exitCode }).toEqual({ line, screen, exitCode })
     }
+  })
+})
+
+describe('a removed working directory', () => {
+  const MOVED = 'docsterm: the working directory was removed; now in /project\n'
+  const rows: Array<[string, Step[]]> = [
+    [
+      'rm -r of the directory itself, after the command output',
+      [
+        ['mkdir d; cd d; echo before; rm -r ../d; echo after', `before\n${MOVED}after\n`],
+        ['pwd; echo $PWD', '/project\n/project\n'],
+      ],
+    ],
+    [
+      'rm -r of an ancestor',
+      [
+        ['mkdir -p a/b; cd a/b; rm -r /project/a', MOVED],
+        ['pwd', '/project\n'],
+      ],
+    ],
+    [
+      'mv of the directory itself',
+      [
+        ['mkdir d; cd d; mv ../d ../e', MOVED],
+        ['pwd; ls -d e', '/project\ne\n'],
+      ],
+    ],
+    [
+      'removal inside a pipeline',
+      [['mkdir p; cd p; rm -r ../p | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'relative operands and redirects land in the directory the shell moved to',
+      [['mkdir q; cd q; rm -r ../q; touch x; echo y > f; ls f x; cat f', `${MOVED}f  x\ny\n`]],
+    ],
+    [
+      'a page command that moves to an existing directory',
+      [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
+    ],
+  ]
+
+  it.each(rows)('%s', async (_name, steps) => {
+    const shell = createDemoShell({
+      commands: {
+        ...pageCommands,
+        goto: (ctx) => {
+          ctx.setCwd(ctx.argv[1] ?? '/')
+          return ''
+        },
+      },
+    })
+    for (const [line, screen, exitCode = 0] of steps) {
+      const result = await runLine(shell, line)
+      expect({ line, screen: result.screen, exitCode: result.exitCode }).toEqual({ line, screen, exitCode })
+    }
+  })
+
+  it('says so in the run locale', async () => {
+    const shell = createDemoShell()
+    expect((await runLine(shell, 'cd src; rm -r ../src', 'ru')).screen).toBe(
+      'docsterm: рабочий каталог удалён; теперь в /project\n',
+    )
   })
 })
 

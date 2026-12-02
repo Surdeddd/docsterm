@@ -87,6 +87,7 @@ export interface Messages {
   shellSyntaxTime: string
   shellBraceLimit: string
   shellNeedsTerminal: string
+  shellCwdRemoved: string
   shellPerlEscape: string
   shellPerlKeepInGroup: string
   wsServerSilent: string
@@ -197,6 +198,7 @@ const en: Messages = {
   shellSyntaxTime: 'command timing ({token})',
   shellBraceLimit: 'brace expansion: too many words',
   shellNeedsTerminal: '{name}: needs an interactive terminal',
+  shellCwdRemoved: 'the working directory was removed; now in {path}',
   shellPerlEscape: 'unsupported Perl escape: {escape}',
   shellPerlKeepInGroup: '\\K inside a group is not supported',
   wsServerSilent: 'the server stopped answering, connection dropped',
@@ -309,6 +311,7 @@ const ru: Messages = {
   shellSyntaxTime: 'замер времени команд ({token})',
   shellBraceLimit: 'раскрытие фигурных скобок: слишком много слов',
   shellNeedsTerminal: '{name}: нужен интерактивный терминал',
+  shellCwdRemoved: 'рабочий каталог удалён; теперь в {path}',
   shellPerlEscape: 'экранирование Perl не поддерживается: {escape}',
   shellPerlKeepInGroup: '\\K внутри группы не поддерживается',
   wsServerSilent: 'сервер перестал отвечать, соединение разорвано',
