@@ -230,6 +230,26 @@ describe('Python blocks through a terminal session', () => {
     expect(await inspect("'wrong' in globals()")).toBe('False')
   }, RUN_TIMEOUT)
 
+  it('reports the error of a long block that does not parse on its first line once and runs none of it', async () => {
+    const lines = Array.from({ length: 1000 }, (_, index) => `long${index} = ${index}`)
+    lines[0] = 'long0 = = 0'
+    const ran = commands()
+    const report = await session.run(lines.join('\n'))
+    await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt')
+    const error = ['  File "<python-input-N>", line 1', '    long0 = = 0', '            ^', 'SyntaxError: invalid syntax']
+    expect({ ...report, output: report.output.replace(/<python-input-\d+>/g, '<python-input-N>') }).toEqual({
+      exitCode: 1,
+      output: `${error.join('\n')}\n`,
+    })
+    expect(commands() - ran).toBe(1)
+    expect(screen().slice(-6).map((row) => row.replace(/<python-input-\d+>/g, '<python-input-N>'))).toEqual([
+      '... long999 = 999',
+      ...error,
+      '>>> ',
+    ])
+    expect(await inspect("print(sorted(name for name in globals() if name.startswith('long')))")).toBe('[]')
+  }, RUN_TIMEOUT)
+
   it('runs every finished statement of each prefix of a program once and continues an unfinished last one', async () => {
     const outcomes: unknown[] = []
     const expected: unknown[] = []

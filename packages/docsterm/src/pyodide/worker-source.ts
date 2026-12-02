@@ -8,6 +8,7 @@ import codeop
 import contextvars
 import functools
 import inspect
+import io
 import json
 import linecache
 import math
@@ -17,6 +18,7 @@ import shlex
 import signal
 import sys
 import time
+import tokenize
 import traceback
 import warnings
 
@@ -170,21 +172,47 @@ def _unfinished(lines):
         return False
 
 
-def _units(lines):
-    try:
-        return _spans('\n'.join(lines))
-    except SyntaxError:
-        pass
+def _pip_lines(lines):
+    found = []
+    first = 0
+    for index, line in enumerate(lines):
+        if not line[:1].isspace() and _pip_words(line) is not None and not _unfinished(lines[first:index]):
+            found.append(index)
+            first = index + 1
+    return found
+
+
+def _units(lines, pips):
     units = []
     first = 0
-    for index, line in enumerate([*lines, None]):
-        if line is not None and (line[:1].isspace() or _pip_words(line) is None or _unfinished(lines[first:index])):
-            continue
+    for index in [*pips, len(lines)]:
         units += [(first + start, first + end) for start, end in _spans('\n'.join(lines[first:index]))]
-        if line is not None:
-            units.append((index, index))
+        units.append((index, index))
         first = index + 1
-    return units
+    return units[:-1]
+
+
+def _starts(lines):
+    found = []
+    depth = 0
+    fresh = True
+    previous = None
+    try:
+        for token in tokenize.generate_tokens(io.StringIO('\n'.join(lines)).readline):
+            if token.type == tokenize.INDENT:
+                depth += 1
+            elif token.type == tokenize.DEDENT:
+                depth -= 1
+            elif token.type == tokenize.NEWLINE:
+                fresh = True
+            elif fresh and token.type not in (tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
+                if depth == 0 and previous != '@' and token.string not in ('elif', 'else', 'except', 'finally'):
+                    found.append(token.start[0] - 1)
+                fresh = False
+                previous = token.string
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return found
 
 
 def _trimmed(lines):
@@ -198,31 +226,39 @@ def _dedented(text):
     return [line[len(margin):] if line.startswith(margin) else '' for line in lines]
 
 
-def _parses(lines):
+def _segmented(lines):
+    pips = _pip_lines(lines)
     try:
-        _units(lines)
+        return _units(lines, pips)
     except Exception:
-        return False
-    return True
-
-
-def _open_tail(lines):
-    for index in range(len(lines) - 1, -1, -1):
-        line = lines[index]
-        if line.strip() and not line[:1].isspace() and _unfinished(lines[index:]) and _parses(lines[:index]):
-            return index
+        pass
+    first = pips[-1] + 1 if pips else 0
+    rest = lines[first:]
+    if not _unfinished(rest):
+        return None
+    try:
+        head = _units(lines[:first], pips)
+    except Exception:
+        return None
+    for start in reversed(_starts(rest)):
+        if not _unfinished(rest[start:]):
+            continue
+        try:
+            body = _spans('\n'.join(rest[:start]))
+        except Exception:
+            continue
+        return [*head, *[(first + top, first + end) for top, end in body], (first + start, first + start)]
     return None
 
 
 def split(text):
     lines = _dedented(text)
     try:
-        units = _units(lines)
+        units = _spans('\n'.join(lines))
     except Exception:
-        tail = _open_tail(lines)
-        if tail is None:
+        units = _segmented(lines)
+        if units is None:
             return json.dumps([_trimmed(lines)])
-        units = [*_units(lines[:tail]), (tail, tail)]
     ends = []
     for start, end in units:
         if ends and start <= ends[-1]:

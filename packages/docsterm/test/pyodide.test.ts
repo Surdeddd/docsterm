@@ -11,6 +11,7 @@ import {
   type PyodideWorker,
 } from '../src/pyodide/index.js'
 import type { BackendHost, Locale, SimpleBackend } from '../src/types.js'
+import { excess } from './timing.js'
 
 const INDEX_URL = new URL('../node_modules/pyodide/', import.meta.url).href
 const CDN = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/'
@@ -509,6 +510,28 @@ describe('pyodide backend REPL', () => {
       expect([text, await backend.split?.(text)]).toEqual([text, pieces])
     }
   }, RUN_TIMEOUT)
+
+  it('splits a long block that does not parse or ends unfinished about as fast as a valid block of the same size', async () => {
+    const size = 400
+    const assignments = Array.from({ length: size }, (_, index) => `v${index} = ${index}`)
+    const rows = Array.from({ length: size }, (_, index) => `${index},`)
+    const valid = assignments.join('\n')
+    const blocks: Array<[string, string, string[]]> = [
+      ['wrong first line', valid.replace('v0 = 0', 'v0 = = 0'), [valid.replace('v0 = 0', 'v0 = = 0')]],
+      ['open bracket', ['a = 1', 'data = [', ...rows].join('\n'), ['a = 1', ['data = [', ...rows].join('\n')]],
+      ['unfinished last', [...assignments, 'for i in range(2):'].join('\n'), [...assignments, 'for i in range(2):']],
+    ]
+    for (const [name, text, pieces] of blocks) {
+      expect([name, await backend.split?.(text)]).toEqual([name, pieces])
+      const ratio = await excess(
+        async () => backend.split?.(text),
+        async () => backend.split?.(valid),
+        10,
+        20,
+      )
+      expect(ratio, name).toBeLessThan(1)
+    }
+  }, 120_000)
 
   it('keeps pip commands as pieces of their own', async () => {
     expect(await backend.split?.('pip install six\nimport sys\n%pip install -q attrs\nsys.version_info > (3,)')).toEqual([
