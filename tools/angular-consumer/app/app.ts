@@ -1,5 +1,6 @@
 import { Component, signal, viewChild, type EnvironmentProviders } from '@angular/core'
 import { bootstrapApplication } from '@angular/platform-browser'
+import type { DocsTerminalEvent } from 'docsterm'
 import { DocsTerminalComponent } from 'docsterm/angular'
 import { createMockBackend } from 'docsterm/mock'
 
@@ -18,7 +19,7 @@ import { createMockBackend } from 'docsterm/mock'
       [fontSize]="13"
       (terminalReady)="status.set('ready')"
       (terminalError)="status.set('failed')"
-      (terminalEvent)="events.update((all) => [...all, $event.type])"
+      (terminalEvent)="record($event)"
     />
     <p id="status">{{ status() }}</p>
   `,
@@ -29,6 +30,10 @@ export class App {
   readonly theme = signal<'light' | 'dark'>('light')
   readonly status = signal('mounting')
   readonly events = signal<string[]>([])
+
+  record(event: DocsTerminalEvent): void {
+    this.events.update((all) => [...all, event.type])
+  }
 }
 
 export async function start(providers: EnvironmentProviders[]): Promise<App> {

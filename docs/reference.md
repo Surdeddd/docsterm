@@ -645,7 +645,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Angular
 
-`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`) and the type `DocsTerminalHandle`. It is compiled in Angular's partial mode with Angular 21, and tested with Angular 21 and 22, with and without zone.js. The peer range is `@angular/core` `^21.0.0 || ^22.0.0`; install the package as the [recipe](./embedding.md#angular) shows.
+`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`) and the type `DocsTerminalHandle`. The entry is compiled in Angular's partial mode by Angular 21's compiler, so applications on Angular 21 and 22 link it; the peer range is `@angular/core` `^21.0.0 || ^22.0.0`. The tests in this repository, the demo and the ahead-of-time test application run on Angular 22, with and without zone.js; the oldest supported version, 21.0.0, and the newest, 22.3.2, were also tried by hand on 2026-12-02, with and without zone.js, in applications outside the repository. Install the package as the [recipe](./embedding.md#angular) shows.
 
 ```ts
 import { Component, viewChild } from '@angular/core'

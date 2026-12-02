@@ -194,7 +194,7 @@ Project initialized.`}</code></pre>
 
 ## Angular
 
-`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`): опции — это inputs, три уведомления — outputs, а хэндл — публичные методы. Он работает с Angular 21 и 22, в приложениях с zone.js и без него, и безопасно рендерится на сервере.
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`): опции — это inputs, три уведомления — outputs, а хэндл — публичные методы. Он работает с Angular 21 и 22 (`@angular/core` `^21.0.0 || ^22.0.0`), в приложениях с zone.js и без него, и безопасно рендерится на сервере; какие версии пробовали, сказано в [справочнике](./reference.ru.md#angular).
 
 ```sh
 npm install docsterm

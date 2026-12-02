@@ -645,7 +645,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Angular
 
-`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`) и тип `DocsTerminalHandle`. Он собран в частичном режиме (partial) Angular 21 и проверен с Angular 21 и 22, с zone.js и без него. Диапазон peer: `@angular/core` `^21.0.0 || ^22.0.0`; установка — как в [рецепте](./embedding.ru.md#angular).
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`) и тип `DocsTerminalHandle`. Вход собирает компилятор Angular 21 в частичном режиме (partial), поэтому его линкуют приложения на Angular 21 и 22; диапазон peer: `@angular/core` `^21.0.0 || ^22.0.0`. Тесты этого репозитория, демо и приложение с ahead-of-time-сборкой работают на Angular 22, с zone.js и без него; самую старую поддерживаемую версию, 21.0.0, и самую новую, 22.3.2, дополнительно проверили вручную 2026-12-02, с zone.js и без него, в приложениях вне репозитория. Установка — как в [рецепте](./embedding.ru.md#angular).
 
 ```ts
 import { Component, viewChild } from '@angular/core'

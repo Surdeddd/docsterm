@@ -194,7 +194,7 @@ Project initialized.`}</code></pre>
 
 ## Angular
 
-`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`): the options are inputs, the three notifications are outputs, and the handle is public methods. It supports Angular 21 and 22, in applications with and without zone.js, and renders safely on the server.
+`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`): the options are inputs, the three notifications are outputs, and the handle is public methods. It supports Angular 21 and 22 (`@angular/core` `^21.0.0 || ^22.0.0`), in applications with and without zone.js, and renders safely on the server; the [reference](./reference.md#angular) says which versions were tried.
 
 ```sh
 npm install docsterm
