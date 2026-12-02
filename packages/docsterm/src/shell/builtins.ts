@@ -1328,7 +1328,7 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: cannot create directory '${target}': ${transfer.targetError}\n`)
       return
     }
-    if (targetPath === sourcePath && !isDotOperand(source)) {
+    if (targetPath === sourcePath) {
       io.err(`cp: '${source}' and '${target}' are the same file\n`)
       return
     }

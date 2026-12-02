@@ -2043,6 +2043,10 @@ describe('review round 1', () => {
     })
   })
 
+  it('cp -r dir/. dir names the same file [R-9]', async () => {
+    expect(await sb.sh('cp -r src/. src')).toEqual(failed("cp: 'src/.' and 'src/.' are the same file\n"))
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =
