@@ -2183,6 +2183,10 @@ describe('review round 2', () => {
     expect(sb.fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
   })
 
+  it('grep -oP keeps only the text after the last \\K of an alternative [R-10 leftover]', async () => {
+    expect(await sb.sh("grep -oP 'a\\Kb\\Kc|x\\Ky'", { stdin: 'abc xy\n' })).toEqual(ok('c\ny\n'))
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })

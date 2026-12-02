@@ -1741,17 +1741,27 @@ const keepOut = (pattern: string): string | null => {
   const alternatives: string[] = []
   let depth = 0
   let start = 0
-  let keep = -1
+  let keeps: number[] = []
   const close = (end: number): void => {
-    const part = pattern.slice(start, end)
-    alternatives.push(keep === -1 ? part : `(?<=${pattern.slice(start, keep)})${pattern.slice(keep + 2, end)}`)
+    const last = keeps.at(-1)
+    if (last === undefined) {
+      alternatives.push(pattern.slice(start, end))
+      return
+    }
+    let behind = ''
+    let from = start
+    for (const position of keeps.slice(0, -1)) {
+      behind += pattern.slice(from, position)
+      from = position + 2
+    }
+    alternatives.push(`(?<=${behind}${pattern.slice(from, last)})${pattern.slice(last + 2, end)}`)
   }
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string
     if (char === '\\') {
       if (pattern[index + 1] === 'K') {
         if (depth > 0) return null
-        keep = index
+        keeps.push(index)
       }
       index += 1
     } else if (char === '[') {
@@ -1764,7 +1774,7 @@ const keepOut = (pattern: string): string | null => {
     } else if (char === '|' && depth === 0) {
       close(index)
       start = index + 1
-      keep = -1
+      keeps = []
     }
   }
   close(pattern.length)
