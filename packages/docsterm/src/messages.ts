@@ -59,6 +59,7 @@ export interface Messages {
   wasiForeignImport: string
   wasiImportedMemory: string
   wasiComponent: string
+  wasiStartSection: string
   shellBuiltins: string
   shellPageCommands: string
   shellDescription: string
@@ -172,6 +173,7 @@ const en: Messages = {
   wasiForeignImport: 'the module imports {name}, which a WASI preview1 host does not provide',
   wasiImportedMemory: 'the module imports its memory ({name}); build it without --import-memory',
   wasiComponent: '{source} is a WASI preview 2 component; build it with --target wasm32-wasip1',
+  wasiStartSection: 'the module calls WASI from its start section, which this host does not support',
   shellBuiltins: 'shell builtins: {names}',
   shellPageCommands: 'page commands: {names}',
   shellDescription:
@@ -290,6 +292,7 @@ const ru: Messages = {
   wasiForeignImport: 'модуль импортирует {name}, а хост WASI preview1 такого не даёт',
   wasiImportedMemory: 'модуль импортирует свою память ({name}); собери его без --import-memory',
   wasiComponent: '{source} - компонент WASI preview 2; собери его с --target wasm32-wasip1',
+  wasiStartSection: 'модуль вызывает WASI из своей секции start, а этот хост так не умеет',
   shellBuiltins: 'встроенные команды оболочки: {names}',
   shellPageCommands: 'команды страницы: {names}',
   shellDescription:

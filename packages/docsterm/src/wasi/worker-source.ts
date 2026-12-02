@@ -27,6 +27,13 @@ self.onmessage = (event) => {
   } catch (error) {
     exit = host.fail(error)
   }
-  self.postMessage({ type: 'exit', id, code: exit.code, error: exit.error, trap: exit.trap })
+  self.postMessage({
+    type: 'exit',
+    id,
+    code: exit.code,
+    error: exit.error,
+    trap: exit.trap,
+    startSection: exit.startSection,
+  })
 }
 `

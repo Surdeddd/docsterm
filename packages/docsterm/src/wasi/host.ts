@@ -22,6 +22,7 @@ export interface WasiExit {
   error?: string
   timedOut?: boolean
   trap?: string
+  startSection?: boolean
 }
 
 export interface WasiHost {
@@ -52,6 +53,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   ).split(' ')
   const exitSignal = { code: 0 }
   const timeoutSignal = { timedOut: true }
+  const startSignal = { startSection: true }
   const encoder = new TextEncoder()
   const stdoutDecoder = new TextDecoder()
   const stderrDecoder = new TextDecoder()
@@ -72,7 +74,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     if (options.deadline !== undefined && performance.now() > options.deadline) throw timeoutSignal
   }
   const buffer = () => {
-    if (memory === null) throw new Error('wasm memory is not bound')
+    if (memory === null) throw startSignal
     return memory.buffer
   }
   const view = () => new DataView(buffer())
@@ -358,6 +360,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     if (exited) return { code: exitSignal.code }
     if (!failed) return { code: 0 }
     if (thrown === timeoutSignal) return { code: 124, timedOut: true }
+    if (thrown === startSignal) return { code: 1, startSection: true }
     if (thrown instanceof WebAssembly.RuntimeError) return { code: 134, trap: thrown.message }
     if (thrown instanceof Error) return { code: 1, error: `${thrown.name}: ${thrown.message}` }
     return { code: 1, error: String(thrown) }

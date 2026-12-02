@@ -922,6 +922,32 @@ describe('wasi preview1 host', () => {
     isolated.dispose()
   })
 
+  it('reports a WASI call from the start section with a clear message', async () => {
+    const text = 'from the start section\n'
+    const bytes = wasmModule({
+      imports: [[WASI, 'fd_write', FOUR_I32_TO_I32]],
+      funcs: [writeText(0, 1, 100, text), []],
+      start: 1,
+      data: [[100, text]],
+    })
+    const inline = createWasiBackend({ bytes, program: 'probe', worker: false })
+    await inline.init(quietHost())
+    await expect(inline.run('probe')).resolves.toEqual({
+      output: 'the module calls WASI from its start section, which this host does not support',
+      exitCode: 1,
+    })
+    const { createWorker } = workerStats()
+    const isolated = createWasiBackend({ bytes, program: 'probe', createWorker })
+    await isolated.init(quietHost())
+    const { chunks, context } = runContext('ru')
+    await expect(isolated.run('probe', context)).resolves.toEqual({
+      output: 'модуль вызывает WASI из своей секции start, а этот хост так не умеет',
+      exitCode: 1,
+    })
+    expect(chunks).toEqual([])
+    isolated.dispose()
+  })
+
   it('decodes UTF-8 split across fd_write calls and iovecs', () => {
     const written: number[] = []
     const { output } = exercise((tools) => {

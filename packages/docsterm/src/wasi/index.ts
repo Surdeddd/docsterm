@@ -270,6 +270,7 @@ export function createWasiBackend(options: WasiBackendOptions): SimpleBackend {
   const tailOf = (exit: WasiExit, messages: Messages, locale: Locale) => {
     if (exit.timedOut) return formatMessage(messages.timedOut, { seconds: secondsText(timeoutMs ?? 0, locale) })
     if (exit.trap !== undefined) return formatMessage(messages.wasiTrap, { detail: exit.trap })
+    if (exit.startSection) return messages.wasiStartSection
     if (exit.error === '') return messages.backendError
     return exit.error
   }

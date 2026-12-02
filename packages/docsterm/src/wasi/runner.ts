@@ -37,7 +37,7 @@ type WorkerReply =
   | { type: 'ready' }
   | { type: 'output'; id: number; text: string }
   | { type: 'truncated'; id: number }
-  | { type: 'exit'; id: number; code: number; error?: string; trap?: string }
+  | { type: 'exit'; id: number; code: number; error?: string; trap?: string; startSection?: boolean }
 
 interface ActiveJob {
   id: number
@@ -100,6 +100,7 @@ export function createWorkerRunner(
     if (reply.type === 'output') active.job.write(reply.text)
     else if (reply.type === 'truncated') active.job.truncated()
     else if (reply.trap !== undefined) settle({ code: reply.code, trap: reply.trap })
+    else if (reply.startSection === true) settle({ code: reply.code, startSection: true })
     else settle(reply.error === undefined ? { code: reply.code } : { code: reply.code, error: reply.error })
   }
 
