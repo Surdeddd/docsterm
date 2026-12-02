@@ -128,9 +128,9 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     post({ type: 'log', id: current, text: line })
   }
 
-  const show = (value: unknown): string => {
+  const show = (value: unknown, depth?: number): string => {
     try {
-      return inspector.inspect(value, options())
+      return inspector.inspect(value, depth === undefined ? options() : { breakLength, depth })
     } catch {
       try {
         return ReflectApply(ObjectToString, value, []) as string
@@ -202,7 +202,15 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     error: log,
     dirxml: log,
     trace: (...args: unknown[]) => emit(args.length === 0 ? 'Trace' : 'Trace: ' + format(args)),
-    dir: (value: unknown) => emit(show(value)),
+    dir: (value: unknown, settings: unknown) => {
+      let depth: unknown
+      try {
+        depth = settings !== null && typeof settings === 'object' ? (settings as { depth?: unknown }).depth : undefined
+      } catch {
+        depth = undefined
+      }
+      emit(show(value, depth === null ? Infinity : typeof depth === 'number' ? depth : undefined))
+    },
     table: (data: unknown, properties: unknown) => {
       let rendered: string | null = null
       try {

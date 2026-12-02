@@ -376,6 +376,20 @@ describe('console output', () => {
     expect(writes).toEqual(['label: [object Object] tail 3\n'])
   })
 
+  it('console.dir honours depth [JS-19]', async () => {
+    const { backend } = await start()
+    const { writes, context } = session()
+    const nested = '{ a: { b: { c: { d: { e: 1 } } } } }'
+    const calls = ['{ depth: null }', '{ depth: 0 }', 'undefined', '{ depth: Infinity }', '{ get depth() { throw 1 } }']
+    expect(await backend.run(calls.map((options) => `console.dir(${nested}, ${options})`).join('; '), context)).toEqual({
+      output: '',
+      exitCode: 0,
+    })
+    const full = '{\n  a: {\n    b: { c: { d: { e: 1 } } }\n  }\n}\n'
+    const shallow = '{ a: { b: { c: [Object] } } }\n'
+    expect(writes).toEqual([full, '{ a: [Object] }\n', shallow, full, shallow])
+  })
+
   it('measures console.time and reports unknown labels [critic-4]', async () => {
     const ticks = [0, 1.23456, 10, 10.5, 100, 1334.5678, 0, 61_250, 0, 3_723_004, 0, 2.5]
     const clock = `
