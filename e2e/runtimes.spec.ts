@@ -5,6 +5,7 @@ const JS_SLOT = '#terminal-js'
 const RUST = '#terminal-rust'
 const ELEMENT = '#terminal-element'
 const ERROR_HINT = "command failed. Type 'explain' to get an AI explanation."
+const SEARCH_PARAMS_ON_ONE_LINE = 41
 
 test.describe('javascript terminal', () => {
   test('keeps variables between commands and prints awaited values', async ({ page }) => {
@@ -93,9 +94,16 @@ test.describe('<docs-terminal> web component', () => {
     expect(screen.rows.slice(screen.cursor - 2, screen.cursor)).toEqual([`${JS}6 * 7`, '42'])
   })
 
-  test('shows the fields of a URL', async ({ page }, testInfo) => {
+  test('shows the fields of a URL', async ({ page }) => {
     await page.goto('/')
     await waitForPrompt(page, ELEMENT, JS)
+    const columns = await page.locator(`${ELEMENT} .xterm-rows`).evaluate((element) => {
+      const measure = element.closest('.xterm')?.querySelector('.xterm-char-measure-element')
+      const cell = measure ? measure.getBoundingClientRect().width / (measure.textContent ?? 'W').length : 0
+      const width = Number.parseFloat((element.children[0] as HTMLElement | undefined)?.style.width ?? '')
+      return Math.round(width / cell)
+    })
+    expect(Number.isFinite(columns)).toBe(true)
     const report = await page.evaluate(async () => {
       const element = document.querySelector('docs-terminal') as HTMLElement & {
         run(text: string): Promise<{ exitCode: number; output: string }>
@@ -103,9 +111,9 @@ test.describe('<docs-terminal> web component', () => {
       return element.run("new URL('https://example.com/a?b=1')")
     })
     const searchParams =
-      testInfo.project.name === 'mobile'
-        ? ['  searchParams: URLSearchParams {', "    'b' => '1'", '  },']
-        : ["  searchParams: URLSearchParams { 'b' => '1' },"]
+      columns >= SEARCH_PARAMS_ON_ONE_LINE
+        ? ["  searchParams: URLSearchParams { 'b' => '1' },"]
+        : ['  searchParams: URLSearchParams {', "    'b' => '1'", '  },']
     expect(report.exitCode).toBe(0)
     expect(report.output.split('\n')).toEqual([
       'URL {',
@@ -129,7 +137,7 @@ test.describe('<docs-terminal> web component', () => {
     await page.goto('/')
     await waitForPrompt(page, ELEMENT, JS)
     const chain = '[1, 2, 3]\n  .map((n) => n * 2)\n  .filter((n) => n > 2)'
-    const statements = 'const a = 2\nconst b = a * 21\nb'
+    const statements = 'const a = [1,\n  2]\nconst total = a.length\n  + 1\ntotal'
     const result = await page.evaluate(
       async ([first, second]) => {
         const element = document.querySelector('docs-terminal') as HTMLElement & {
@@ -149,8 +157,8 @@ test.describe('<docs-terminal> web component', () => {
     )
     expect(result.chained).toEqual({ exitCode: 0, output: '[ 4, 6 ]' })
     expect(result.chainCommands).toEqual([chain])
-    expect(result.declared).toEqual({ exitCode: 0, output: '42' })
-    expect(result.statementCommands).toEqual(['const a = 2', 'const b = a * 21', 'b'])
+    expect(result.declared).toEqual({ exitCode: 0, output: '3' })
+    expect(result.statementCommands).toEqual(['const a = [1,\n  2]', 'const total = a.length\n  + 1', 'total'])
     const screen = await readScreen(page, ELEMENT)
     expect(screen.rows.filter((row) => row === '[ 4, 6 ]')).toHaveLength(1)
   })
