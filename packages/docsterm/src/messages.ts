@@ -13,6 +13,7 @@ export interface Messages {
   nothingToExplain: string
   aiError: string
   aiRefused: string
+  aiPartialAnswer: string
   aiTruncated: string
   aiEmpty: string
   aiInvalid: string
@@ -127,6 +128,7 @@ const en: Messages = {
   nothingToExplain: 'nothing to explain yet - no failed command recorded.',
   aiError: 'AI request failed',
   aiRefused: 'the AI declined this request.',
+  aiPartialAnswer: 'the answer above is incomplete, do not rely on it.',
   aiTruncated: 'the AI answer was cut off by the token limit.',
   aiEmpty: 'the AI returned an empty answer.',
   aiInvalid: 'the AI answer is not a usable command.',
@@ -251,6 +253,7 @@ const ru: Messages = {
   nothingToExplain: 'объяснять нечего - ошибок пока не было.',
   aiError: 'запрос к AI не удался',
   aiRefused: 'AI отказался выполнять этот запрос.',
+  aiPartialAnswer: 'ответ выше неполный, полагаться на него не стоит.',
   aiTruncated: 'ответ AI оборвался на лимите токенов.',
   aiEmpty: 'AI вернул пустой ответ.',
   aiInvalid: 'из ответа AI не получилось команды.',

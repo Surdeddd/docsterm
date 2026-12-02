@@ -265,6 +265,56 @@ describe('AI errors', () => {
   })
 })
 
+describe('explanations that fail after a part was shown', () => {
+  const explainOnScreen = async (locale: Locale, chunks: string[], failure: unknown) => {
+    const messages = getMessages(locale)
+    const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 1000 })
+    const io: SessionIO = {
+      write: (text) => term.write(normalizeOutput(text)),
+      print: (line) => term.write(normalizeOutput(`${line}\n`)),
+      printPrompt: () => term.write('$ '),
+      clearScreen: () => {},
+      setBusy: () => {},
+    }
+    const session = new SessionController({ backend, ai, messages, locale, io, pageContext })
+    await session.submit('orbit destroy')
+    term.write('\x1b[H\x1b[2J')
+    ai.chunks = chunks
+    ai.failWith = failure
+    await session.submit('explain')
+    await new Promise<void>((resolve) => term.write('', resolve))
+    const buffer = term.buffer.active
+    const rows = Array.from({ length: buffer.cursorY + 1 }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? '')
+    const dim = rows.map((_, row) => Boolean(buffer.getLine(row)?.getCell(0)?.isDim()))
+    const header = `${messages.explainHeader} - orbit destroy (${formatMessage(messages.exitStatus, { code: 1 })}):`
+    return { rows, dim, header }
+  }
+
+  const failures: Array<[string, unknown, string]> = [
+    ['refused', new AIProviderError('refused', 'raw provider text'), en.aiRefused],
+    ['truncated', new AIProviderError('truncated', 'raw provider text'), en.aiTruncated],
+    ['network', new AIProviderError('network', 'raw provider text'), en.aiNetwork],
+    ['a plain error', new Error('boom'), `${en.aiError}: boom`],
+  ]
+
+  it.each(failures)('marks a partial explanation as incomplete when the request fails: %s', async (_name, failure, message) => {
+    const { rows, dim, header } = await explainOnScreen('en', ['Sure, here'], failure)
+    expect(rows).toEqual([header, 'Sure, here', en.aiPartialAnswer, message, '$ '])
+    expect(dim).toEqual([false, false, true, false, false])
+  })
+
+  it('marks a partial explanation as incomplete in Russian', async () => {
+    const { rows, dim, header } = await explainOnScreen('ru', ['Конечно, вот'], new AIProviderError('refused', 'raw'))
+    expect(rows).toEqual([header, 'Конечно, вот', ru.aiPartialAnswer, ru.aiRefused, '$ '])
+    expect(dim).toEqual([false, false, true, false, false])
+  })
+
+  it('prints no notice when the request fails before any part was shown', async () => {
+    const { rows, header } = await explainOnScreen('en', [], new AIProviderError('refused', 'raw provider text'))
+    expect(rows).toEqual([header, en.aiRefused, '$ '])
+  })
+})
+
 describe('suggestion hygiene', () => {
   it.each([
     ['bidi isolates', 'echo hi⁧⁦; echo PWNED⁩⁦ # note⁩⁩'],
@@ -579,7 +629,7 @@ describe('explain output', () => {
     await fail(session)
     await session.submit('explain')
     expect(screen.text).toBe(
-      `${en.explainHeader} - orbit destroy (exit 1):\nThe command failed because\n${en.aiError}: stream reset by peer\n$ `,
+      `${en.explainHeader} - orbit destroy (exit 1):\nThe command failed because\n\x1b[2m${en.aiPartialAnswer}\n\x1b[22m${en.aiError}: stream reset by peer\n$ `,
     )
   })
 
