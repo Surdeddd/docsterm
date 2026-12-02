@@ -855,9 +855,9 @@ describe('DocsTerminal vue component', () => {
     expectTypeOf<NonNullable<Instance['$props']['onError']>>().parameter(0).toEqualTypeOf<unknown>()
     expectTypeOf<NonNullable<Instance['$props']['onEvent']>>().parameter(0).toEqualTypeOf<DocsTerminalEvent>()
     expectTypeOf<DocsTerminalProps>().not.toHaveProperty('onEvent')
-    // @ts-expect-error fontSize is a number
+    // @ts-expect-error
     h(DocsTerminal, { fontSize: 'big' })
-    // @ts-expect-error theme is light, dark, auto or an object
+    // @ts-expect-error
     h(DocsTerminal, { theme: 3 })
   })
 })
