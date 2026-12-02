@@ -30,6 +30,7 @@ interface View {
   host: HTMLDivElement
   cleanups: Array<() => void>
   stopTheme: () => void
+  warned: boolean
 }
 
 interface Early {
@@ -58,6 +59,9 @@ const ESCAPE_WINDOW_MS = 1500
 const KEY_C = 67
 const KEY_V = 86
 const BROWSER_SHORTCUT_KEYS = new Set([70, 71, 80, 83])
+const MIN_COLUMNS = 10
+const MIN_ROWS = 3
+const NO_HEIGHT = 'docsterm: the terminal container has no height; give it one (for example style="height: 320px")'
 
 function pick<T>(module: unknown, name: string): T {
   const loaded = module as Record<string, unknown> & { default?: Record<string, unknown> }
@@ -258,7 +262,7 @@ export class DocsTerminal {
     })
     const host = element.ownerDocument.createElement('div')
     const fit = new modules.FitAddon()
-    const view: View = { term, fit, session, host, cleanups: [], stopTheme: () => {} }
+    const view: View = { term, fit, session, host, cleanups: [], stopTheme: () => {}, warned: false }
     this.view = view
     host.style.width = '100%'
     host.style.height = '100%'
@@ -267,7 +271,7 @@ export class DocsTerminal {
     term.loadAddon(new modules.Unicode11Addon())
     term.unicode.activeVersion = '11'
     term.open(host)
-    fit.fit()
+    if (this.differs(view, this.proposal(view))) fit.fit()
     this.label(view)
     this.followTheme(view)
     if (signal.aborted) throw disposedError()
@@ -325,13 +329,36 @@ export class DocsTerminal {
     view.cleanups.push(() => observer.disconnect())
   }
 
-  private refit(view: View): void {
+  private proposal(view: View): { cols: number; rows: number } | null {
+    if (view.host.getClientRects().length === 0) return null
     const proposed = view.fit.proposeDimensions()
-    if (!proposed) return
+    if (!proposed) return null
     const { cols, rows } = proposed
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 1 || rows < 1) return
-    if (cols === view.term.cols && rows === view.term.rows) return
-    view.fit.fit()
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return null
+    if (cols < MIN_COLUMNS || rows < MIN_ROWS) {
+      this.warnAboutHeight(view)
+      return null
+    }
+    return { cols, rows }
+  }
+
+  private differs(view: View, size: { cols: number; rows: number } | null): boolean {
+    return size !== null && (size.cols !== view.term.cols || size.rows !== view.term.rows)
+  }
+
+  private refit(view: View): void {
+    if (!this.differs(view, this.proposal(view))) return
+    view.session.reflow(() => {
+      if (this.view !== view || !this.differs(view, this.proposal(view))) return false
+      view.fit.fit()
+      return true
+    })
+  }
+
+  private warnAboutHeight(view: View): void {
+    if (view.warned || view.host.clientHeight !== 0) return
+    view.warned = true
+    console.warn(NO_HEIGHT)
   }
 
   private refitAfterFonts(view: View): void {
@@ -342,7 +369,7 @@ export class DocsTerminal {
       const size = view.term.options.fontSize ?? DEFAULT_FONT_SIZE
       view.term.options.fontSize = size + 1
       view.term.options.fontSize = size
-      view.fit.fit()
+      this.refit(view)
     })
   }
 

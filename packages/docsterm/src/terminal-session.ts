@@ -71,6 +71,11 @@ type Pending = string | Feed | { readonly kind: 'clear' }
 
 type Phase = 'booting' | 'running' | 'failed' | 'disposed'
 
+interface IntroItem {
+  readonly prose: boolean
+  readonly text: string
+}
+
 const INTERRUPT = '\x03'
 const INTERRUPTED = 130
 const INCOMPLETE = 2
@@ -205,6 +210,8 @@ export class TerminalSession {
   private resized = false
   private drawing: boolean | null = null
   private owed: boolean | null = null
+  private readonly intro: IntroItem[] = []
+  private pristine = true
   private release: () => void = () => {}
   private readonly firstPrompt = new Promise<void>((resolve) => {
     this.release = resolve
@@ -214,7 +221,7 @@ export class TerminalSession {
     this.messages = options.messages
     this.locale = options.locale
     this.width = options.width ?? basicCodePointWidth
-    const write = (text: string) => this.emit(text)
+    const write = (text: string) => this.hostWrite(text)
     const locale = () => this.locale
     this.host = {
       write,
@@ -281,8 +288,8 @@ export class TerminalSession {
 
   async start(): Promise<void> {
     this.out(BRACKETED_PASTE)
-    this.print(this.wrapped(this.options.welcome))
-    this.print(this.wrapped(this.messages.backendLoading))
+    this.introduce(this.options.welcome)
+    this.introduce(this.messages.backendLoading)
     try {
       await this.options.backend.init(this.host)
     } catch (error) {
@@ -291,8 +298,8 @@ export class TerminalSession {
       this.failure = error
       this.queue = []
       this.rejectAll(error)
-      this.print(this.wrapped(`${this.messages.backendFailed}: ${sanitizeProse(describeError(error))}`))
-      this.print(this.wrapped(this.messages.reloadHint))
+      this.introduce(`${this.messages.backendFailed}: ${sanitizeProse(describeError(error))}`)
+      this.introduce(this.messages.reloadHint)
       throw error
     }
     if (this.phase === 'disposed') return
@@ -304,6 +311,7 @@ export class TerminalSession {
 
   input(data: string): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     const pasted = data.length >= PASTE_START.length + PASTE_END.length && data.startsWith(PASTE_START) && data.endsWith(PASTE_END)
     for (const key of pasted ? [data] : splitKeys(data)) this.dispatch(key)
   }
@@ -311,6 +319,7 @@ export class TerminalSession {
   run(text: string): Promise<RunReport> {
     if (this.phase === 'disposed') return Promise.reject(abortError())
     if (this.phase === 'failed') return Promise.reject(this.failure)
+    this.pristine = false
     const lines = runLines(text)
     return new Promise<RunReport>((resolve, reject) => {
       const ticket: Ticket = {
@@ -331,12 +340,14 @@ export class TerminalSession {
 
   insert(text: string): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     this.queue.push({ kind: 'text', text: sanitizeProse(text).replace(/\n/g, ' '), source: 'api', enter: false })
     this.kick()
   }
 
   clear(): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     this.queue.push({ kind: 'clear' })
     this.kick()
   }
@@ -410,10 +421,30 @@ export class TerminalSession {
     this.owed = this.owed === null ? keep : this.owed && keep
   }
 
-  private resume(_resized: boolean): void {
+  private resume(resized: boolean): void {
+    if (resized && this.pristine) this.replayIntro()
     const owed = this.owed
     this.owed = null
     if (owed !== null) void this.drawPrompt(owed)
+  }
+
+  private introduce(text: string): void {
+    this.intro.push({ prose: true, text })
+    this.print(this.wrapped(text))
+  }
+
+  private hostWrite(text: string): void {
+    if (this.phase === 'booting') this.intro.push({ prose: false, text })
+    else this.pristine = false
+    this.emit(text)
+  }
+
+  private replayIntro(): void {
+    this.out(CLEAR_ALL)
+    for (const item of this.intro) {
+      if (item.prose) this.print(this.wrapped(item.text))
+      else this.out(normalizeOutput(item.text))
+    }
   }
 
   private dispatch(key: string): void {

@@ -47,6 +47,7 @@ interface HarnessOptions {
   rows?: number
   ai?: AIProvider
   locale?: Locale
+  welcome?: string
   wrap?: (term: Terminal) => TerminalLike
 }
 
@@ -67,7 +68,7 @@ const createHarness = (target: Backend, options: HarnessOptions = {}) => {
     messages: getMessages(locale),
     locale,
     pageContext,
-    welcome: 'welcome',
+    welcome: options.welcome ?? 'welcome',
     width: xtermWidth,
   })
   const started = session.start()
@@ -811,6 +812,61 @@ describe('TerminalSession reflow', () => {
     expect(resized.mock.calls).toEqual([[60, 20]])
     expect(harness.session.ready).toBe(false)
     expect(screen(harness.term)).toEqual([...BANNER, '$ less notes'])
+  })
+})
+
+describe('TerminalSession intro replay', () => {
+  const LOADING = ['loading', 'environment...']
+
+  it('wraps the welcome again at the first real size and stops once the reader typed', async () => {
+    const welcome = 'welcome to the orbit docs: type help to see what you can do.'
+    const harness = createHarness(backend(), { welcome })
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([welcome, 'loading environment...', '$ '])
+    reflow(harness, 20, 24)
+    await settle(harness)
+    const wrapped = ['welcome to the orbit', 'docs: type help to', 'see what you can do.', ...LOADING]
+    expect(screen(harness.term)).toEqual([...wrapped, '$ '])
+    harness.session.input('x')
+    reflow(harness, 30, 24)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...wrapped, '$ x'])
+  })
+
+  it('replays what the backend wrote during init as it was written', async () => {
+    const harness = createHarness(
+      backend({
+        init: async (host) => {
+          host.write('Python 3.14.0 on WebAssembly\n')
+        },
+      }),
+    )
+    await settle(harness)
+    reflow(harness, 20, 24)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual(['welcome', ...LOADING, 'Python 3.14.0 on Web', 'Assembly', '$ '])
+  })
+
+  it('replays the failure lines of a backend that did not start', async () => {
+    const harness = createHarness(
+      backend({
+        init: async () => {
+          throw new Error('network down')
+        },
+      }),
+    )
+    await expect(harness.started).rejects.toThrow('network down')
+    reflow(harness, 20, 24)
+    await flush(harness.term)
+    expect(screen(harness.term)).toEqual([
+      'welcome',
+      ...LOADING,
+      'environment failed',
+      'to start: network',
+      'down',
+      'reload the page to',
+      'try again.',
+    ])
   })
 })
 

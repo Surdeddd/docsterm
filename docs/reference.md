@@ -357,6 +357,7 @@ On Windows and Linux, Ctrl+C with a selection copies, and Ctrl+F, Ctrl+P, Ctrl+S
 - **Output while idle** (a late log line, a server notice) is printed above the prompt, and the line being typed is kept.
 - **Full-screen programs** get raw keys and may use the alternate screen. A paste reaches a program the way xterm sends it, wrapped in bracketed-paste markers only if the program turned bracketed paste on. After a program ends, the widget leaves the alternate screen if needed and resets terminal modes before the next prompt.
 - **Widget messages** (welcome, help, errors, AI notes) wrap at word boundaries to the terminal width; backend output, suggested commands and history rows are printed as they are.
+- **Size** follows the container. Sizes below 10 columns or 3 rows are ignored and the terminal keeps its last usable size. A terminal mounted in a hidden container, such as a closed tab or `<details>`, lays its banner out when it becomes visible; until the reader types or a command runs, the banner is laid out again for each new width. A container with no height gets one warning in the console.
 
 ### Asking the AI
 
