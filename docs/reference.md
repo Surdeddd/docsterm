@@ -637,11 +637,13 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Solid
 
-`docsterm/solid` is a component for Solid 2 (`solid-js` and `@solidjs/web` `^2.0.0`); [the embedding guide](./embedding.md#solid) has the recipes, including server rendering.
+`docsterm/solid` is the component for Solid 2 (`solid-js` and `@solidjs/web` 2.x) and `docsterm/solid-v1` the same component for Solid 1 (1.8.2 and later 1.x, SolidStart). Props, notifications, handle and host attributes are the same; the supported versions and the runs behind them, the wrong-pair errors and the SolidStart recipe are in [the embedding guide](./embedding.md#solid).
 
 ```sh
 npm install docsterm @xterm/xterm solid-js @solidjs/web
 ```
+
+For Solid 1 install `solid-js` only and import from `docsterm/solid-v1`.
 
 ```tsx
 import '@xterm/xterm/css/xterm.css'
@@ -686,7 +688,7 @@ export function ShellTutorial() {
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value and may be a store; the terminal receives a plain copy. |
 | `welcome` | `string` | Read at mount. |
 | `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. |
-| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (and `classList` in `docsterm/solid-v1`) | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
 
 | Notification | Called with | When |
 | --- | --- | --- |

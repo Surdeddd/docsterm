@@ -637,11 +637,13 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Solid
 
-`docsterm/solid` — компонент для Solid 2 (`solid-js` и `@solidjs/web` `^2.0.0`); рецепты, включая серверный рендеринг, есть в [руководстве по встраиванию](./embedding.ru.md#solid).
+`docsterm/solid` — компонент для Solid 2 (`solid-js` и `@solidjs/web` 2.x), а `docsterm/solid-v1` — тот же компонент для Solid 1 (1.8.2 и более поздние 1.x, SolidStart). Пропсы, уведомления, хэндл и атрибуты хоста одинаковы; поддерживаемые версии и прогоны за ними, ошибки неверной пары и рецепт для SolidStart — в [руководстве по встраиванию](./embedding.ru.md#solid).
 
 ```sh
 npm install docsterm @xterm/xterm solid-js @solidjs/web
 ```
+
+Для Solid 1 ставьте только `solid-js` и импортируйте из `docsterm/solid-v1`.
 
 ```tsx
 import '@xterm/xterm/css/xterm.css'
@@ -686,7 +688,7 @@ export function ShellTutorial() {
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению и могут быть store; терминал получает простую копию. |
 | `welcome` | `string` | Читается при монтировании. |
 | `ref` | `(handle: DocsTerminalHandle) => void` | Получает хэндл, когда компонент создан. |
-| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` | типы атрибутов Solid | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (и `classList` в `docsterm/solid-v1`) | типы атрибутов Solid | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. |
 
 | Уведомление | Получает | Когда |
 | --- | --- | --- |
