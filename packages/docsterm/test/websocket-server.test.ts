@@ -1025,6 +1025,37 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   })
 
+  it('never lets a Ctrl+C among the late keys of a command break out of the boundary code', async () => {
+    const fast = await startServer({ MESSAGE_BURST: '100000', MESSAGES_PER_SECOND: '100000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(fast.url)
+      const setup = 'export KEEP=1; echo keep > notes.txt; stty() { [ "$1" = -echo ] && sleep 0.3; command stty "$@"; }'
+      expect(await client.run(99, setup)).toMatchObject({ output: '', code: 0 })
+      const outputs: string[] = []
+      for (let round = 0; round < 3; round += 1) {
+        const run = client.start(round * 2 + 1, 'true')
+        let finished = false
+        void run.done.then(() => {
+          finished = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        for (let sent = 0; !finished && sent < 300; sent += 1) {
+          run.stdin('\u0003')
+          run.stdin(`touch STRAY${round}_${sent}\r`)
+          await new Promise((resolve) => setTimeout(resolve, 1))
+        }
+        await run.done
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        outputs.push((await client.run(round * 2 + 2, 'echo ok')).output)
+      }
+      expect(outputs).toEqual(['ok\r\n', 'ok\r\n', 'ok\r\n'])
+      expect(await client.run(100, 'ls; echo "KEEP=$KEEP"')).toMatchObject({ output: 'notes.txt\r\nKEEP=1\r\n', code: 0 })
+      expect(fast.logs()).not.toContain(' sandbox-restart ')
+    } finally {
+      await fast.stop()
+    }
+  }, 60_000)
+
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
     try {

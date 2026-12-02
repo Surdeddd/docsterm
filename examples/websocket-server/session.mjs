@@ -165,6 +165,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       discarding: false,
       dropped: false,
       started: false,
+      recoveryStarted: false,
+      held: request.input,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -180,7 +182,19 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     flushResize()
     armTimeout(run)
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
-    if (request.input) sandbox.write(request.input)
+  }
+
+  const onStart = (event) => {
+    const run = active
+    if (run?.seq !== event.seq) return
+    if (event.recovery) {
+      run.recoveryStarted = true
+      return
+    }
+    run.started = true
+    if (!run.held) return
+    sandbox.write(run.held)
+    run.held = ''
   }
 
   const startQueued = () => {
@@ -228,7 +242,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     } else if (shell === 'running' && active && (active.started || active.reason)) {
       shell = 'recovering'
       sandbox.write(recoveryLine(active.seq))
-    } else if (shell === 'recovering' && active) {
+    } else if (shell === 'recovering' && active?.recoveryStarted) {
       restart(active, 'lostBoundary', {}, EXIT_INTERRUPTED)
     }
   }
@@ -263,9 +277,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
         if (shell !== 'running') holdIdleOutput(event.text)
         else if (active?.started) forward(event.text)
       } else if (event.kind === 'prompt') onPrompt()
-      else if (event.kind === 'start') {
-        if (active?.seq === event.seq) active.started = true
-      } else onBoundary(event)
+      else if (event.kind === 'start') onStart(event)
+      else onBoundary(event)
     }
   }
 
@@ -502,7 +515,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!active || active.id !== id || shell !== 'running') return
     flushResize()
     if (!active.reason) armTimeout(active)
-    sandbox.write(data)
+    if (active.started) sandbox.write(data)
+    else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
   }
 
   const onResize = ({ columns, rows }) => {
