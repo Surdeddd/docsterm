@@ -6,6 +6,7 @@ import {
   onBeforeUpdate,
   onMounted,
   toRaw,
+  version,
   watch,
   type AllowedComponentProps,
   type ComponentCustomProps,
@@ -89,6 +90,11 @@ export const DocsTerminal = defineComponent({
     event: (_event: DocsTerminalEvent) => true,
   },
   setup(props, { emit, expose }) {
+    if (Number.parseInt(version, 10) < 3) {
+      throw new Error(
+        `docsterm/vue needs Vue 3.3 or newer, but found Vue ${version}. In a project on an older Vue use the <docs-terminal> element from docsterm/element.`,
+      )
+    }
     const instance = getCurrentInstance() as ComponentInternalInstance
     const written = (): RawProps => instance.vnode.props ?? {}
     const binding = createTerminalBinding(optionsOf(props, written()), {

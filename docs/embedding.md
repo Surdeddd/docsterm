@@ -178,7 +178,7 @@ Project initialized.`}</code></pre>
 
 ## Vue
 
-`docsterm/vue` exports `DocsTerminal`, a Vue 3 component written with `defineComponent` and a render function. It is not a single-file component, so your project needs no extra build step for it. `vue` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the Vue version you have. The component is supported from Vue 3.3: on 2026-12-03 it was run on Vue 3.3.0, 3.4.38, 3.5.1, 3.5.2 and 3.5.46 (a server render, the real terminal in jsdom, and `vue-tsc` on a correct and on a wrong template).
+`docsterm/vue` exports `DocsTerminal`, a Vue 3 component written with `defineComponent` and a render function. It is not a single-file component, so your project needs no extra build step for it. `vue` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the Vue version you have. The component is supported from Vue 3.3: on 2026-12-03 it was run on Vue 3.3.0, 3.4.38, 3.5.1, 3.5.2 and 3.5.46 (a server render, the real terminal in jsdom, and `vue-tsc` on a correct and on a wrong template). Vue 2 is not supported: mounting the component there throws `docsterm/vue needs Vue 3.3 or newer, but found Vue 2.7.16. In a project on an older Vue use the <docs-terminal> element from docsterm/element.`; Vue 3.0 to 3.2 are not promised.
 
 ```sh
 npm install docsterm @xterm/xterm vue
