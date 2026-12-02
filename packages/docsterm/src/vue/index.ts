@@ -1,12 +1,15 @@
 import {
   defineComponent,
+  getCurrentInstance,
   h,
   onBeforeUnmount,
+  onBeforeUpdate,
   onMounted,
   toRaw,
   watch,
   type AllowedComponentProps,
   type ComponentCustomProps,
+  type ComponentInternalInstance,
   type ComponentPublicInstance,
   type PropType,
   type VNodeProps,
@@ -66,10 +69,12 @@ const terminalProps = {
 
 const PROP_NAMES = OPTION_NAMES.filter((name): name is PropName => name !== 'onEvent')
 
-function optionsOf(props: Record<PropName, unknown>): TerminalBindingOptions {
+type RawProps = Record<string, unknown>
+
+function optionsOf(props: Record<PropName, unknown>, written: RawProps): TerminalBindingOptions {
   const options: Record<string, unknown> = {}
   for (const name of PROP_NAMES) {
-    const value = toRaw(props[name])
+    const value = toRaw(name === 'ariaLabel' ? (written.ariaLabel ?? written['aria-label']) : props[name])
     if (value !== undefined) options[name] = value
   }
   return options as TerminalBindingOptions
@@ -84,7 +89,9 @@ export const DocsTerminal = defineComponent({
     event: (_event: DocsTerminalEvent) => true,
   },
   setup(props, { emit, expose }) {
-    const binding = createTerminalBinding(optionsOf(props), {
+    const instance = getCurrentInstance() as ComponentInternalInstance
+    const written = (): RawProps => instance.vnode.props ?? {}
+    const binding = createTerminalBinding(optionsOf(props, written()), {
       onReady: (terminal) => emit('ready', terminal),
       onError: (error) => emit('error', error),
       onEvent: (event) => emit('event', event),
@@ -93,9 +100,9 @@ export const DocsTerminal = defineComponent({
     const setHost = (element: unknown) => {
       host = element as HTMLElement | null
     }
-    const update = () => binding.update(optionsOf(props))
+    const update = () => binding.update(optionsOf(props, written()))
     watch(() => [props.theme, props.pageContext], update, { deep: true })
-    watch(() => PROP_NAMES.map((name) => props[name]), update)
+    onBeforeUpdate(update)
     onMounted(() => binding.attach(host as HTMLElement))
     onBeforeUnmount(() => binding.detach())
     expose(

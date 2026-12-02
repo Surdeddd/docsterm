@@ -502,10 +502,30 @@ describe('DocsTerminal vue component', () => {
     expect(instances[0]?.calls).toStrictEqual([['setOptions', { ariaLabel: 'Shell' }]])
   })
 
-  it('takes the aria-label that is written last when ariaLabel and aria-label are both given', () => {
+  it('prefers ariaLabel to aria-label when both are written, in either order', () => {
     mountVue({ backend, ariaLabel: 'From option', 'aria-label': 'From attribute' })
     mountVue({ backend, 'aria-label': 'From attribute', ariaLabel: 'From option' })
-    expect(instances.map((instance) => instance.options.ariaLabel)).toEqual(['From attribute', 'From option'])
+    expect(instances.map((instance) => instance.options.ariaLabel)).toEqual(['From option', 'From option'])
+  })
+
+  it('falls back to aria-label when ariaLabel is written but undefined', () => {
+    mountVue({ backend, 'aria-label': 'From attribute', ariaLabel: undefined })
+    mountVue({ backend, ariaLabel: undefined, 'aria-label': 'From attribute' })
+    expect(instances.map((instance) => instance.options.ariaLabel)).toEqual(['From attribute', 'From attribute'])
+  })
+
+  it('applies a change of the ariaLabel that wins even when aria-label is written after it and stays the same', async () => {
+    const view = mountVue({ backend, ariaLabel: 'First', 'aria-label': 'Attribute' })
+    view.props.ariaLabel = 'Second'
+    await nextTick()
+    view.props['aria-label'] = 'Other attribute'
+    await nextTick()
+    view.props.ariaLabel = undefined
+    await nextTick()
+    expect(instances[0]?.calls).toStrictEqual([
+      ['setOptions', { ariaLabel: 'Second' }],
+      ['setOptions', { ariaLabel: 'Other attribute' }],
+    ])
   })
 
   it('puts id, title, role, class, style, aria-* and data-* on the host div and no option on it', () => {
