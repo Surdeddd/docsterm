@@ -209,6 +209,21 @@ const golden: Array<[string, Step[]]> = [
     ],
   ],
   [
+    'double-quoted operand words keep quotes, backslashes and tildes literal',
+    [
+      [
+        `printf '[%s]\\n' "\${UNSET:-'x'}" "\${UNSET:-a\\b}" "\${UNSET:-~/x}" "\${PROJECT:+'x'}"`,
+        "['x']\n[a\\b]\n[~/x]\n['x']\n",
+      ],
+      ['echo "${UNSET:=~}"; echo "$UNSET"', '~\n~\n'],
+      ['cd src; echo "${NONE:-~+}"', '~+\n'],
+      [`echo "\${NONE:-it's}"`, "it's\n"],
+      ['echo "${NONE:-a\\}b}" "${NONE:-"a  b"}" "${NONE:-\\$HOME}" "${NONE:-\\"q\\"}"', 'a}b a  b $HOME "q"\n'],
+      [`echo \${NONE:-'x'} \${NONE:-~/x}`, 'x /home/reader/x\n'],
+      [`X=hello; echo "\${X#'he'}" "\${X#"he"}"`, 'llo llo\n'],
+    ],
+  ],
+  [
     'a fatal expansion error discards the rest of the line',
     [
       ['echo ${MISSING:?is required}; echo after', 'docsterm: MISSING: is required\n', 1],

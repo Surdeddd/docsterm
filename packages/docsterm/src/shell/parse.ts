@@ -400,7 +400,8 @@ class Lexer {
     const operator = length ? undefined : PARAM_OPERATORS.find((candidate) => this.src.startsWith(candidate, this.pos))
     if (!operator) return this.unsupportedBraced(start)
     this.pos += operator.length
-    parts.push({ type: 'param', name, operator, word: this.readParamWord(), quoted })
+    const literal = quoted && !operator.startsWith('#') && !operator.startsWith('%')
+    parts.push({ type: 'param', name, operator, word: this.readParamWord(literal), quoted })
   }
 
   private readParamName(): string {
@@ -411,7 +412,7 @@ class Lexer {
     return name
   }
 
-  private readParamWord(): Word {
+  private readParamWord(quoted = false): Word {
     const start = this.pos
     const parts: Part[] = []
     for (;;) {
@@ -426,6 +427,10 @@ class Lexer {
         this.pos += 2
         continue
       }
+      if (quoted) {
+        this.readQuotedOperandPiece(parts)
+        continue
+      }
       if ("'\"\\$`".includes(char)) {
         this.readPiece(parts)
         continue
@@ -433,6 +438,21 @@ class Lexer {
       pushLiteral(parts, char, 'none')
       this.pos += 1
     }
+  }
+
+  private readQuotedOperandPiece(parts: Part[]): void {
+    const char = this.src[this.pos] as string
+    if (char === '"') return this.readDouble(parts)
+    if (char === '$') return this.readDollar(parts, true)
+    if (char === '`') return this.readBacktick(parts, true)
+    const next = this.src[this.pos + 1]
+    if (char === '\\' && next !== undefined && '$`"\\}'.includes(next)) {
+      pushLiteral(parts, next, 'double')
+      this.pos += 2
+      return
+    }
+    pushLiteral(parts, char, 'double')
+    this.pos += 1
   }
 
   private unsupportedBraced(start: number): never {
