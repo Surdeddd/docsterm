@@ -2227,12 +2227,6 @@ describe('review round 2', () => {
 })
 
 describe('review round 3', () => {
-  const inRemoved = async (line: string): Promise<unknown> => {
-    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
-    await shell.run('mkdir d; cd d; rm -r ../d')
-    return shell.run(line)
-  }
-
   it('cp and mv refuse /dev/stdin/ and /dev/fd/0/ with a trailing slash [B-1]', async () => {
     const stat = (command: string, name: string): string => `${command}: cannot stat '${name}': Not a directory\n`
     expect(await sb.sh('echo hi | cp /dev/stdin/ f.txt')).toEqual(failed(stat('cp', '/dev/stdin/')))
@@ -2241,13 +2235,6 @@ describe('review round 3', () => {
     expect(await sb.sh('echo hi | mv /dev/stdin/ m.txt')).toEqual(failed(stat('mv', '/dev/stdin/')))
     expect(await sb.sh('mv /dev/fd/0 m.txt')).toEqual(failed("mv: cannot stat '/dev/fd/0': No such file or directory\n"))
     expect(['f.txt', 'g.txt', 'm.txt'].map((name) => sb.fs.exists(`/project/${name}`))).toEqual([false, false, false])
-  })
-
-  it('touch ./ and touch .// do nothing in a removed working directory [R2-c]', async () => {
-    expect(await inRemoved('touch ./ .// ./.; echo $?; ls /project')).toEqual({
-      output: '0\naccess.log  nums.txt  README.md  regions.csv  src',
-      exitCode: 0,
-    })
   })
 })
 

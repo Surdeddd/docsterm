@@ -1116,12 +1116,11 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
       continue
     }
     const { path } = located
-    if (removedCwd(ctx, operand)) continue
     if (operand.endsWith('/') && !ctx.fs.isDir(path)) {
       unset(operand, ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path))
       continue
     }
-    if (ctx.fs.exists(path)) continue
+    if (ctx.fs.exists(path) || removedCwd(ctx, operand)) continue
     if (noCreate) {
       unset(operand, missingReason(ctx, path))
       continue
