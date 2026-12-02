@@ -604,10 +604,14 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   return io.result()
 })
 
+const byteNotation = (byte: number): string => {
+  const low = byte & 0x7f
+  const shown = low === 0x7f ? '^?' : low < 0x20 ? `^${String.fromCharCode(low + 64)}` : String.fromCharCode(low)
+  return byte >= 0x80 ? `M-${shown}` : shown
+}
+
 const caretNotation = (text: string): string =>
-  text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, (char) =>
-    char === '\x7f' ? '^?' : `^${String.fromCharCode(char.charCodeAt(0) + 64)}`,
-  )
+  text.replace(/[\x00-\x08\x0b-\x1f\x7f]|[^\x00-\x7f]+/g, (chars) => [...encoder.encode(chars)].map(byteNotation).join(''))
 
 const catTransform = (given: ReadonlySet<string>): ((text: string) => string) | null => {
   if (!['A', 'b', 'E', 'e', 'n', 's', 'T', 't', 'v'].some((flag) => given.has(flag))) return null

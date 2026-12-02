@@ -1208,6 +1208,13 @@ describe('cat [sb-29 ordering inside the builtin, sb-33]', () => {
       ok('     1\ta^M$\n     2\tb^M$\n     3\tx\ry$\n     4\t\r^M$\n     5\tend\r'),
     )
   })
+
+  it('cat -v shows bytes ≥ 0x80 in M- notation [SB-16]', async () => {
+    sb.fs.write('/project/u.txt', 'привет\n\u0085x\né\n')
+    expect(await sb.sh('cat -v u.txt')).toEqual(ok('M-PM-?M-QM-^@M-PM-8M-PM-2M-PM-5M-QM-^B\nM-BM-^Ex\nM-CM-)\n'))
+    expect(await sb.sh('cat -A u.txt')).toEqual(ok('M-PM-?M-QM-^@M-PM-8M-PM-2M-PM-5M-QM-^B$\nM-BM-^Ex$\nM-CM-)$\n'))
+    expect(await sb.sh('cat u.txt')).toEqual(ok('привет\n\u0085x\né\n'))
+  })
 })
 
 describe('operand order through write/writeError [sb-29]', () => {
