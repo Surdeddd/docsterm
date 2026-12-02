@@ -906,6 +906,29 @@ describe('DocsTerminal vue component with the real widget', () => {
     expect([onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [[failure]], []])
   })
 
+  it('reports a backend that fails to start to the error notification, once, and prints the reason in the terminal', async () => {
+    const failure = new Error('environment failed to start')
+    const broken: Backend = {
+      ...backend,
+      init: async () => {
+        throw failure
+      },
+    }
+    const open = vi.spyOn(TerminalClass.prototype, 'open')
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const view = mountVue({ backend: broken, onReady, onError })
+    await until(() => onError.mock.calls.length > 0, 'error')
+    await sleep(20)
+    expect(onError.mock.calls).toEqual([[failure]])
+    expect(onError.mock.calls[0]?.[0]).toBe(failure)
+    expect(onReady).not.toHaveBeenCalled()
+    const term = open.mock.contexts[0] as xterm.Terminal
+    expect(screen(term).join('\n')).toContain('environment failed to start')
+    expect(unhandled).toEqual([])
+    view.unmount()
+  })
+
   it('runs a backend that keeps private state when it is held in a deep ref', async () => {
     class Counting implements Backend {
       readonly id = 'counting'
