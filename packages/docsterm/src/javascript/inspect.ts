@@ -386,8 +386,10 @@ export function createInspector(): Inspector {
     return null
   }
 
-  const isNative = (callable: unknown): callable is (...args: unknown[]) => unknown =>
-    typeof callable === 'function' && attempt(() => NATIVE_PATTERN.test(functionToString(callable)), false)
+  const isNativeGetter = (callable: unknown, key: PropertyKey): callable is (...args: unknown[]) => unknown =>
+    typeof callable === 'function' &&
+    typeof key === 'string' &&
+    attempt(() => NATIVE_PATTERN.test(functionToString(callable)) && callable.name === 'get ' + key, false)
 
   const propertyName = (key: PropertyKey, enumerable: boolean | undefined): string => {
     if (typeof key === 'symbol') return symbolToString(key)
@@ -412,7 +414,7 @@ export function createInspector(): Inspector {
     if (descriptor.value !== undefined) {
       text = nested(ctx, descriptor.value, recurseTimes)
     } else if (read !== undefined) {
-      const shown = isNative(read) ? attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null) : null
+      const shown = isNativeGetter(read, key) ? attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null) : null
       if (shown !== null) text = nested(ctx, shown.value, recurseTimes)
       else text = descriptor.set !== undefined ? '[Getter/Setter]' : '[Getter]'
     } else if (descriptor.set !== undefined) {
@@ -435,7 +437,7 @@ export function createInspector(): Inspector {
         if (name === 'constructor' || includes(seen, name) || includes(keys, name)) continue
         seen.push(name)
         const read = attempt(() => ObjectGetOwnPropertyDescriptor(owner, name), undefined)?.get
-        if (!isNative(read)) continue
+        if (!isNativeGetter(read, name)) continue
         const shown = attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null)
         if (shown !== null) fields.push([name, shown.value])
       }

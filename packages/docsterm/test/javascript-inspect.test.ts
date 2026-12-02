@@ -231,30 +231,35 @@ describe('inspect: built-in objects', () => {
 
   it('Response, URL and Headers show their fields: native getters are read, entries of Headers, URLSearchParams and FormData listed [JS-7]', () => {
     const state = new WeakMap<object, { status: number; headers: Headers }>()
-    const native = (read: (self: object) => unknown) => new Proxy(function () {}, { apply: (_target, self: object) => read(self) })
+    const native = (key: string, read: (self: object) => unknown) =>
+      new Proxy(
+        Object.defineProperty(function () {}, 'name', { value: `get ${key}` }),
+        { apply: (_target, self: object) => read(self) },
+      )
     class FakeResponse {
       constructor(status: number) {
         state.set(this, { status, headers: new Headers({ 'content-type': 'text/plain' }) })
       }
     }
-    const field = (read: (self: { status: number; headers: Headers }) => unknown) =>
-      native((self) => {
+    const field = (key: string, read: (self: { status: number; headers: Headers }) => unknown) =>
+      native(key, (self) => {
         const fields = state.get(self)
         if (fields === undefined) throw new TypeError('Illegal invocation')
         return read(fields)
       })
     Object.defineProperties(FakeResponse.prototype, {
-      status: { get: field((fields) => fields.status), configurable: true },
-      ok: { get: field((fields) => fields.status < 300), configurable: true },
-      headers: { get: field((fields) => fields.headers), configurable: true },
-      broken: { get: native(() => { throw new Error('nope') }), configurable: true },
+      status: { get: field('status', (fields) => fields.status), configurable: true },
+      ok: { get: field('ok', (fields) => fields.status < 300), configurable: true },
+      headers: { get: field('headers', (fields) => fields.headers), configurable: true },
+      broken: { get: native('broken', () => { throw new Error('nope') }), configurable: true },
+      misnamed: { get: native('other', () => 'never read'), configurable: true },
       derived: { get: () => 'user getter, never called', configurable: true },
     })
     const headers = "headers: Headers { 'content-type' => 'text/plain' }"
     expect(inspect(new FakeResponse(201))).toBe(`FakeResponse {\n  status: 201,\n  ok: true,\n  ${headers}\n}`)
     expect(inspect(new FakeResponse(201), { breakLength: 120 })).toBe(`FakeResponse { status: 201, ok: true, ${headers} }`)
     expect(inspect(Object.create(FakeResponse.prototype))).toBe('FakeResponse {}')
-    const event = Object.defineProperty(new FakeResponse(404), 'isTrusted', { get: native(() => false), enumerable: true })
+    const event = Object.defineProperty(new FakeResponse(404), 'isTrusted', { get: native('isTrusted', () => false), enumerable: true })
     expect(inspect(event, { breakLength: 120 })).toBe(`FakeResponse { status: 404, ok: false, ${headers}, isTrusted: false }`)
     expect(inspect({ deep: { deeper: { response: new FakeResponse(200) } } })).toBe('{ deep: { deeper: { response: [FakeResponse] } } }')
     expect(inspect(new Intl.NumberFormat('en'))).toBe('NumberFormat [Intl.NumberFormat] {}')
@@ -272,6 +277,19 @@ describe('inspect: built-in objects', () => {
     expect(inspect({ e: new TypeError('bad') })).toBe('{ e: [TypeError: bad] }')
     expect(inspect(Object.assign(new Error('x'), { code: 'E_X' }))).toBe("Error: x { code: 'E_X' }")
     expect(inspect(new RangeError())).toBe('RangeError')
+  })
+
+  it('does not call a user getter that is a bound function, own or inherited [R-10]', () => {
+    let calls = 0
+    const count = function () {
+      calls += 1
+      return 1
+    }
+    const own = Object.defineProperty({}, 'x', { get: count.bind(null), enumerable: true })
+    class Thing {}
+    Object.defineProperty(Thing.prototype, 'y', { get: count.bind(null), configurable: true })
+    expect([inspect(own), inspect(new Thing())]).toEqual(['{ x: [Getter] }', 'Thing {}'])
+    expect(calls).toBe(0)
   })
 
   it('SharedArrayBuffer, DataView and arguments [JS-25]', () => {
