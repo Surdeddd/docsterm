@@ -765,4 +765,4 @@ Without a `worker-src` directive browsers fall back to `child-src` and then `scr
 
 ## Languages and themes
 
-Widget messages ship in English and Russian (`locale: 'en' | 'ru'`, default from the browser language). Themes: `light`, `dark`, `auto` or an object, see [Widget options](#widget-options).
+Widget messages ship in English and Russian (`locale: 'en' | 'ru'`, default from the browser language). Themes: `light`, `dark`, `auto` or an object, see [Widget options](#widget-options). An object theme without a `background` the widget can read (none, or one that is not a hex or `rgb()` color) takes its base from `prefers-color-scheme` and, like `'auto'`, follows later changes of the scheme.

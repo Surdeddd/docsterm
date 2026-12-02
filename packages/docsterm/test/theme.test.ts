@@ -179,6 +179,22 @@ describe('watchTheme', () => {
     expect(scheme.query.listeners.size).toBe(0)
   })
 
+  it('a partial object theme follows prefers-color-scheme changes', () => {
+    const scheme = fakeScheme(false)
+    const applied: Array<[string | undefined, string | undefined]> = []
+    const stop = watchTheme({ red: '#ff0000' }, (theme) => applied.push([theme.background, theme.red]))
+    scheme.flip(true)
+    stop()
+    scheme.flip(false)
+    expect(applied).toEqual([
+      [lightTheme.background, '#ff0000'],
+      [darkTheme.background, '#ff0000'],
+    ])
+    expect(scheme.query.listeners.size).toBe(0)
+    watchTheme({ background: '#101820' }, () => undefined)
+    expect(scheme.query.listeners.size).toBe(0)
+  })
+
   it('works without matchMedia', () => {
     const applied: Array<string | undefined> = []
     const stop = watchTheme('auto', (theme) => applied.push(theme.background))
