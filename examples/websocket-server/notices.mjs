@@ -14,6 +14,7 @@ const CATALOG = {
     lostBoundary: () => 'the shell lost its command boundary; started a fresh sandbox',
     restartFailed: () => 'the sandbox could not be restarted',
     startFailed: () => 'the sandbox could not be started',
+    sandboxEnded: () => 'the sandbox ended before the command could start',
     sessionLimit: ({ duration }) => `session time limit of ${duration} reached`,
   },
   ru: {
@@ -29,6 +30,7 @@ const CATALOG = {
     lostBoundary: () => 'оболочка потеряла границу команды; запущена новая песочница',
     restartFailed: () => 'не удалось перезапустить песочницу',
     startFailed: () => 'не удалось запустить песочницу',
+    sandboxEnded: () => 'песочница завершилась раньше, чем команда успела начаться',
     sessionLimit: ({ duration }) => `достигнут лимит длительности сессии (${duration})`,
   },
 }

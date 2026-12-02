@@ -111,7 +111,7 @@ Server notices are written into the output of the command as one line starting w
 | 1 | a second `run` while another command is running (`another command is still running`) |
 | 2 | the command was rejected: not a string, longer than `MAX_COMMAND_LENGTH`, or containing control characters other than tab and newline |
 | 124 | the command received no input from the reader for `COMMAND_TIMEOUT_MS` (`command timed out after … without input`) |
-| 125 | the sandbox could not be started, or no fresh sandbox could replace it (`the sandbox could not be restarted`): a command waiting to start gets 125, while the command that was running gets the same notice with the code it would have had (130 after `cancel`, 124 after a timeout, otherwise its own); the connection is then closed with 1011 |
+| 125 | the sandbox could not be started, no fresh sandbox could replace it (`the sandbox could not be restarted`), or it ended while a command was waiting to start (`the sandbox ended before the command could start`): a command waiting to start gets 125, while the command that was running gets the same notice with the code it would have had (130 after `cancel`, 124 after a timeout, otherwise its own); the connection is then closed with 1011 |
 | 130 | cancelled with `cancel` |
 | N | `exit N`: the shell ended; the server starts a fresh sandbox, says so (`the shell exited with code N; started a fresh sandbox`) and reports N. Files, variables and the working directory are reset. |
 

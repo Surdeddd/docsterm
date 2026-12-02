@@ -292,12 +292,15 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }, config.boundaryTimeoutMs)
   }
 
+  const answerQueued = (key) => {
+    if (!queued) return
+    const request = queued
+    queued = null
+    answer(request, key, {}, EXIT_UNAVAILABLE)
+  }
+
   const abandonSession = () => {
-    if (queued) {
-      const request = queued
-      queued = null
-      answer(request, 'restartFailed', {}, EXIT_UNAVAILABLE)
-    }
+    answerQueued('restartFailed')
     close(1011, 'sandbox unavailable')
   }
 
@@ -422,6 +425,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }
     log('shell-exit', { code })
     teardown()
+    answerQueued('sandboxEnded')
     close(1011, 'sandbox ended')
   }
 
@@ -533,11 +537,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (disposed) return
       log('sandbox-unavailable')
       clearTimeout(readyTimer)
-      if (queued) {
-        const request = queued
-        queued = null
-        answer(request, 'startFailed', {}, EXIT_UNAVAILABLE)
-      }
+      answerQueued('startFailed')
       close(1011, 'sandbox unavailable')
       return
     }

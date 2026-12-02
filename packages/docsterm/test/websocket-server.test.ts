@@ -1347,6 +1347,27 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 30_000)
 
+  it('answers the queued command when the shell exits while the server waits for its prompt marker', async () => {
+    const exiting = await startServer({ READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(exiting.url)
+      const setup = 'stty() { if [ -e armed ]; then case "$*" in *-icanon*) exit 9;; esac; fi; command stty "$@"; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      const second = client.start(2, ": > armed; (trap '' INT; printf started; sleep 1)")
+      await second.waitFor('started')
+      second.cancel()
+      const third = client.start(3, 'echo third')
+      expect(await second.done).toMatchObject({ output: 'started^C', code: 130 })
+      expect(await third.done).toMatchObject({
+        output: 'docsterm-server: the sandbox ended before the command could start\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox ended' })
+    } finally {
+      await exiting.stop()
+    }
+  }, 30_000)
+
   it('writes the release line again before a BOUNDARY_TIMEOUT_MS of 1000 runs out', async () => {
     const strict = await startServer({ BOUNDARY_TIMEOUT_MS: '1000', READY_WAIT_MS: '1000' })
     try {
