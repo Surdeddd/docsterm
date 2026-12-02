@@ -237,7 +237,7 @@ export class ShellFileSystem {
     if (isWithin(destination, source)) throw new FsError('EINVAL', destination)
     if (this.isFile(destination)) throw new FsError('ENOTDIR', destination)
     if (!this.isDir(destination)) this.assertParentDirectory(destination)
-    const target = (path: string): string => destination + path.slice(source.length)
+    const target = (path: string): string => normalizePath(destination + path.slice(source.length))
     const copiedDirs = Array.from(this.dirs).filter((path) => path !== source && isWithin(path, source))
     const copiedFiles = Array.from(this.files).filter(([path]) => isWithin(path, source))
     const fileClash = copiedDirs.find((path) => this.files.has(target(path)))

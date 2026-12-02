@@ -1969,6 +1969,19 @@ describe('tail -f without a readable file [SB-32]', () => {
   })
 })
 
+describe('review round 1', () => {
+  it('cp -r dir/. / merges into the root without malformed paths [R-1]', async () => {
+    expect(await sb.sh('cp -r src/. /')).toEqual(ok(''))
+    expect(await sb.sh('cat /index.ts')).toEqual(ok(INDEX))
+    expect(sb.fs.list('/')).toEqual(['config.ts', 'home', 'index.ts', 'project'])
+    expect(sb.fs.entries().filter((path) => path.startsWith('//'))).toEqual([])
+    sb.fs.mkdir('/project/src/sub')
+    sb.fs.write('/project/src/sub/y.md', 'why\n')
+    expect(await sb.sh('cp -rv src/sub/. /')).toEqual(ok("'src/sub/./y.md' -> '/./y.md'\n"))
+    expect(sb.fs.read('/y.md')).toBe('why\n')
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({
