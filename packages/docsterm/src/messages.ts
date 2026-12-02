@@ -63,6 +63,7 @@ export interface Messages {
   jsGlobals: string
   jsGlobalNotCloneable: string
   jsInitTimedOut: string
+  jsWorkerWithoutToken: string
   jsReplDescription: string
   jsParserFailed: string
   aiDoesNotFit: string
@@ -170,6 +171,8 @@ const en: Messages = {
   jsGlobalNotCloneable:
     'the global "{name}" cannot be passed to the worker: only cloneable data is allowed (no functions or DOM objects)',
   jsInitTimedOut: 'the JavaScript worker did not start within {seconds} s',
+  jsWorkerWithoutToken:
+    'the JavaScript worker answered without the token of init, so it speaks the 0.8 protocol: run the current WORKER_SOURCE in it, or echo the token in every message (protocol 0.9)',
   jsReplDescription:
     'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, top-level await works, declarations persist between commands. console.log, table, dir, count, time and group print to the terminal. No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket and Worker; import() needs an absolute URL.',
   jsParserFailed: 'cannot load the JavaScript parser',
@@ -280,6 +283,8 @@ const ru: Messages = {
   jsGlobalNotCloneable:
     'глобальную переменную "{name}" нельзя передать в воркер: допустимы только клонируемые данные (без функций и DOM-объектов)',
   jsInitTimedOut: 'JavaScript-воркер не запустился за {seconds} с',
+  jsWorkerWithoutToken:
+    'JavaScript-воркер ответил без токена из init, то есть говорит на протоколе 0.8: запусти в нём текущий WORKER_SOURCE или возвращай этот токен в каждом сообщении (протокол 0.9)',
   jsReplDescription:
     'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() нужен абсолютный URL.',
   jsParserFailed: 'не удалось загрузить парсер JavaScript',

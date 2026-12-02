@@ -713,6 +713,26 @@ describe('init deadline', () => {
     expect(legacy.terminated).toBe(true)
   })
 
+  it('a worker that does not echo the start token fails at once, with a reason that names the cause [R-4]', async () => {
+    class TokenlessWorker extends FakeWorker {
+      override postMessage(message: HostMessage): void {
+        super.postMessage(message)
+        this.token = undefined
+      }
+    }
+    const reason = {
+      en: 'the JavaScript worker answered without the token of init, so it speaks the 0.8 protocol: run the current WORKER_SOURCE in it, or echo the token in every message (protocol 0.9)',
+      ru: 'JavaScript-воркер ответил без токена из init, то есть говорит на протоколе 0.8: запусти в нём текущий WORKER_SOURCE или возвращай этот токен в каждом сообщении (протокол 0.9)',
+    }
+    for (const initTimeoutMs of [10_000, 0]) {
+      const worker = new TokenlessWorker(answer('1'))
+      const backend = createJavaScriptBackend({ createWorker: () => worker, initTimeoutMs })
+      await expect(backend.init(host())).rejects.toThrow(new Error(reason.en))
+      expect(worker.terminated).toBe(true)
+      await expect(backend.run('1', session('ru').context)).resolves.toEqual({ output: reason.ru, exitCode: 1 })
+    }
+  })
+
   it.each([0, Number.POSITIVE_INFINITY])('waits for the worker without a deadline when initTimeoutMs is %s', async (initTimeoutMs) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const worker = new FakeWorker(answer('1'), false)
