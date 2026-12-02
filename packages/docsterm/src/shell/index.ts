@@ -100,6 +100,7 @@ interface Runtime {
   readonly context: RunContext | undefined
   readonly locale: Locale
   readonly signal: AbortSignal | undefined
+  readonly shell: ShellState
   stopped(): boolean
   interactive(run: InteractiveRun): Promise<BackendRunResult>
 }
@@ -773,7 +774,7 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
       stdin = pipe?.text() ?? ''
     }
   } finally {
-    if (relocate(state, rt.fs)) {
+    if (relocate(state, rt.fs) && state === rt.shell) {
       complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdGone, { path: state.cwd }))
     }
   }
@@ -971,6 +972,7 @@ export function createShellBackend(options: ShellBackendOptions = {}): Backend {
       context: view,
       locale: runLocale,
       signal: context ? session.signal : undefined,
+      shell: state,
       stopped: session.stopped,
       interactive: session.interactive,
     }

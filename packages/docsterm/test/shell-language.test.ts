@@ -590,6 +590,22 @@ describe('a removed working directory', () => {
       [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
     ],
     [
+      'one notice after the output for a removal inside $( ) [P-2]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b', `a b\n${MOVED}`]],
+    ],
+    [
+      'one notice for a removal inside backquotes [P-2]',
+      [['mkdir d; cd d; echo `rm -r ../d`', `\n${MOVED}`]],
+    ],
+    [
+      'one notice and an empty value for an assigned substitution [P-2]',
+      [['mkdir d; cd d; x=$(rm -r ../d); echo "[$x]"', `${MOVED}[]\n`]],
+    ],
+    [
+      'a substitution moves its own copy of the shell silently [P-2]',
+      [['mkdir d; cd d; echo $(rm -r ../d; touch y); ls y', `\n${MOVED}y\n`]],
+    ],
+    [
       'a page command that moves to a missing path [P-3]',
       [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
     ],
