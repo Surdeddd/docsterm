@@ -51,6 +51,11 @@ describe('keyStore', () => {
     expect(keyStore.get('docsterm:key')).toBeNull()
   })
 
+  it('reads nothing for a key it never kept when reading the storage throws', () => {
+    vi.stubGlobal('localStorage', { getItem: denied, setItem: denied, removeItem: denied })
+    expect(keyStore.get('docsterm:never-kept')).toBeNull()
+  })
+
   it('set returns false and the key still works for this page when storage throws', () => {
     const readable = memoryStorage()
     vi.stubGlobal('localStorage', { getItem: readable.getItem, setItem: denied, removeItem: denied })
