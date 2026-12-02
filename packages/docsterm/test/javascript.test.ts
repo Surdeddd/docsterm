@@ -587,6 +587,26 @@ describe('output limit', () => {
     expect(writes).toEqual(['x'.repeat(12), `\n${LIMIT_NOTE(12)}\n`])
   })
 
+  it('cuts the first line of an error at the room left, or at 200 characters, and notes it [N-2]', async () => {
+    const huge = `Uncaught Symbol(${'y'.repeat(300_000)})`
+    const respond: Respond = (message, self) => {
+      self.emit({ type: 'log', id: message.id, text: 'abcd' })
+      queueMicrotask(() => self.emit({ type: 'result', id: message.id, error: huge }))
+    }
+    for (const [outputLimit, kept] of [
+      [100, 200],
+      [1000, 995],
+    ] as const) {
+      const backend = createJavaScriptBackend({ createWorker: () => new FakeWorker(respond), outputLimit })
+      await backend.init(host())
+      await expect(backend.run('boom()')).resolves.toEqual({
+        output: `abcd\n${huge.slice(0, kept)}\n${LIMIT_NOTE(outputLimit)}`,
+        exitCode: 1,
+      })
+      backend.dispose()
+    }
+  })
+
   it('caps output that arrives between commands as well [review: output cap]', async () => {
     const hostWrites: string[] = []
     const worker = new FakeWorker(answer('1'))

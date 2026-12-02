@@ -47,6 +47,7 @@ const MAX_DELAY_MS = 2 ** 31 - 1
 const DESCRIPTION_LIMIT = 600
 const EARLY_CRASH_LIMIT = 3
 const CANCEL_GRACE_MS = 300
+const ERROR_LINE_FLOOR = 200
 const EXIT_INTERRUPTED = 130
 const EXIT_TIMED_OUT = 124
 
@@ -91,6 +92,11 @@ function normalizeTimeout(value: number | undefined, fallback: number): number |
   const ms = value ?? fallback
   if (!Number.isFinite(ms) || ms <= 0) return null
   return Math.min(ms, MAX_DELAY_MS)
+}
+
+function cut(text: string, length: number): string {
+  const kept = text.slice(0, length)
+  return /[\ud800-\udbff]$/.test(kept) ? kept.slice(0, -1) : kept
 }
 
 function normalizeLimit(value: number | undefined): number | null {
@@ -279,14 +285,15 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     const note = run.budget.full ? [] : [formatMessage(getMessages(localeOf(run.context)).wasiOutputLimit, { limit: outputLimit })]
     if (failed) {
       const end = text.indexOf('\n')
-      if (end === -1) return [text]
+      const first = end === -1 ? text : text.slice(0, end)
+      const line = first.length > Math.max(room, ERROR_LINE_FLOOR) ? cut(first, Math.max(room, ERROR_LINE_FLOOR)) : first
+      if (line === text) return [text]
       run.budget.full = true
-      return [text.slice(0, end)].concat(note)
+      return [line].concat(note)
     }
     if (run.budget.full) return []
     run.budget.full = true
-    let kept = text.slice(0, room)
-    if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
+    const kept = cut(text, room)
     return kept === '' ? note : [kept].concat(note)
   }
 
