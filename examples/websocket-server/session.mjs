@@ -90,6 +90,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const messageBucket = createTokenBucket({ capacity: config.messageBurst, perSecond: config.messagesPerSecond })
   const idleOutputBucket = createTokenBucket({ capacity: IDLE_OUTPUT_BYTES, perSecond: IDLE_OUTPUT_BYTES })
   const limitedLog = createLogLimiter(log, { perWindow: 1, windowMs: 10_000 })
+  const holdLimit = config.stdinBurstBytes + config.maxStdinLength
 
   const currentPrompt = () => promptFor(pwd || home, home)
 
@@ -622,7 +623,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     flushResize()
     if (!active.reason) armTimeout(active)
     if (!active.holding) writeKeys(active, data)
-    else if (active.started || active.held.length + data.length <= config.maxStdinLength) active.held += data
+    else if (active.held.length + data.length <= (active.started ? holdLimit : config.maxStdinLength)) active.held += data
     else overflowed(active)
   }
 

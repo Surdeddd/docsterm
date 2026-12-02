@@ -859,6 +859,48 @@ describe('websocket reference server: sessions', () => {
     expect(counts).toEqual(['40000\r\n', '40000\r\n'])
   }, 30_000)
 
+  it('drops signal-dense input beyond STDIN_BURST_BYTES plus MAX_STDIN_LENGTH held for a started command', async () => {
+    const bounded = await startServer({
+      STDIN_BURST_BYTES: '1024',
+      STDIN_BYTES_PER_SECOND: '4096',
+      MAX_STDIN_LENGTH: '1000',
+      CANCEL_GRACE_MS: '300',
+    })
+    const bound = 1024 + 1000
+    const segment = `${'a'.repeat(99)}\u0003`
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    try {
+      const client = await connectReady(bounded.url)
+      const counter =
+        'stty raw -echo; perl -e \'$| = 1; print "ready\\r\\n"; while (sysread(STDIN, $b, 65536)) { $n += length $b; print "$n\\r\\n" }\''
+      const run = client.start(1, counter, {}, 60_000)
+      await run.waitFor('ready\r\n')
+      const counted = () => Number([...run.output().matchAll(/(\d+)\r\n/g)].at(-1)?.[1] ?? 0)
+      let sent = 0
+      for (const started = Date.now(); Date.now() - started < 3000; sent += segment.length) {
+        run.stdin(segment)
+        await sleep(33)
+      }
+      const atStop = counted()
+      for (let last = -1; counted() !== last; ) {
+        last = counted()
+        await sleep(1500)
+      }
+      const delivered = counted()
+      run.cancel()
+      const notice = 'docsterm-server: too much input at once; some of it was dropped'
+      const result = await run.done
+      expect({
+        notices: result.output.split(notice).length - 1,
+        code: result.code,
+        heldAtStopWithinBound: delivered - atStop <= bound + segment.length,
+        dropped: delivered < sent,
+      }).toEqual({ notices: 1, code: 130, heldAtStopWithinBound: true, dropped: true })
+    } finally {
+      await bounded.stop()
+    }
+  }, 60_000)
+
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
     const client = await connectReady(server.url)
     expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
