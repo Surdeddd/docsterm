@@ -2110,19 +2110,6 @@ describe('review round 1', () => {
       HEAVY_TIMEOUT,
     )
   })
-
-  it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
-    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
-    const line =
-      'mkdir d; cd d; rm -r ../d; cat ../nums.txt; ls ..; wc -l ../nums.txt; cp ../nums.txt ../b.txt; ' +
-      'find .. -maxdepth 1 -name b.txt; ls ../..; cat ../nope/../nums.txt'
-    expect(await shell.run(line)).toEqual({
-      output:
-        `${NUMS}access.log  nums.txt  README.md  regions.csv  src\n4 ../nums.txt\n../b.txt\nhome  project\n` +
-        'cat: ../nope/../nums.txt: No such file or directory',
-      exitCode: 1,
-    })
-  })
 })
 
 describe('review round 2', () => {

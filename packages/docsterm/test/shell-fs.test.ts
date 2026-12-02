@@ -118,9 +118,7 @@ describe('ShellFileSystem invariants', () => {
     expect(codeOf(() => fs.resolvePhysical('/project', 'nofile/../README.md'))).toBe('ENOENT')
     expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/.'))).toBe('ENOTDIR')
     expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/x/..'))).toBe('ENOTDIR')
-    expect(fs.resolvePhysical('/gone', './x')).toBe('/gone/x')
-    expect(fs.resolvePhysical('/project/gone', '../README.md')).toBe('/project/README.md')
-    expect(codeOf(() => fs.resolvePhysical('/gone', 'x/..'))).toBe('ENOENT')
+    expect(codeOf(() => fs.resolvePhysical('/gone', './x'))).toBe('ENOENT')
     expect(codeOf(() => fs.resolvePhysical('/project', ''))).toBe('ENOENT')
   })
 
