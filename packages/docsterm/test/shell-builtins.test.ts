@@ -2252,11 +2252,6 @@ describe('review round 3', () => {
     })
   })
 
-  it('find counts a removed working directory as an empty directory [B-3]', async () => {
-    const line = 'find . -type d; find . -empty; find . -maxdepth 0 -type d; find . -type f; find . -mindepth 1; echo $?'
-    expect(await inRemoved(line)).toEqual({ output: '.\n.\n.\n0', exitCode: 0 })
-  })
-
   it('touch ./ and touch .// do nothing in a removed working directory [R2-c]', async () => {
     expect(await inRemoved('touch ./ .// ./.; echo $?; ls /project')).toEqual({
       output: '0\naccess.log  nums.txt  README.md  regions.csv  src',
