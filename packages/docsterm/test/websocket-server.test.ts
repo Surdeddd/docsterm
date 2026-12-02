@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import {
   closeSync,
   copyFileSync,
@@ -1222,13 +1222,20 @@ describe('websocket reference server: sessions', () => {
 
   describe('input the program does not read', () => {
     const counter =
-      'perl -e \'$| = 1; my ($n, $r) = (0, ""); vec($r, fileno(STDIN), 1) = 1; while (select(my $w = $r, undef, undef, 2) > 0) { my $got = sysread(STDIN, my $b, 65536); last unless $got; $n += $got } print "n=$n\\r\\n"\''
-    const digestCounter =
       'perl -MDigest::SHA=sha256_hex -e \'$| = 1; my ($n, $all, $r) = (0, "", ""); vec($r, fileno(STDIN), 1) = 1; while (select(my $w = $r, undef, undef, 2) > 0) { my $got = sysread(STDIN, my $b, 65536); last unless $got; $n += $got; $all .= $b } print "n=$n sha=" . sha256_hex($all) . "\\r\\n"\''
     const notice = 'docsterm-server: too much input at once; some of it was dropped'
     const fast = { STDIN_BYTES_PER_SECOND: '1048576', MAX_STDIN_LENGTH: '1000', MESSAGE_BURST: '1000', MESSAGES_PER_SECOND: '1000' }
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     const randomText = (length: number): string => randomBytes(length).toString('base64').slice(0, length)
+    const MIXED = [...'abcdefghijklmnopqrstuvwxyz0123456789 \r\n\u0004éß€😀']
+    const randomMixed = (units: number): string => {
+      let text = ''
+      for (;;) {
+        const char = MIXED[randomInt(MIXED.length)] as string
+        if (text.length + char.length > units) return text
+        text += char
+      }
+    }
     const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
     const flood = async (send: (data: string) => void, ms: number): Promise<number> => {
       let sent = 0
@@ -1241,41 +1248,68 @@ describe('websocket reference server: sessions', () => {
 
     it('drops it beyond STDIN_BURST_BYTES plus MAX_STDIN_LENGTH and idles while the terminal is full', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'docsterm-cpu-'))
-      const hook = join(dir, 'cpu.mjs')
+      const hook = join(dir, 'probe.mjs')
       writeFileSync(
         hook,
-        "process.on('SIGUSR2', () => { const { user, system } = process.cpuUsage(); process.stderr.write(`probe-cpu ${user + system}\\n`) })\n",
+        [
+          "import fs from 'node:fs'",
+          "import { syncBuiltinESMExports } from 'node:module'",
+          'let taken = 0',
+          'const write = fs.write',
+          'fs.write = (fd, buffer, offset, length, position, callback) =>',
+          '  write(fd, buffer, offset, length, position, (error, written) => {',
+          '    if (!error) taken += written',
+          '    callback(error, written)',
+          '  })',
+          'syncBuiltinESMExports()',
+          "process.on('SIGUSR2', () => {",
+          '  const { user, system } = process.cpuUsage()',
+          '  process.stderr.write(`probe-sample ${user + system} ${taken}\\n`)',
+          '})',
+          '',
+        ].join('\n'),
       )
       const bounded = await startServer({ ...fast, STDIN_BURST_BYTES: '4096' }, ['--import', pathToFileURL(hook).href])
       const bound = 4096 + 1000
-      const samples = () => [...bounded.logs().matchAll(/probe-cpu (\d+)\n/g)].map((match) => Number(match[1]) / 1e6)
-      const cpu = async (): Promise<number> => {
+      const samples = () =>
+        [...bounded.logs().matchAll(/probe-sample (\d+) (\d+)\n/g)].map((match) => ({
+          cpu: Number(match[1]) / 1e6,
+          taken: Number(match[2]),
+        }))
+      const sample = async () => {
         const count = samples().length
         process.kill(bounded.pid, 'SIGUSR2')
-        await poll(() => samples().length > count, 'a CPU sample')
-        return samples().at(-1) ?? 0
+        await poll(() => samples().length > count, 'a sample of the server')
+        return samples().at(-1) ?? { cpu: 0, taken: 0 }
       }
       try {
         const client = await connectReady(bounded.url)
         const run = client.start(1, `stty raw -echo; printf ready; sleep 8; ${counter}`, {}, 60_000)
         await run.waitFor('ready')
+        const before = await sample()
         const sent = await flood((data) => run.stdin(data), 3000)
-        const idleFrom = await cpu()
+        const full = await sample()
         await sleep(2000)
-        const idle = (await cpu()) - idleFrom
+        const idle = (await sample()).cpu - full.cpu
         const result = await run.done
         const received = Number(/n=(\d+)/.exec(result.output)?.[1])
-        expect({
-          notices: result.output.split(notice).length - 1,
-          logged: bounded.logs().includes(' unread-input-dropped '),
-          idleBelowOneFifthOfACore: idle < 0.4,
-          backlogWithinBoundAndPtyBuffers: received <= bound + 128 * 1024,
-          dropped: received < sent / 2,
-        }).toEqual({
+        const waiting = received - (full.taken - before.taken)
+        expect(
+          {
+            notices: result.output.split(notice).length - 1,
+            logged: bounded.logs().includes(' unread-input-dropped '),
+            idleBelowOneFifthOfACore: idle < 0.4,
+            waitingWithinTheBound: waiting <= bound,
+            waitingFillsTheBound: waiting > bound - 2000,
+            dropped: received < sent / 2,
+          },
+          `${waiting} bytes waited in the server, the bound is ${bound}`,
+        ).toEqual({
           notices: 1,
           logged: true,
           idleBelowOneFifthOfACore: true,
-          backlogWithinBoundAndPtyBuffers: true,
+          waitingWithinTheBound: true,
+          waitingFillsTheBound: true,
           dropped: true,
         })
       } finally {
@@ -1324,14 +1358,21 @@ describe('websocket reference server: sessions', () => {
       }
     }, 30_000)
 
-    it('delivers the same input whole to a program that reads it', async () => {
+    it('delivers random input whole and in order to a program that reads it', async () => {
       const reading = await startServer({ ...fast, STDIN_BURST_BYTES: '65536' })
       try {
         const client = await connectReady(reading.url)
         const run = client.start(1, `stty raw -echo; printf ready; ${counter}`, {}, 60_000)
         await run.waitFor('ready')
-        const sent = await flood((data) => run.stdin(data), 3000)
-        expect((await run.done).output).toBe(`readyn=${sent}\r\n`)
+        const typed: string[] = []
+        for (const started = Date.now(); Date.now() - started < 3000; ) {
+          const message = randomMixed(1000)
+          typed.push(message)
+          run.stdin(message)
+          await sleep(5)
+        }
+        const all = typed.join('')
+        expect((await run.done).output).toBe(`readyn=${Buffer.byteLength(all)} sha=${sha256(all)}\r\n`)
       } finally {
         await reading.stop()
       }
@@ -1365,7 +1406,7 @@ describe('websocket reference server: sessions', () => {
       const typing = await startServer({ READY_WAIT_MS: '1000' })
       try {
         const client = await connectReady(typing.url)
-        const run = client.start(1, `stty raw -echo; printf ready; sleep 1; ${digestCounter}`, {}, 60_000)
+        const run = client.start(1, `stty raw -echo; printf ready; sleep 1; ${counter}`, {}, 60_000)
         await run.waitFor('ready')
         const before = randomText(50_000)
         const after = randomText(50_000)
