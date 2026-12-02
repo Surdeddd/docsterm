@@ -785,14 +785,31 @@ const parseInteger = (text: string): number => {
   return match[1] === '-' ? -value : value
 }
 
+const INTEGER_PREFIX = /^\s*[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)/
+const REAL_PREFIX = /^\s*[+-]?(?:inf(?:inity)?|nan|0x[0-9a-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i
+
+const numericPrefix = (arg: string, pattern: RegExp, state: PrintfState): string | null => {
+  const found = pattern.exec(arg)?.[0]
+  if (found === undefined) {
+    printfError(state, `printf: '${arg}': expected a numeric value\n`)
+    return null
+  }
+  if (found.length < arg.length) printfError(state, `printf: '${arg}': value not completely converted\n`)
+  return found.trim()
+}
+
+const parseReal = (text: string): number => {
+  const body = text.replace(/^[+-]/, '').toLowerCase()
+  const magnitude = body.startsWith('inf') ? Infinity : body === 'nan' ? NaN : Number(body)
+  return text.startsWith('-') ? -magnitude : magnitude
+}
+
 const toNumber = (arg: string | undefined, state: PrintfState, integer: boolean): number => {
   if (arg === undefined || arg === '') return 0
   if (arg.startsWith("'") || arg.startsWith('"')) return arg.length > 1 ? (arg.codePointAt(1) as number) : 0
-  const text = arg.trim()
-  const value = integer ? parseInteger(text) : Number(text)
-  if (!Number.isNaN(value)) return value
-  printfError(state, `printf: '${arg}': expected a numeric value\n`)
-  return 0
+  const text = numericPrefix(arg, integer ? INTEGER_PREFIX : REAL_PREFIX, state)
+  if (text === null) return 0
+  return integer ? parseInteger(text) : parseReal(text)
 }
 
 const ALTERNATE_PREFIX: Readonly<Partial<Record<string, string>>> = { o: '0', x: '0x', X: '0X' }
@@ -812,11 +829,9 @@ const parseBigInteger = (text: string): bigint | null => {
 const toInteger = (arg: string | undefined, state: PrintfState, unsigned: boolean): bigint => {
   if (arg === undefined || arg === '') return 0n
   if (arg.startsWith("'") || arg.startsWith('"')) return BigInt(arg.length > 1 ? (arg.codePointAt(1) as number) : 0)
-  const value = parseBigInteger(arg.trim())
-  if (value === null) {
-    printfError(state, `printf: '${arg}': expected a numeric value\n`)
-    return 0n
-  }
+  const text = numericPrefix(arg, INTEGER_PREFIX, state)
+  const value = text === null ? null : parseBigInteger(text)
+  if (value === null) return 0n
   const outOfRange = (clamped: bigint): bigint => {
     printfError(state, `printf: '${arg}': Numerical result out of range\n`)
     return clamped
@@ -936,7 +951,7 @@ const formatConversion = (
   const value = toNumber(arg, state, false)
   let body = formatFloat(Math.abs(value), conversion, precision ?? 6, flags.includes('#'))
   if (conversion === conversion.toUpperCase()) body = body.toUpperCase()
-  return padNumber(signOf(value < 0 || Object.is(value, -0), flags), '', body, flags, width, true)
+  return padNumber(signOf(value < 0 || Object.is(value, -0), flags), '', body, flags, width, Number.isFinite(value))
 }
 
 const formatOnce = (format: string, state: PrintfState): void => {

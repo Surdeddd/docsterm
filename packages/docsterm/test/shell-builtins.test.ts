@@ -1413,6 +1413,19 @@ describe('printf', () => {
     expect(await sb.sh("printf '%G %E %f\\n' 1e-10 123.456 -2.5")).toEqual(ok('1E-10 1.234560E+02 -2.500000\n'))
   })
 
+  it('printf converts the numeric prefix and flags leftovers [SB-20]', async () => {
+    const partial = (arg: string): string => `printf: '${arg}': value not completely converted\n`
+    expect(await sb.sh("printf '%d\\n' 1.5")).toEqual(failed(partial('1.5'), 1, '1\n'))
+    expect(await sb.sh("printf '%d\\n' 12abc")).toEqual(failed(partial('12abc'), 1, '12\n'))
+    expect(await sb.sh("printf '%d|' '12 ' ' 12'")).toEqual(failed(partial('12 '), 1, '12|12|'))
+    expect(await sb.sh("printf '%d %i\\n' 08 0x")).toEqual(failed(partial('08') + partial('0x'), 1, '0 0\n'))
+    expect(await sb.sh("printf '%f|%.*f\\n' 1.5abc 2x 1")).toEqual(failed(partial('1.5abc') + partial('2x'), 1, '1.500000|1.00\n'))
+    expect(await sb.sh("printf '%f %f %f %e %g\\n' inf -inf nan INFINITY Nan")).toEqual(ok('inf -inf nan inf nan\n'))
+    expect(await sb.sh("printf '%5.1f|%05f|\\n' nan -inf")).toEqual(ok('  nan| -inf|\n'))
+    expect(await sb.sh("printf '%d\\n' inf")).toEqual(failed("printf: 'inf': expected a numeric value\n", 1, '0\n'))
+    expect(await sb.sh("printf '%f\\n' .")).toEqual(failed("printf: '.': expected a numeric value\n", 1, '0.000000\n'))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))
