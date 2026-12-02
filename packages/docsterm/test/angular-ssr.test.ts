@@ -60,6 +60,17 @@ describe('DocsTerminalComponent on the server', () => {
     expect(constructed).toEqual([])
   })
 
+  it('renders an [attr.aria-label] binding on the host and drops a static aria-label', async () => {
+    const html = await render(
+      '<docsterm-terminal id="bound" [attr.aria-label]="\'bound label\'" [backend]="backend" /><docsterm-terminal id="fixed" aria-label="Static" [backend]="backend" />',
+    )
+    const hosts = html.match(/<docsterm-terminal\b[^>]*>/g) ?? []
+    expect(hosts).toHaveLength(2)
+    expect(hosts[0]).toContain('aria-label="bound label"')
+    expect(hosts[1]).not.toContain('aria-label')
+    expect(constructed).toEqual([])
+  })
+
   it('touches no DOM global: there is none, and rendering still succeeds', async () => {
     expect([typeof document, typeof window, typeof MutationObserver]).toEqual(['undefined', 'undefined', 'undefined'])
     await expect(render('<docsterm-terminal [backend]="backend" aria-label="Shell" />')).resolves.toContain(

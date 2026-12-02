@@ -21,12 +21,15 @@ import { createMockBackend } from 'docsterm/mock'
       (terminalError)="status.set('failed')"
       (terminalEvent)="record($event)"
     />
+    <docsterm-terminal id="attributed" [attr.aria-label]="attrLabel()" [backend]="other" />
     <p id="status">{{ status() }}</p>
   `,
 })
 export class App {
   readonly terminal = viewChild.required(DocsTerminalComponent)
   readonly backend = createMockBackend({ script: { hello: { output: 'hi from mock' } } })
+  readonly other = createMockBackend({ script: {} })
+  readonly attrLabel = signal<string | null>('attr one')
   readonly theme = signal<'light' | 'dark'>('light')
   readonly status = signal('mounting')
   readonly events = signal<string[]>([])

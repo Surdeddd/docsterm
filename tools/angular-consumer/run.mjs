@@ -35,6 +35,17 @@ async function exercise(code) {
   await sleep(50)
   const sameTerminal = host.querySelector('.xterm') === xterm
   const keptScrollback = rows().includes('hi from mock')
+  const attributed = document.querySelector('#attributed')
+  await until(() => attributed.querySelector('.xterm'), 'the second terminal')
+  const terminalLabel = () => attributed.querySelector('[role="region"]')?.getAttribute('aria-label') ?? null
+  const attributedLabels = { first: attributed.getAttribute('aria-label'), terminal: terminalLabel() }
+  app.attrLabel.set('attr two')
+  await sleep(50)
+  attributedLabels.second = attributed.getAttribute('aria-label')
+  app.attrLabel.set(null)
+  await sleep(50)
+  attributedLabels.third = attributed.getAttribute('aria-label')
+  attributedLabels.terminalAfter = terminalLabel()
   const result = {
     partialDeclarations: /ɵɵngDeclare/.test(code),
     terminals: host.querySelectorAll('.xterm').length,
@@ -44,6 +55,7 @@ async function exercise(code) {
     events: app.events(),
     sameTerminal,
     keptScrollback,
+    attributedLabels,
   }
   destroy()
   await sleep(20)

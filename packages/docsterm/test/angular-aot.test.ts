@@ -18,6 +18,7 @@ const ran = {
   events: ['ready', 'command'],
   sameTerminal: true,
   keptScrollback: true,
+  attributedLabels: { first: 'attr one', terminal: 'Terminal', second: 'attr two', third: null, terminalAfter: 'Terminal' },
   terminalsAfterDestroy: 0,
 }
 

@@ -7,6 +7,7 @@ import {
   Input,
   NgZone,
   Output,
+  Renderer2,
   ViewEncapsulation,
   type DoCheck,
   type OnDestroy,
@@ -40,7 +41,6 @@ const INPUT_NAMES = OPTION_NAMES.filter((name): name is InputName => name !== 'o
   template: '',
   styles: 'docsterm-terminal { display: block; }',
   encapsulation: ViewEncapsulation.None,
-  host: { '[attr.aria-label]': 'null' },
 })
 export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDestroy {
   @Input() backend?: Backend
@@ -74,6 +74,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
   )
 
   constructor() {
+    inject(Renderer2).removeAttribute(this.host, 'aria-label')
     afterNextRender(() => this.zone.runOutsideAngular(() => this.binding.attach(this.host)))
   }
 

@@ -589,6 +589,31 @@ describe('DocsTerminalComponent host attributes', () => {
     expect(attributes(view.element)).toEqual({})
   })
 
+  it('writes an [attr.aria-label] binding to the host from its first value and leaves the terminal label alone', () => {
+    const view = mount('<docsterm-terminal [attr.aria-label]="\'constant label\'" [backend]="state().backend" />', {
+      backend,
+    })
+    expect(attributes(view.element)).toEqual({ 'aria-label': 'constant label' })
+    expect(instances[0]?.options).toEqual({ backend, onEvent: expect.any(Function) })
+    view.render()
+    expect(attributes(view.element)).toEqual({ 'aria-label': 'constant label' })
+    expect(instances[0]?.calls).toEqual([])
+  })
+
+  it('follows a changing [attr.aria-label] on the host without touching the terminal label', () => {
+    const view = mount('<docsterm-terminal [attr.aria-label]="state().label" [backend]="state().backend" />', {
+      backend,
+      label: 'attr one',
+    })
+    expect(attributes(view.element)).toEqual({ 'aria-label': 'attr one' })
+    view.render({ label: 'attr two' })
+    expect(attributes(view.element)).toEqual({ 'aria-label': 'attr two' })
+    view.render({ label: null })
+    expect(attributes(view.element)).toEqual({})
+    expect(instances[0]?.options.ariaLabel).toBeUndefined()
+    expect(instances[0]?.calls).toEqual([])
+  })
+
   it('does not leave a static aria-label on the host', () => {
     const view = mount('<docsterm-terminal aria-label="Static label" [backend]="state().backend" />', { backend })
     expect(instances[0]?.options.ariaLabel).toBe('Static label')
