@@ -15,6 +15,7 @@ export interface WasiHostOptions {
   outputLimit?: number
   write(text: string): void
   truncated?(): void
+  exited?(code: number): void
 }
 
 export interface WasiExit {
@@ -343,8 +344,11 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     },
 
     proc_exit: (code: number) => {
-      if (!exited) exitSignal.code = code & 255
-      exited = true
+      if (!exited) {
+        exitSignal.code = code & 255
+        exited = true
+        options.exited?.(exitSignal.code)
+      }
       throw exitSignal
     },
   }
