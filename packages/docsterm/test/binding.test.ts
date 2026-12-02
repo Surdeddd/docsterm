@@ -176,6 +176,30 @@ describe('createTerminalBinding', () => {
     expect([onReady.mock.calls, onError.mock.calls, unhandled]).toEqual([[], [], []])
   })
 
+  it('mounts a new widget when the backend that was removed comes back', () => {
+    const binding = bind({ backend })
+    binding.attach(host)
+    binding.update({})
+    expect([instances.length, binding.terminal]).toEqual([1, null])
+    binding.update({ backend })
+    expect(instances).toHaveLength(2)
+    expect([widget(0).calls, widget(1).calls, binding.terminal]).toEqual([
+      [['dispose', undefined]],
+      [],
+      widget(1),
+    ])
+  })
+
+  it('keeps the live options of an update that comes while there is no widget and mounts with them', () => {
+    const binding = bind({})
+    binding.attach(host)
+    expect(() => binding.update({ theme: 'dark', locale: 'ru' })).not.toThrow()
+    expect(instances).toHaveLength(0)
+    binding.update({ backend, theme: 'dark', locale: 'ru' })
+    expect(instances).toHaveLength(1)
+    expect([widget().options, widget().calls]).toEqual([{ backend, theme: 'dark', locale: 'ru' }, []])
+  })
+
   it('sends only the changed live options to setOptions, theme and page context by value', () => {
     const binding = bind({ backend, theme: { background: '#000000' }, pageContext: { title: 'Install' }, locale: 'en' })
     binding.attach(host)
@@ -293,6 +317,32 @@ describe('createTerminalBinding', () => {
     widget().finishMount()
     await settle()
     expect(widget().calls).toEqual([['focus', undefined]])
+  })
+
+  it('applies a focus() made before the first mount once, not again to the widget of a later backend', async () => {
+    const binding = bind({ backend })
+    binding.focus()
+    binding.attach(host)
+    widget(0).finishMount()
+    await settle()
+    binding.update({ backend: otherBackend })
+    widget(1).finishMount()
+    await settle()
+    expect([widget(0).calls, widget(1).calls]).toEqual([[['focus', undefined], ['dispose', undefined]], []])
+  })
+
+  it('rejects the caller of a waiting run when the widget rejects it', async () => {
+    const failure = new Error('rejected by the widget')
+    vi.spyOn(FakeWidget.prototype, 'run').mockRejectedValue(failure)
+    const binding = bind({})
+    const report = binding.run('ls').then(
+      () => 'resolved',
+      (error: unknown) => error,
+    )
+    binding.attach(host)
+    binding.update({ backend })
+    expect(await Promise.race([report, settle().then(() => 'still waiting')])).toBe(failure)
+    expect(unhandled).toEqual([])
   })
 
   it('fails waiting calls one microtask after detach, and later calls at once', async () => {
@@ -421,6 +471,24 @@ describe('createTerminalBinding', () => {
     await settle()
     expect([widget(0).calls, widget(1).calls]).toEqual([[['dispose', undefined]], [['dispose', undefined]]])
     expect([onReady.mock.calls, onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [], [], []])
+  })
+
+  it('reports the element of the widget once it has one, the host before that and null without a host', () => {
+    vi.spyOn(FakeWidget.prototype, 'mount').mockImplementation(() => new Promise<void>(() => {}))
+    const inner = document.createElement('div')
+    const binding = bind({ backend })
+    const handle = terminalHandle(binding)
+    expect([binding.element, handle.element]).toEqual([null, null])
+    binding.attach(host)
+    expect(widget().element).toBeNull()
+    expect(binding.element).toBe(host)
+    expect(handle.element).toBe(host)
+    widget().element = inner
+    expect(binding.element).toBe(inner)
+    expect(handle.element).toBe(inner)
+    expect(inner).not.toBe(host)
+    binding.detach()
+    expect([binding.element, handle.element]).toEqual([null, null])
   })
 
   it('gives a handle with only the element and the control methods, all bound to the binding', async () => {
