@@ -224,7 +224,7 @@ describe('createJavaScriptBackend protocol', () => {
     await expect(backend.run('1 + 1')).resolves.toEqual({ output: '2', exitCode: 0 })
   })
 
-  it('restarts at once on abort and announces it once, through the host after the current task [js-3, review: notice once]', async () => {
+  it('asks the worker to cancel on abort, restarts it when it does not answer within 0.3 s and announces it once, through the host after the current task [js-3, JS-3, review: notice once]', async () => {
     const workers: FakeWorker[] = []
     const hostWrites: string[] = []
     const backend = createJavaScriptBackend({
@@ -239,13 +239,41 @@ describe('createJavaScriptBackend protocol', () => {
     const looping = backend.run('while (true) {}', context)
     await delay(10)
     controller.abort()
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.received.at(-1)).toEqual({ type: 'cancel', id: 1 })
+    await expect(looping).resolves.toEqual({ output: '', exitCode: 130 })
     expect(workers).toHaveLength(2)
     expect(workers[0]?.terminated).toBe(true)
     expect(hostWrites).toEqual([])
-    await expect(looping).resolves.toEqual({ output: '', exitCode: 130 })
     await delay(0)
     expect(hostWrites).toEqual([`${RESTARTED}\n`])
     await expect(backend.run('1 + 1')).resolves.toEqual({ output: '2', exitCode: 0 })
+  })
+
+  it('keeps the worker when it answers the cancel [JS-3]', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker()
+        const post = worker.postMessage.bind(worker)
+        worker.postMessage = (message) => {
+          post(message)
+          if (message.type === 'cancel') queueMicrotask(() => worker.emit({ type: 'result', id: message.id, cancelled: true }))
+        }
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host())
+    const { controller, context } = session()
+    const waiting = backend.run('await forever()', context)
+    await delay(5)
+    controller.abort()
+    await expect(waiting).resolves.toEqual({ output: '', exitCode: 130 })
+    await expect(backend.run('await forever()')).resolves.toEqual({ output: 'timed out after 0.02 s', exitCode: 124 })
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.terminated).toBe(false)
   })
 
   it('drops a queued command on abort without restarting the worker', async () => {
@@ -565,6 +593,7 @@ describe('workers that die before they reply', () => {
     const timedOut = backend.run('while (true) {}')
     await until(() => vi.getTimerCount() === 1)
     await vi.advanceTimersByTimeAsync(20)
+    await vi.advanceTimersByTimeAsync(300)
     await expect(timedOut).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
     const waiting = backend.run('1 + 1', session('ru').context)
     const next = backend.run('2')
@@ -667,7 +696,7 @@ describe('default worker factory', () => {
   it('takes a DOM Worker as a WorkerLike without casts [review: worker types]', () => {
     expectTypeOf<Worker>().toExtend<WorkerLike>()
     expectTypeOf<WorkerMessage>().toExtend<{ type: 'ready' | 'log' | 'result' }>()
-    expectTypeOf<HostMessage>().toExtend<{ type: 'init' | 'run' }>()
+    expectTypeOf<HostMessage>().toExtend<{ type: 'init' | 'run' | 'cancel' }>()
   })
 
   it('shares one DOM-free WorkerLike with the wasi backend, so adapters need no DOM events [review: WorkerLike]', () => {
@@ -798,13 +827,13 @@ describe('REPL metadata', () => {
 
   it('describes the environment for the AI, naming only the APIs that resolve relative URLs [review: describe]', () => {
     const base =
-      'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the value of the last expression is printed, ' +
-      'top-level await works, and variables, functions and classes persist between commands. ' +
+      'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, ' +
+      'top-level await works, declarations persist between commands. ' +
       'console.log, table, dir, count, time and group print to the terminal. ' +
-      'There is no DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in ' +
+      'No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in ' +
       'fetch, Request, XMLHttpRequest, importScripts and new URL; import() needs an absolute URL.'
     expect(createJavaScriptBackend({ createWorker: () => new FakeWorker() }).describe?.()).toBe(
-      `${base} A command that runs longer than 10 s is stopped and the runtime restarts, losing all variables.`,
+      `${base} A command that runs longer than 10 s is stopped; a busy loop also restarts the runtime, losing all variables.`,
     )
     expect(
       createJavaScriptBackend({
@@ -838,12 +867,12 @@ describe('REPL metadata', () => {
     const backend = createJavaScriptBackend({ createWorker: () => new FakeWorker(), timeoutMs: 5000 })
     await backend.init(host([], 'ru'))
     expect(backend.describe?.()).toBe(
-      'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается значение последнего выражения, ' +
-        'await работает на верхнем уровне, а переменные, функции и классы сохраняются между командами. ' +
+      'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, ' +
+        'await работает на верхнем уровне, объявления живут между командами. ' +
         'console.log, table, dir, count, time и group выводят в терминал. ' +
         'DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в ' +
-        'fetch, Request, XMLHttpRequest, importScripts и new URL; для import() нужен абсолютный URL. ' +
-        'Команда дольше 5 с останавливается, среда перезапускается, и все переменные теряются.',
+        'fetch, Request, XMLHttpRequest, importScripts и new URL; import() нужен абсолютный URL. ' +
+        'Команда дольше 5 с прерывается; цикл без await перезапускает среду без переменных.',
     )
     backend.dispose()
   })

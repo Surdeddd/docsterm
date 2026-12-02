@@ -17,12 +17,17 @@ export interface RunMessage {
   outputLimit?: number | null
 }
 
-export type HostMessage = InitMessage | RunMessage
+export interface CancelMessage {
+  type: 'cancel'
+  id: number
+}
+
+export type HostMessage = InitMessage | RunMessage | CancelMessage
 
 export type WorkerMessage =
   | { type: 'ready'; evalBlocked: boolean }
   | { type: 'log'; id: number | null; text: string }
-  | { type: 'result'; id: number; value?: string; error?: string }
+  | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
 
 export interface WorkerEventLike {
   data?: unknown
@@ -79,6 +84,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const timers: Record<string, number> = Object.create(null) as Record<string, number>
   const resolved: Promise<void> = NativePromise.resolve()
   let current: number | null = null
+  let running: { id: number; cancel(): void } | null = null
   let breakLength = 80
   let indent = ''
   let queue = resolved
@@ -421,6 +427,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const reply = (result: WorkerMessage): void => {
         if (replied) return
         replied = true
+        running = null
         defer(() =>
           defer(() => {
             current = null
@@ -432,6 +439,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const succeed = (value: unknown): void =>
         reply(value === undefined ? { type: 'result', id } : { type: 'result', id, value: show(value) })
       const fail = (error: unknown): void => reply({ type: 'result', id, error: describeThrown(error) })
+      running = { id, cancel: () => reply({ type: 'result', id, cancelled: true }) }
       try {
         current = id
         sent = 0
@@ -453,7 +461,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     else if (message.type === 'run') {
       const next = (): Promise<void> => execute(message)
       queue = ReflectApply(PromiseThen, queue, [next, next]) as Promise<void>
-    }
+    } else if (message.type === 'cancel' && running !== null && running.id === message.id) running.cancel()
   })
 
   scope.addEventListener('error', (event) => {

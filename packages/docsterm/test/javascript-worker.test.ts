@@ -925,13 +925,42 @@ describe('cancellation and timeouts', () => {
     const looping = backend.run('while (true) {}', context)
     await dispatched()
     controller.abort()
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: '', exitCode: 130 })
     expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
     expect(await backend.run('typeof keep')).toEqual({ output: "'undefined'", exitCode: 0 })
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1)
     expect(workers).toHaveLength(2)
     expect(workers[0]?.terminated).toBe(true)
     expect(host).toEqual([`${RESTARTED}\n`])
+  })
+
+  it('Ctrl+C and timeout during a pending await keep variables; a busy loop still restarts [JS-3]', async () => {
+    const { backend, workers, host } = await start({ timeoutMs: 300 })
+    await backend.run('var kept = 1')
+    fakeTimers()
+    const interrupted = session()
+    const waiting = backend.run('await new Promise((r) => setTimeout(r, 60000))', interrupted.context)
+    await dispatched()
+    interrupted.controller.abort()
+    expect(await waiting).toEqual({ output: '', exitCode: 130 })
+    const slow = session()
+    const pending = backend.run("console.log('before'); await new Promise(() => {})", slow.context)
+    await until(() => slow.writes.length > 0)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await pending).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
+    expect(slow.writes).toEqual(['before\n'])
+    expect(await backend.run('typeof kept')).toEqual({ output: "'number'", exitCode: 0 })
+    expect(workers).toHaveLength(1)
+    const looping = backend.run('while (true) {}')
+    await dispatched()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(workers).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await looping).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
+    expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(host).toEqual([])
   })
 
   it('abandons an await that never settles on Ctrl+C [js-3]', async () => {
@@ -953,6 +982,7 @@ describe('cancellation and timeouts', () => {
     const queued = [backend.run('globalThis.ran = true'), backend.run('2')]
     await dispatched()
     controller.abort()
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: '', exitCode: 130 })
     expect(await Promise.all(queued)).toEqual([
       { output: RESTARTED, exitCode: 130 },
@@ -969,6 +999,7 @@ describe('cancellation and timeouts', () => {
     const queued = backend.run('globalThis.ran = true')
     await dispatched()
     await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
     expect(await queued).toEqual({ output: RESTARTED, exitCode: 130 })
     expect(await backend.run('typeof ran')).toEqual({ output: "'undefined'", exitCode: 0 })
@@ -981,13 +1012,14 @@ describe('cancellation and timeouts', () => {
     const streamed = backend.run("console.log('started'); await new Promise((r) => setTimeout(r, 5000)); 'slow'", context)
     await until(() => writes.length > 0)
     await vi.advanceTimersByTimeAsync(300)
-    expect(await streamed).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
+    expect(await streamed).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
     expect(writes).toEqual(['started\n'])
     const buffered = backend.run("console.log('buffered'); while (true) {}")
-    await until(() => workers[1]?.logs === 1)
+    await until(() => workers[0]?.logs === 2)
+    await vi.advanceTimersByTimeAsync(300)
     await vi.advanceTimersByTimeAsync(300)
     expect(await buffered).toEqual({ output: `buffered\ntimed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
-    expect(workers).toHaveLength(3)
+    expect(workers).toHaveLength(2)
   })
 
   it('localizes the timeout notice', async () => {
@@ -1062,6 +1094,7 @@ describe('lifecycle', () => {
     const timedOut = async (): Promise<unknown> => {
       const looping = backend.run('while (true) {}')
       await dispatched()
+      await vi.advanceTimersByTimeAsync(300)
       await vi.advanceTimersByTimeAsync(300)
       return looping
     }

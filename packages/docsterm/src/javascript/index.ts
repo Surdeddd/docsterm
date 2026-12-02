@@ -45,10 +45,13 @@ const DEFAULT_OUTPUT_LIMIT = 1_048_576
 const MAX_DELAY_MS = 2 ** 31 - 1
 const DESCRIPTION_LIMIT = 600
 const EARLY_CRASH_LIMIT = 3
+const CANCEL_GRACE_MS = 300
 const EXIT_INTERRUPTED = 130
 const EXIT_TIMED_OUT = 124
 
 type Reason = (locale: Locale) => string
+
+type Cancel = 'interrupt' | 'timeout'
 
 interface Budget {
   used: number
@@ -65,6 +68,7 @@ interface PendingRun {
   logs: string[]
   budget: Budget
   timer: ReturnType<typeof setTimeout> | null
+  cancelling: Cancel | null
   detach(): void
   settle(result: BackendRunResult): void
 }
@@ -251,11 +255,20 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     if (note !== null) write(`${kept === '' || kept.endsWith('\n') ? '' : '\n'}${note}\n`)
   }
 
-  const complete = (id: number, value: string | undefined, error: string | undefined): void => {
+  const timedOutText = (locale: Locale): string =>
+    formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
+
+  const complete = (id: number, value: string | undefined, error: string | undefined, cancelled: boolean): void => {
     const run = active
     if (run === null || run.id !== id) return
     active = null
-    finish(run, buildOutput({ id, logs: run.logs, value, error }))
+    if (cancelled && run.cancelling === 'timeout') {
+      finish(run, { output: run.logs.concat(timedOutText(localeOf(run.context))).join('\n'), exitCode: EXIT_TIMED_OUT })
+    } else if (cancelled) {
+      finish(run, { output: run.logs.join('\n'), exitCode: EXIT_INTERRUPTED })
+    } else {
+      finish(run, buildOutput({ id, logs: run.logs, value, error }))
+    }
     pump()
   }
 
@@ -278,6 +291,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
         message.id,
         typeof message.value === 'string' ? message.value : undefined,
         typeof message.error === 'string' ? message.error : undefined,
+        message.cancelled === true,
       )
     }
   }
@@ -354,16 +368,34 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     for (const run of runs) finish(run, { output: notice(localeOf(run.context)), exitCode: EXIT_INTERRUPTED })
   }
 
-  const expire = (run: PendingRun): void => {
+  const giveUp = (run: PendingRun): void => {
     run.timer = null
     if (active !== run) return
     active = null
     const queued = queue.splice(0)
     const notice = restart() ?? restarted
-    const locale = localeOf(run.context)
-    const timedOut = formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
-    finish(run, { output: run.logs.concat(timedOut, notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
+    if (run.cancelling === 'timeout') {
+      const locale = localeOf(run.context)
+      finish(run, { output: run.logs.concat(timedOutText(locale), notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
+      interruptQueued(queued, notice)
+      return
+    }
+    finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
     interruptQueued(queued, notice)
+    announce(notice(localeOf()))
+  }
+
+  const cancel = (run: PendingRun, reason: Cancel): void => {
+    if (run.cancelling !== null) return
+    run.cancelling = reason
+    if (run.timer !== null) clearTimeout(run.timer)
+    run.timer = setTimeout(() => giveUp(run), CANCEL_GRACE_MS)
+    slot?.worker.postMessage({ type: 'cancel', id: run.id } satisfies HostMessage)
+  }
+
+  const expire = (run: PendingRun): void => {
+    run.timer = null
+    if (active === run) cancel(run, 'timeout')
   }
 
   const pump = (): void => {
@@ -401,13 +433,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
       return
     }
-    if (active !== run) return
-    active = null
-    const queued = queue.splice(0)
-    const notice = restart() ?? restarted
-    finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
-    interruptQueued(queued, notice)
-    announce(notice(localeOf()))
+    if (active === run) cancel(run, 'interrupt')
   }
 
   const unavailable = (locale: Locale): BackendRunResult | null => {
@@ -480,6 +506,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
           logs: [],
           budget: { used: 0, full: false },
           timer: null,
+          cancelling: null,
           detach: () => {},
           settle: resolve,
         }
