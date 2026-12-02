@@ -90,6 +90,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   let indent = ''
   let queue = resolved
   let sent = 0
+  let quiet = 0
   let budget = Infinity
 
   const listOf = (args: ArrayLike<unknown>): unknown[] => ReflectApply(ArraySlice, args, []) as unknown[]
@@ -111,11 +112,12 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const clock = (): number => (clockNow === null ? DateNow() : (ReflectApply(clockNow, clockOwner, []) as number))
 
   const emit = (text: string): void => {
-    const line = indent === '' ? text : indent + text.split('\n').join('\n' + indent)
-    if (current !== null) {
-      if (sent > budget) return
-      sent += line.length + 1
-    }
+    let line = indent === '' ? text : indent + text.split('\n').join('\n' + indent)
+    const spent = current === null ? quiet : sent
+    if (spent > budget) return
+    if (line.length > budget - spent) line = line.slice(0, budget - spent)
+    if (current === null) quiet += line.length + 1
+    else sent += line.length + 1
     post({ type: 'log', id: current, text: line })
   }
 
@@ -433,6 +435,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       try {
         current = id
         sent = 0
+        quiet = 0
         budget = typeof message.outputLimit === 'number' && message.outputLimit > 0 ? message.outputLimit : Infinity
         breakLength = MathMin(80, MathMax(40, message.columns > 0 ? message.columns : 80))
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])

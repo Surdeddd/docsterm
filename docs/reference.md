@@ -139,7 +139,7 @@ const backend = createJavaScriptBackend({
 | --- | --- | --- |
 | `timeoutMs` | `10000` | Wall-clock limit per command; `0`, a negative or a non-finite value disables it |
 | `initTimeoutMs` | `10000` | How long the worker may take to report ready |
-| `outputLimit` | `1048576` | Characters of output per command; the rest is dropped with a note |
+| `outputLimit` | `1048576` | Characters of output per command; the rest is dropped with a note. Output of timers between commands has a budget of the same size, renewed by each command |
 | `globals` | none | Values defined in the worker; copied once with `structuredClone`, so functions and DOM objects are refused |
 | `baseURL` | `document.baseURI` at each worker start | Base for relative URLs |
 | `prompt` | `'> '` | Prompt |

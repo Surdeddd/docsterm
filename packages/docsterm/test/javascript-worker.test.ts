@@ -113,13 +113,17 @@ class ThreadWorker implements WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null
   terminated = false
   logs = 0
+  logged = 0
   private readonly thread: Worker
 
   constructor(source: string) {
     this.thread = new Worker(source, { eval: true })
     this.thread.on('message', (data: unknown) => {
       if (this.terminated) return
-      if ((data as { type?: unknown } | null)?.type === 'log') this.logs += 1
+      if ((data as { type?: unknown } | null)?.type === 'log') {
+        this.logs += 1
+        this.logged += String((data as { text?: unknown }).text).length
+      }
       if (isEscapedError(data)) this.onerror?.(errorEvent(data.escapedError))
       else this.onmessage?.(new MessageEvent('message', { data }))
     })
@@ -413,6 +417,29 @@ describe('console output', () => {
       expect(workers[0]?.logs).toBe(10 * round)
     }
     expect(workers).toHaveLength(1)
+  })
+
+  it('a background print loop posts at most outputLimit characters and the next command still answers [JS-5]', async () => {
+    const { backend, workers, host } = await start({ outputLimit: 10_000, timeoutMs: 5000 })
+    const flood = "var timer = setInterval(() => { for (let i = 0; i < 2000; i++) console.log('tick ' + i) }, 0); 'started'"
+    expect(await backend.run(flood)).toEqual({ output: "'started'", exitCode: 0 })
+    await until(() => host.join('').includes('output limit reached'))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(workers[0]?.logged).toBeLessThanOrEqual(10_000)
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('clearInterval(timer)')).toEqual({ output: '', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('a single oversize log line is cut in the worker [JS-18]', async () => {
+    const { backend, workers } = await start({ outputLimit: 1000 })
+    const { writes, context } = session()
+    expect(await backend.run("console.log('x'.repeat(2e7)); console.log('more'); 'done'", context)).toEqual({
+      output: "'done'",
+      exitCode: 0,
+    })
+    expect(writes).toEqual(['x'.repeat(1000), '\noutput limit reached (1000 characters), the rest is dropped\n'])
+    expect([workers[0]?.logs, workers[0]?.logged]).toEqual([1, 1000])
   })
 })
 
