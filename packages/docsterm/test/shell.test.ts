@@ -511,14 +511,43 @@ describe('ctx.exec', () => {
   })
 
   it('stops the command it runs on Ctrl+C', async () => {
-    const custom = execShell()
+    const statuses: Array<number | undefined> = []
+    const probed: string[] = []
     const { written, aborter, context } = runContext()
-    const pending = custom.run('run block; echo after', context)
+    const late = runContext()
+    const custom = createShellBackend({
+      files,
+      commands: {
+        ...commands,
+        record: async (ctx) => {
+          statuses.push(await ctx.exec?.(ctx.argv.slice(1)))
+          return {}
+        },
+        halt: async (ctx) => {
+          late.aborter.abort()
+          statuses.push(await ctx.exec?.(['probe']))
+          return {}
+        },
+        probe: () => {
+          probed.push('probe')
+          return 'ran\n'
+        },
+      },
+    })
+    const pending = custom.run('record block > out.txt; echo after', context)
     await new Promise((resolve) => setTimeout(resolve, 0))
     aborter.abort()
     await expect(pending).resolves.toEqual({ output: '', exitCode: 130 })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(written).toEqual([])
+    expect(await custom.run('halt; echo after', late.context)).toEqual({ output: '', exitCode: 130 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect([written, late.written, statuses, probed, await plain(custom.run('cat out.txt'))]).toEqual([
+      [],
+      [],
+      [130, 130],
+      [],
+      { output: '', exitCode: 0 },
+    ])
   })
 })
 
