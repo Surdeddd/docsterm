@@ -284,10 +284,12 @@ function createAI(): AIProvider {
   }
 }
 
-const resize = ({ term, session }: Harness, cols: number, rows: number) => {
-  term.resize(cols, rows)
-  session.resize(cols, rows)
-}
+const resize = ({ term, session }: Harness, cols: number, rows: number) =>
+  session.reflow(() => {
+    const changed = cols !== term.cols || rows !== term.rows
+    term.resize(cols, rows)
+    return changed
+  })
 
 const flush = (term: Terminal) => new Promise<void>((resolve) => term.write('', resolve))
 

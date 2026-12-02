@@ -201,6 +201,14 @@ export class TerminalSession {
   private active: Ticket | null = null
   private draft: Draft | null = null
   private programPaste: boolean | null = null
+  private reflows = 0
+  private resized = false
+  private drawing: boolean | null = null
+  private owed: boolean | null = null
+  private release: () => void = () => {}
+  private readonly firstPrompt = new Promise<void>((resolve) => {
+    this.release = resolve
+  })
 
   constructor(private readonly options: TerminalSessionOptions) {
     this.messages = options.messages
@@ -235,7 +243,7 @@ export class TerminalSession {
       printPrompt: () => {
         this.prompts += 1
         this.finishSubmission()
-        void this.showPrompt(false)
+        this.showPrompt(false)
       },
       clearScreen: () => this.out(CLEAR_ALL),
       setBusy: (busy) => {
@@ -290,7 +298,8 @@ export class TerminalSession {
     if (this.phase === 'disposed') return
     this.phase = 'running'
     this.notify({ type: 'ready' })
-    await this.showPrompt(false)
+    this.showPrompt(false)
+    await this.firstPrompt
   }
 
   input(data: string): void {
@@ -335,9 +344,27 @@ export class TerminalSession {
   resize(columns: number, rows: number): void {
     if (this.phase === 'disposed') return
     this.controller.resize(columns, rows)
-    if (!this.accepting) return
-    this.out(this.clearBlock())
-    void this.showPrompt(true)
+  }
+
+  reflow(apply: () => boolean): void {
+    if (this.phase === 'disposed') return
+    this.suspend()
+    this.reflows += 1
+    this.options.terminal.write('', () => {
+      if (this.phase === 'disposed') return
+      try {
+        if (apply()) this.resized = true
+      } catch (error) {
+        console.error(error)
+      } finally {
+        this.reflows -= 1
+        if (this.reflows === 0) {
+          const resized = this.resized
+          this.resized = false
+          this.resume(resized)
+        }
+      }
+    })
   }
 
   setMessages(messages: Messages, locale: Locale): void {
@@ -360,12 +387,37 @@ export class TerminalSession {
     this.accepting = false
     this.queue = []
     this.promptSeq += 1
+    this.drawing = null
+    this.owed = null
     this.controller.dispose()
     this.rejectAll(abortError())
+    this.release()
+  }
+
+  private suspend(): void {
+    if (this.accepting) {
+      this.out(this.clearBlock())
+      this.accepting = false
+      this.owe(true)
+    } else if (this.drawing !== null) {
+      this.promptSeq += 1
+      this.owe(this.drawing)
+      this.drawing = null
+    }
+  }
+
+  private owe(keep: boolean): void {
+    this.owed = this.owed === null ? keep : this.owed && keep
+  }
+
+  private resume(_resized: boolean): void {
+    const owed = this.owed
+    this.owed = null
+    if (owed !== null) void this.drawPrompt(owed)
   }
 
   private dispatch(key: string): void {
-    if (key === INTERRUPT) {
+    if (key === INTERRUPT && this.owed === null) {
       this.interrupt()
       return
     }
@@ -415,13 +467,14 @@ export class TerminalSession {
 
   private feed(item: Pending, index: number): void {
     if (typeof item === 'string') {
-      if (item.startsWith(PASTE_START)) this.queue.splice(index, 0, ...expandPaste(item))
+      if (item === INTERRUPT) this.interrupt()
+      else if (item.startsWith(PASTE_START)) this.queue.splice(index, 0, ...expandPaste(item))
       else this.editor.handleKey(item)
       return
     }
     if (item.kind === 'clear') {
       this.out(CLEAR_ALL)
-      void this.showPrompt(true)
+      this.showPrompt(true)
       return
     }
     const ticket = item.ticket
@@ -433,7 +486,7 @@ export class TerminalSession {
         this.editor.reset()
         this.queue.splice(index, 0, item)
         this.out(this.clearBlock())
-        void this.showPrompt(true)
+        this.showPrompt(true)
         return
       }
     }
@@ -458,7 +511,7 @@ export class TerminalSession {
     this.editor.reset()
     const prompts = this.prompts
     this.controller.interrupt()
-    if (this.prompts === prompts) void this.showPrompt(false)
+    if (this.prompts === prompts) this.showPrompt(false)
   }
 
   private dropQueue(): void {
@@ -559,13 +612,13 @@ export class TerminalSession {
     if (!this.accepting) return
     this.leave(this.editor.value)
     this.out(normalizeOutput(`${candidates.join('  ')}\n`))
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private clearScreen(): void {
     if (!this.accepting) return
     this.out(CLEAR_SCREEN)
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private emit(text: string): void {
@@ -575,7 +628,7 @@ export class TerminalSession {
       return
     }
     this.out(`${this.clearBlock()}${normalizeOutput(text)}`)
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private print(line: string): void {
@@ -588,14 +641,26 @@ export class TerminalSession {
     this.options.terminal.write(text)
   }
 
-  private async showPrompt(keep: boolean): Promise<void> {
+  private showPrompt(keep: boolean): void {
+    this.preparePrompt(keep)
+    if (this.reflows > 0) {
+      this.owe(keep)
+      return
+    }
+    void this.drawPrompt(keep)
+  }
+
+  private preparePrompt(keep: boolean): void {
+    if (keep) return
+    this.editor.reset()
+    this.restoreDraft()
+  }
+
+  private async drawPrompt(keep: boolean): Promise<void> {
     const seq = (this.promptSeq += 1)
     const stale = () => seq !== this.promptSeq || this.phase !== 'running'
     this.accepting = false
-    if (!keep) {
-      this.editor.reset()
-      this.restoreDraft()
-    }
+    this.drawing = keep
     this.out(PROMPT_MODES)
     const terminal = this.options.terminal
     for (let round = 1; ; round += 1) {
@@ -615,9 +680,11 @@ export class TerminalSession {
     const top = cursorY + (fresh ? 1 : 0) + this.headRows()
     this.geometry = { row: 0, top: Math.min(top, terminal.rows - 1) }
     if (!keep && this.controller.isConfirming) this.queue = this.queue.filter(isApi)
+    this.drawing = null
     this.accepting = true
     this.out(`${fresh ? '\r\n' : ''}${lines.map((line) => `${line}\r\n`).join('')}`)
     this.render(this.editor.value, this.editor.position)
+    this.release()
     this.drain()
   }
 

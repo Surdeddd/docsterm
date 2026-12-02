@@ -78,6 +78,9 @@ type Harness = ReturnType<typeof createHarness>
 
 const flush = (term: Terminal) => new Promise<void>((resolve) => term.write('', resolve))
 
+const reflow = (harness: Harness, cols: number, rows: number) =>
+  harness.session.reflow(() => (harness.term.resize(cols, rows), true))
+
 const until = async (check: () => boolean, label: string) => {
   const deadline = Date.now() + 3000
   while (!check()) {
@@ -515,13 +518,11 @@ describe('TerminalSession rendering', () => {
     const line = `echo ${'abcdefghij'.repeat(7)}`
     harness.session.input(line)
     await flush(harness.term)
-    harness.term.resize(34, 10)
-    harness.session.resize(34, 10)
+    reflow(harness, 34, 10)
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, ...chunks(`$ ${line}`, 34)])
     expect(cursorOf(harness.term)).toEqual({ x: (line.length + 2) % 34, y: 4 })
-    harness.term.resize(105, 10)
-    harness.session.resize(105, 10)
+    reflow(harness, 105, 10)
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, `$ ${line}`])
     harness.session.input('\r')
@@ -542,8 +543,7 @@ describe('TerminalSession rendering', () => {
     await settle(harness)
     harness.session.input('echo abc')
     await flush(harness.term)
-    harness.term.resize(30, 10)
-    harness.session.resize(30, 10)
+    reflow(harness, 30, 10)
     host?.write('notice\n')
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, 'notice', '$ echo abc'])
@@ -556,8 +556,7 @@ describe('TerminalSession rendering', () => {
     harness.session.input('abc')
     await flush(harness.term)
     expect(screen(harness.term)).toEqual([...BANNER, head, '$ abc'])
-    harness.term.resize(30, 10)
-    harness.session.resize(30, 10)
+    reflow(harness, 30, 10)
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, head.slice(0, 30), head.slice(30), '$ abc'])
     expect(cursorOf(harness.term)).toEqual({ x: 5, y: 4 })
@@ -570,8 +569,7 @@ describe('TerminalSession rendering', () => {
     harness.session.input('abc')
     await flush(harness.term)
     expect(screen(harness.term)).toEqual([...BANNER, head.slice(0, 30), head.slice(30), '$ abc'])
-    harness.term.resize(80, 10)
-    harness.session.resize(80, 10)
+    reflow(harness, 80, 10)
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, head, '$ abc'])
     expect(cursorOf(harness.term)).toEqual({ x: 5, y: 3 })
@@ -645,6 +643,174 @@ describe('TerminalSession rendering', () => {
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, '$ save', 'abc', 'line2', '$ '])
     expect(cursorOf(harness.term)).toEqual({ x: 2, y: 5 })
+  })
+})
+
+describe('TerminalSession reflow', () => {
+  const WORDS = ['alpha', 'bravo', 'charlie']
+
+  const runWords = async (harness: Harness) => {
+    for (const word of WORDS) {
+      harness.session.input(`echo ${word}\r`)
+      await settle(harness)
+    }
+  }
+
+  it('keeps the line above the prompt when a frame and a resize land in the same tick', async () => {
+    const harness = createHarness(backend())
+    await settle(harness)
+    harness.session.input('echo first\r')
+    await settle(harness)
+    harness.session.input('\x1b[200~你好\x1b[201~')
+    reflow(harness, 8, 24)
+    harness.session.input('x')
+    reflow(harness, 37, 6)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ echo first', 'first', '$ 你好x'])
+  })
+
+  it('draws the prompt once after three reflows in a row', async () => {
+    const harness = createHarness(backend())
+    await settle(harness)
+    harness.session.input('abc')
+    reflow(harness, 60, 24)
+    reflow(harness, 50, 24)
+    reflow(harness, 40, 24)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ abc'])
+    expect(cursorOf(harness.term)).toEqual({ x: 5, y: 2 })
+  })
+
+  it('restores the whole buffer when a block that fits the screen shrinks and grows back', async () => {
+    const harness = createHarness(backend(), { cols: 40, rows: 6 })
+    await settle(harness)
+    await runWords(harness)
+    harness.session.input('x'.repeat(30))
+    await flush(harness.term)
+    const before = screen(harness.term)
+    reflow(harness, 20, 6)
+    await settle(harness)
+    reflow(harness, 40, 6)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual(before)
+  })
+
+  it('keeps every output once when a block taller than the screen reflows (known limit: a stale copy of the block stays above)', async () => {
+    const harness = createHarness(backend(), { cols: 40, rows: 6 })
+    await settle(harness)
+    await runWords(harness)
+    const line = 'y'.repeat(56)
+    harness.session.input(line)
+    await flush(harness.term)
+    for (const [cols, rows] of [
+      [10, 3],
+      [10, 6],
+      [40, 6],
+    ] as const) {
+      reflow(harness, cols, rows)
+      await settle(harness)
+    }
+    const rows = screen(harness.term)
+    expect(WORDS.map((word) => rows.filter((row) => row === word).length)).toEqual([1, 1, 1])
+    expect(rows.slice(-2)).toEqual(chunks(`$ ${line}`, 40))
+  })
+
+  it('restores the whole buffer around a two-line prompt that shrinks and grows back', async () => {
+    const harness = createHarness(backend({ prompt: 'dir /x\n$ ' }))
+    await settle(harness)
+    harness.session.input('abc')
+    await flush(harness.term)
+    const before = screen(harness.term)
+    reflow(harness, 20, 6)
+    await settle(harness)
+    reflow(harness, 80, 24)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual(before)
+  })
+
+  it('applies a reflow whose write callback runs at once after user input', async () => {
+    let hold = false
+    const held: Array<() => void> = []
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        if (hold && data === '' && callback) {
+          hold = false
+          held.push(callback)
+          return
+        }
+        term.write(data, callback)
+      })
+    const harness = createHarness(backend(), { wrap })
+    harness.term.onData((data) => harness.session.input(data))
+    await settle(harness)
+    hold = true
+    harness.session.input('echo first\r')
+    await until(() => held.length === 1, 'the prompt flush')
+    await flush(harness.term)
+    harness.term.input('x', true)
+    reflow(harness, 60, 24)
+    expect(harness.term.cols).toBe(60)
+    for (const callback of held.splice(0)) callback()
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ echo first', 'first', '$ x'])
+  })
+
+  it('logs an error thrown while the size is applied and keeps the session running', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const harness = createHarness(backend())
+      await settle(harness)
+      harness.session.reflow(() => {
+        throw new Error('fit failed')
+      })
+      await settle(harness)
+      harness.session.input('echo ok\r')
+      await settle(harness)
+      expect(logged).toHaveBeenCalledTimes(1)
+      expect(screen(harness.term)).toEqual([...BANNER, '$ echo ok', 'ok', '$ '])
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('prints the cancelled line with ^C when Ctrl+C arrives during a reflow', async () => {
+    const harness = createHarness(backend())
+    await settle(harness)
+    harness.session.input('abc')
+    reflow(harness, 60, 24)
+    harness.session.input('\x03')
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ abc^C', '$ '])
+  })
+
+  it('draws exactly one prompt after a reflow during boot, once init resolves', async () => {
+    const booting = gate()
+    const harness = createHarness(backend({ init: () => booting.opened }))
+    reflow(harness, 60, 24)
+    await flush(harness.term)
+    await sleep(5)
+    expect(harness.session.ready).toBe(false)
+    expect(screen(harness.term)).toEqual(BANNER)
+    booting.open()
+    await harness.started
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ '])
+  })
+
+  it('hands a reflow to a running program and draws no prompt', async () => {
+    const resized = vi.fn()
+    const program: InteractiveRun = { onKey: () => {}, done: new Promise(() => {}), resize: resized }
+    const harness = createHarness(backend({ run: async () => program }))
+    harness.term.onResize(({ cols, rows }) => harness.session.resize(cols, rows))
+    await settle(harness)
+    harness.session.input('less notes\r')
+    await until(() => harness.session.isInteractive, 'the program')
+    reflow(harness, 60, 20)
+    await flush(harness.term)
+    await sleep(5)
+    expect(resized.mock.calls).toEqual([[60, 20]])
+    expect(harness.session.ready).toBe(false)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ less notes'])
   })
 })
 
