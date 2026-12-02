@@ -437,6 +437,11 @@ describe('pyodide backend REPL', () => {
       '%pip install -q attrs',
       'sys.version_info > (3,)',
     ])
+    expect(await backend.split?.('# install the dependency first\npip install six\nimport six\n')).toEqual([
+      '# install the dependency first\npip install six',
+      'import six',
+    ])
+    expect(await backend.split?.('import sys\npip install six\n# done\n')).toEqual(['import sys', 'pip install six\n# done'])
   }, RUN_TIMEOUT)
 
   it('prints a compiler warning once, from the command and not from the completeness or import checks', async () => {
@@ -672,6 +677,12 @@ describe('pyodide backend REPL', () => {
       text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n",
       exitCode: 0,
     })
+    for (const piece of ['# install the dependency first\npip install six', 'pip install six\n# done', '\n  # a\n\n!pip install six\n']) {
+      expect([piece, await capture(backend, piece)]).toEqual([
+        piece,
+        { text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n", exitCode: 0 },
+      ])
+    }
     expect(await capture(backend, 'pip3 install --user --no-cache-dir six', { locale: 'ru' })).toEqual({
       text: [
         'pip: --user в браузере ни на что не влияет, пропущен',

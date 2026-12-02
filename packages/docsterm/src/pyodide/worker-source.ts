@@ -293,11 +293,11 @@ async def _evaluate(source, filename):
 
 
 def _pip_words(source):
-    text = source.strip()
-    if '\n' in text:
+    code = [line for line in source.split('\n') if line.strip() and not line.lstrip().startswith('#')]
+    if len(code) != 1:
         return None
     try:
-        words = shlex.split(text, comments=True)
+        words = shlex.split(code[0], comments=True)
     except ValueError:
         return None
     if len(words) >= 2 and words[0] in _PIP_COMMANDS and words[1] in _PIP_ACTIONS:
