@@ -693,6 +693,7 @@ const commandContext = (argv: string[], stdin: string, target: Env, caller: Call
     colors: rt.colors && stdout.tty,
     columns: rt.context?.columns,
     commands: rt.names,
+    customCommands: [...rt.custom],
     lastStatus: state.status,
     locale: rt.locale,
     exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, { ...caller, follow }),

@@ -2467,7 +2467,8 @@ const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
     io.out(joinLines(Object.keys(listed).sort().map((key) => `${key}=${listed[key]}`)))
     return io.result()
   }
-  if (!ctx.exec || SHELL_ONLY.has(name) || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
+  const shellOnly = SHELL_ONLY.has(name) && !(ctx.customCommands ?? []).includes(name)
+  if (!ctx.exec || shellOnly || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
     io.err(`env: '${name}': ${ENOENT}\n`, 127)
     return io.result()
   }

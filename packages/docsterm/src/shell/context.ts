@@ -15,6 +15,7 @@ export interface CommandContext {
   colors?: boolean
   columns?: number
   commands?: readonly string[]
+  customCommands?: readonly string[]
   lastStatus?: number
   locale?: Locale
   exec?(argv: string[], options?: { env?: Record<string, string>; stdin?: string }): Promise<number>

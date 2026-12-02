@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { builtins, type CommandContext, type CommandResult } from '../src/shell/builtins.js'
+import { builtins, type CommandContext, type CommandResult, type ShellCommand } from '../src/shell/builtins.js'
 import { ShellFileSystem, type FileTree } from '../src/shell/fs.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { isOptionError, parseOptions } from '../src/shell/options.js'
@@ -2134,6 +2134,27 @@ describe('review round 1', () => {
 })
 
 describe('review round 2', () => {
+  it('env runs a page command named like a shell-only builtin [N-2]', async () => {
+    const ran: string[][] = []
+    const run = async (customCommands?: readonly string[]): Promise<CommandResult> => {
+      const context: CommandContext = {
+        ...sb.context(['env', 'help']),
+        commands: ['env', 'help'],
+        exec: async (argv) => {
+          ran.push(argv)
+          return 3
+        },
+        ...(customCommands ? { customCommands } : {}),
+      }
+      return asResult(await (builtins.env as ShellCommand)(context))
+    }
+    expect(await run()).toEqual({ stdout: '', stderr: "env: 'help': No such file or directory\n", exitCode: 127 })
+    expect(await run([])).toEqual({ stdout: '', stderr: "env: 'help': No such file or directory\n", exitCode: 127 })
+    expect(ran).toEqual([])
+    expect(await run(['help'])).toEqual({ stdout: '', stderr: '', exitCode: 3 })
+    expect(ran).toEqual([['help']])
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
