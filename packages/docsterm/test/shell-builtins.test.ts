@@ -2164,6 +2164,13 @@ describe('review round 2', () => {
     expect(await sb.sh('cat -v lone.txt')).toEqual(ok('aM-oM-?M-=\tbM-oM-?M-=^AM-pM-^_M-^XM-^@\n'))
   })
 
+  it('names both paths of a clash while merging into / [R-1 leftover]', async () => {
+    sb.fs.mkdir('/index.ts')
+    expect(await sb.sh('cp -r src/. /')).toEqual(
+      failed("cp: cannot overwrite directory '/./index.ts' with non-directory 'src/./index.ts'\n"),
+    )
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })

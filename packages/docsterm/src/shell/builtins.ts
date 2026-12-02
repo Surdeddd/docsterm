@@ -1397,8 +1397,9 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
     } catch (error) {
       const clash =
         error instanceof FsError && (error.code === 'EISDIR' || error.code === 'ENOTDIR') ? error.path : ''
-      if (clash.startsWith(`${targetPath}/`)) {
-        const relative = clash.slice(targetPath.length + 1)
+      const within = targetPath === '/' ? '/' : `${targetPath}/`
+      if (clash.startsWith(within) && clash !== targetPath) {
+        const relative = clash.slice(within.length)
         const [kept, given] = (error as FsError).code === 'EISDIR' ? ['directory', 'non-directory'] : ['non-directory', 'directory']
         io.err(`cp: cannot overwrite ${kept} '${joinDisplay(target, relative)}' with ${given} '${joinDisplay(source, relative)}'\n`)
       } else {
