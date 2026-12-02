@@ -8,8 +8,10 @@ import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import {
+  checkedBy,
   entryPoints,
   footprint,
+  importProgram,
   importVerdict,
   orphanFiles,
   prepackProblems,
@@ -72,6 +74,35 @@ test('pack-probe: every subpath gets its own valid identifier in check.ts', () =
       '',
     ].join('\n'),
   )
+})
+
+test('pack-probe: the angular entry is imported after @angular/compiler and every other entry on its own', () => {
+  const program = (specifier, preload) =>
+    [
+      "import { readFileSync } from 'node:fs'",
+      `const specifier = ${JSON.stringify(specifier)}`,
+      ...preload,
+      'const entry = await import(specifier)',
+      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
+      'process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === "export {};" }))',
+    ].join('\n')
+  assert.equal(importProgram('docsterm/angular'), program('docsterm/angular', ['await import("@angular/compiler")']))
+  for (const specifier of ['docsterm', 'docsterm/react', 'docsterm/vue', 'docsterm/element']) {
+    assert.equal(importProgram(specifier), program(specifier, []))
+  }
+})
+
+test('pack-probe: node10 resolution skips the angular entry and its usage file, the others check everything', () => {
+  const entries = [{ name: 'root' }, { name: 'react' }, { name: 'angular' }]
+  const usages = ['angular.ts', 'react.ts', 'shims.d.ts']
+  assert.deepEqual(checkedBy('node10', entries, usages), {
+    entries: [{ name: 'root' }, { name: 'react' }],
+    usages: ['react.ts', 'shims.d.ts'],
+    dropped: ['angular'],
+  })
+  for (const mode of ['nodenext', 'bundler']) {
+    assert.deepEqual(checkedBy(mode, entries, usages), { entries, usages, dropped: [] })
+  }
 })
 
 test('pack-probe: the prepack script and every script it runs point at existing files', () => {

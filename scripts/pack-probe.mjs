@@ -19,10 +19,22 @@ import { displayPath, renderPackageReadme } from './sync-readme.mjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
 const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
-const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte', 'solid-js', 'preact']
+const PEERS = [
+  'react',
+  'react-dom',
+  '@anthropic-ai/sdk',
+  'vue',
+  'svelte',
+  'solid-js',
+  'preact',
+  '@angular/core',
+  '@angular/compiler',
+]
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
-const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact'])
+const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact', 'angular'])
 const STUB_MODULE = 'export {};'
+const MODERN_RESOLUTION_ONLY = new Set(['angular'])
+const PRELOAD = { 'docsterm/angular': ['@angular/compiler'] }
 const RESOLUTIONS = {
   nodenext: { module: 'nodenext', moduleResolution: 'nodenext' },
   bundler: { module: 'esnext', moduleResolution: 'bundler' },
@@ -241,16 +253,20 @@ function checkFootprint(dir, consumer) {
   record('docsterm alone installs only @xterm/* and acorn', consumer, ok, detail || 'no package-lock.json')
 }
 
+export function importProgram(specifier) {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    `const specifier = ${JSON.stringify(specifier)}`,
+    ...(PRELOAD[specifier] ?? []).map((name) => `await import(${JSON.stringify(name)})`),
+    'const entry = await import(specifier)',
+    "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
+    `process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === ${JSON.stringify(STUB_MODULE)} }))`,
+  ].join('\n')
+}
+
 async function checkImports(dir, consumer, entries) {
   for (const { specifier } of entries) {
-    const code = [
-      "import { readFileSync } from 'node:fs'",
-      `const specifier = ${JSON.stringify(specifier)}`,
-      'const entry = await import(specifier)',
-      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
-      `process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === ${JSON.stringify(STUB_MODULE)} }))`,
-    ].join('\n')
-    const result = await run(process.execPath, ['--input-type=module', '--eval', code], dir)
+    const result = await run(process.execPath, ['--input-type=module', '--eval', importProgram(specifier)], dir)
     const verdict = result.ok ? importVerdict(JSON.parse(result.stdout)) : { ok: false, detail: firstError(result.stderr) }
     record(`node import ${specifier}`, consumer, verdict.ok, verdict.detail)
   }
@@ -288,16 +304,26 @@ export function typeCheckSource(entries) {
   return `${lines.join('\n')}\n`
 }
 
+export function checkedBy(mode, entries, usages) {
+  const dropped = mode === 'node10' ? entries.filter((entry) => MODERN_RESOLUTION_ONLY.has(entry.name)) : []
+  return {
+    entries: entries.filter((entry) => !dropped.includes(entry)),
+    usages: usages.filter((name) => !dropped.some((entry) => name === `${entry.name}.ts`)),
+    dropped: dropped.map((entry) => entry.name),
+  }
+}
+
 async function checkTypes(dir, consumer, entries) {
-  writeFileSync(join(dir, 'check.ts'), typeCheckSource(entries))
   const usages = usageFiles()
   mkdirSync(join(dir, 'usage'))
   for (const name of usages) copyFileSync(join(USAGE_DIR, name), join(dir, 'usage', name))
-  const files = ['check.ts', ...usages.map((name) => `usage/${name}`)]
   const tsc = join(dir, 'node_modules/typescript/bin/tsc')
   const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
   const version = usages.length > 0 ? `${found}, usage: ${usages.join(', ')}` : found
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
+    const checked = checkedBy(mode, entries, usages)
+    const check = `check.${mode}.ts`
+    writeFileSync(join(dir, check), typeCheckSource(checked.entries))
     const config = {
       compilerOptions: {
         ...resolution,
@@ -308,12 +334,13 @@ async function checkTypes(dir, consumer, entries) {
         skipLibCheck: false,
         noEmit: true,
       },
-      files,
+      files: [check, ...checked.usages.map((name) => `usage/${name}`)],
     }
     writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
     const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)
     const errors = result.stdout.split('\n').filter((line) => line.includes('error TS'))
-    const detail = result.ok ? version : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
+    const skipped = checked.dropped.length > 0 ? `, not checked: ${checked.dropped.join(', ')} (needs package exports)` : ''
+    const detail = result.ok ? `${version}${skipped}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
     record(`tsc --noEmit moduleResolution=${mode}`, consumer, result.ok, detail)
   }
 }

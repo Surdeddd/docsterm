@@ -135,7 +135,7 @@
     "acorn": "^8.18.0"
   },
   "peerDependencies": {
-    "@angular/core": "*",
+    "@angular/core": "^21.0.0 || ^22.0.0",
     "@anthropic-ai/sdk": ">=0.50.1",
     "preact": "*",
     "react": ">=18",

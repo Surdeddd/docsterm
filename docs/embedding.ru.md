@@ -194,7 +194,77 @@ Project initialized.`}</code></pre>
 
 ## Angular
 
-`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent`: входы для опций, выходы для уведомлений и хэндл в виде публичных методов.
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`): опции — это inputs, три уведомления — outputs, а хэндл — публичные методы. Он работает с Angular 21 и 22, в приложениях с zone.js и без него, и безопасно рендерится на сервере.
+
+```sh
+npm install docsterm
+```
+
+Подключите таблицу стилей xterm один раз на всё приложение: в массиве `styles` файла `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) или в начале `src/styles.css`:
+
+```css
+@import '@xterm/xterm/css/xterm.css';
+```
+
+```ts
+import { Component, viewChild } from '@angular/core'
+import { DocsTerminalComponent } from 'docsterm/angular'
+import { createShellBackend } from 'docsterm/shell'
+
+@Component({
+  selector: 'app-shell',
+  imports: [DocsTerminalComponent],
+  template: `
+    <button type="button" (click)="listFiles()">list files</button>
+    <docsterm-terminal
+      [backend]="backend"
+      theme="auto"
+      aria-label="Project shell"
+      style="height: 320px"
+      (terminalReady)="status = 'ready'"
+      (terminalError)="failure = $event"
+    />
+  `,
+})
+export class ShellComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+  readonly terminal = viewChild.required(DocsTerminalComponent)
+  status = 'starting'
+  failure: unknown = null
+
+  listFiles() {
+    void this.terminal().run('ls -la')
+  }
+}
+```
+
+- **Постоянный бэкенд.** Поле класса создаёт его один раз на экземпляр компонента. Компонент перемонтирует терминал, как только `[backend]` становится другим объектом, так что `[backend]="createShellBackend()"` прямо в шаблоне перезапускал бы сеанс при каждом проходе change detection.
+- **Хэндл.** `run`, `insert`, `focus`, `clear` и только для чтения `element` — публичные методы компонента. Достаньте их через `viewChild(DocsTerminalComponent)` или переменную шаблона: `<docsterm-terminal #shell />` и `<button (click)="shell.run('ls')">`. Вызовы до появления терминала, например пока `[backend]` равен `undefined`, ждут его; после уничтожения компонента `run()` отклоняется с `AbortError`.
+- **Уведомления.** `(terminalReady)` получает `DocsTerminal`, когда показано первое приглашение, `(terminalError)` получает ошибки монтирования (без подписчика они уходят в `console.error`), `(terminalEvent)` получает каждое [событие](./reference.ru.md#control-api). Префикс в названиях сделан намеренно: `error` — ещё и имя DOM-события, а `(event)="log($event)"` читается плохо. Input `onEvent` нет: его заменяет `(terminalEvent)`.
+- **Inputs на лету.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` меняют работающий терминал. Объекты `theme` и `pageContext` сравниваются по значению, так что встроенный объект допустим; `welcome` читается только при монтировании.
+- **Хост-элемент.** Терминал монтируется внутрь самого `<docsterm-terminal>`, поэтому `id`, `class`, `style`, `title`, `role`, `aria-*` и `data-*` остаются там, где вы их написали. Элемент имеет `display: block`, пока ваш CSS не скажет иначе; задайте ему высоту. Атрибут `aria-label`, статический или `[attr.aria-label]`, подписывает сам терминал, если не задан `ariaLabel`.
+- **Зона и бесзональный режим.** Терминал создаётся и вызывается вне зоны Angular, поэтому нажатия клавиш, изменение размера и вывод команд не запускают change detection; три outputs вызываются внутри зоны, так что слушатель в шаблоне обновляет вид и с `provideZoneChangeDetection()` (с zone.js), и с `provideZonelessChangeDetection()`. Angular 21 и новее по умолчанию работают без zone.js.
+- **Серверный рендеринг.** При SSR Angular (`ng add @angular/ssr`) сервер рисует пустой элемент `<docsterm-terminal>` с его атрибутами и больше ничего: компонент не трогает DOM на сервере и монтирует терминал в браузере после первого рендера. Проверка `isPlatformBrowser` в вашем коде не нужна.
+- **Линковка.** Вход собран в частичном режиме (partial) Angular, и ваша сборка (Angular CLI или любой сборщик с линкером Angular) линкует его как любую другую библиотеку. Скрипт, который импортирует `docsterm/angular` в чистом Node без сборки, должен сначала загрузить `@angular/compiler` (`import '@angular/compiler'`); приложению это не нужно.
+
+Если вам удобнее пользовательский элемент, `<docs-terminal>` работает в Angular с `CUSTOM_ELEMENTS_SCHEMA`. Определите его один раз в браузере, передайте бэкенд как свойство и читайте события через `(docsterm-ready)` и `(docsterm-error)`:
+
+```ts
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core'
+import { defineDocsTerminal } from 'docsterm/element'
+import { createShellBackend } from 'docsterm/shell'
+
+defineDocsTerminal()
+
+@Component({
+  selector: 'app-shell',
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  template: '<docs-terminal [backend]="backend" theme="auto" style="height: 320px"></docs-terminal>',
+})
+export class ShellComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+}
+```
 
 ## Элемент `<docs-terminal>`
 

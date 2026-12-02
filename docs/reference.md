@@ -645,7 +645,78 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Angular
 
-`docsterm/angular` exports the standalone `DocsTerminalComponent` with inputs for the options, outputs for the notifications, and the handle as public methods.
+`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`) and the type `DocsTerminalHandle`. It is compiled in Angular's partial mode with Angular 21, and tested with Angular 21 and 22, with and without zone.js. The peer range is `@angular/core` `^21.0.0 || ^22.0.0`; install the package as the [recipe](./embedding.md#angular) shows.
+
+```ts
+import { Component, viewChild } from '@angular/core'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminalComponent } from 'docsterm/angular'
+import { createShellBackend } from 'docsterm/shell'
+
+@Component({
+  selector: 'app-tutorial',
+  imports: [DocsTerminalComponent],
+  template: `
+    <button type="button" (click)="terminal().run('ls -la')">list files</button>
+    <docsterm-terminal
+      [backend]="backend"
+      [theme]="dark ? 'dark' : 'light'"
+      aria-label="Project shell"
+      style="height: 320px"
+      (terminalEvent)="track($event)"
+    />
+  `,
+})
+export class TutorialComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+  readonly terminal = viewChild.required(DocsTerminalComponent)
+  dark = false
+
+  track(event: DocsTerminalEvent) {
+    if (event.type === 'error') console.warn(event.message)
+  }
+}
+```
+
+Inputs, one for every [widget option](#widget-options) except `onEvent`:
+
+| Input | Type | Applied |
+| --- | --- | --- |
+| `backend` | `Backend` | A new object remounts the terminal and wipes the session; `undefined` disposes it and waits for the next one. |
+| `ai` | `AIProvider` | Live. |
+| `locale` | `'en' \| 'ru'` | Live. |
+| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | Live; objects are compared by value. |
+| `fontFamily` | `string` | Live. |
+| `fontSize` | `number` | Live. |
+| `pageContext` | `Partial<PageContext>` | Live; compared by value. |
+| `welcome` | `string` | At mount only. |
+| `ariaLabel` | `string` | Live. |
+| `screenReaderMode` | `boolean` | Live. |
+
+Outputs:
+
+| Output | Payload | Emitted |
+| --- | --- | --- |
+| `terminalReady` | `DocsTerminal` | Once, when the first prompt is shown. |
+| `terminalError` | `unknown` | When a mount fails; without a listener the error goes to `console.error`. |
+| `terminalEvent` | `DocsTerminalEvent` | For every [event](#control-api); this replaces the `onEvent` option. |
+
+The handle, as public methods of the component:
+
+| Method or property | What it does |
+| --- | --- |
+| `run(text)` | Runs `text` as if it were pasted and followed by Enter; resolves with a `RunReport`. |
+| `insert(text)` | Types `text` at the cursor without Enter; line breaks become spaces. |
+| `focus()` | Focuses the terminal. |
+| `clear()` | Clears the screen and the scrollback, keeping the typed line. |
+| `element` | The terminal's element once mounted, else the `<docsterm-terminal>` host (read-only). |
+
+- Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; after the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. A `dispose()` that throws in a backend is logged with `console.error` and never breaks the page.
+- The terminal mounts inside the `<docsterm-terminal>` element, so host attributes (`id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*`) stay where you write them. The element is `display: block` unless your CSS says otherwise. An `aria-label` attribute, static or `[attr.aria-label]`, sets `ariaLabel` unless that input is set.
+- The terminal is created, called and disposed outside the Angular zone; the outputs are emitted inside it. The component works with `provideZonelessChangeDetection()` and with zone.js.
+- On the server the component renders the empty host element and touches no DOM; the terminal mounts after the first render in the browser.
+- `import 'docsterm/angular'` in plain Node, without Angular's linker, throws until `@angular/compiler` is loaded: `import '@angular/compiler'` first. A build with the Angular CLI or another bundler that runs the linker needs nothing.
+- Inputs and outputs are named after the options; the outputs carry the `terminal` prefix because `error` is also a DOM event name.
 
 ## The `<docs-terminal>` element
 
