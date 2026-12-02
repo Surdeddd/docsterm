@@ -1337,11 +1337,12 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
   })
 }
 
-const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null => {
+const sourceMissing = (ctx: CommandContext, transfer: Transfer, readsStdin: boolean): string | null => {
   if (transfer.sourceError !== undefined) return transfer.sourceError
-  if (standardStream(transfer.sourcePath) === 0) return null
-  if (!ctx.fs.exists(transfer.sourcePath)) return missingReason(ctx, transfer.sourcePath)
-  return transfer.source.endsWith('/') && ctx.fs.isFile(transfer.sourcePath) ? ENOTDIR : null
+  const stdin = standardStream(transfer.sourcePath) === 0
+  if (transfer.source.endsWith('/') && (stdin || ctx.fs.isFile(transfer.sourcePath))) return ENOTDIR
+  if (readsStdin && stdin) return null
+  return ctx.fs.exists(transfer.sourcePath) ? null : missingReason(ctx, transfer.sourcePath)
 }
 
 const isInside = (path: string, ancestor: string): boolean =>
@@ -1362,7 +1363,7 @@ const copies = (ctx: CommandContext, transfer: Transfer, noClobber: boolean): st
 
 const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions, io: Streams): void => {
   const { source, sourcePath, target, targetPath } = transfer
-  const missing = sourceMissing(ctx, transfer)
+  const missing = sourceMissing(ctx, transfer, true)
   if (missing) {
     io.err(`cp: cannot stat '${source}': ${missing}\n`)
     return
@@ -1447,7 +1448,7 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
 
 const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions, io: Streams): void => {
   const { source, sourcePath, target, targetPath } = transfer
-  const missing = sourceMissing(ctx, transfer)
+  const missing = sourceMissing(ctx, transfer, false)
   if (missing) {
     io.err(`mv: cannot stat '${source}': ${missing}\n`)
     return
