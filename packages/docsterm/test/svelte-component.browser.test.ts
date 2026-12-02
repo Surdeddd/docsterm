@@ -238,6 +238,11 @@ describe('DocsTerminal svelte component', () => {
     expect(widget().options).toEqual({ backend, onEvent: expect.any(Function) })
   })
 
+  it('turns a class array or object into the class attribute of the host, as Svelte 5 does for an element', () => {
+    render(DocsTerminal, { backend, class: ['a', { b: true, c: false }] })
+    expect(attributes(target.firstElementChild)).toEqual({ class: 'a b' })
+  })
+
   it('labels the terminal, not the host div, with aria-label', () => {
     const view = rendered({ backend, 'aria-label': 'Python terminal', 'aria-describedby': 'python-hint' })
     expect(attributes(target.firstElementChild)).toEqual({ 'aria-describedby': 'python-hint' })

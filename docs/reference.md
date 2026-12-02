@@ -667,7 +667,7 @@ npm install docsterm @xterm/xterm
 | `ariaLabel` | `string` | live; the attribute `aria-label` sets it unless `ariaLabel` is given |
 | `screenReaderMode` | `boolean` | live |
 | `onReady`, `onError`, `onEvent` | see the notifications | newest function is called |
-| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | as on a `div` | on the host `div` |
+| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | as on a `div`; `class` takes arrays and objects only from Svelte 5.16 | on the host `div` |
 
 **Notifications.** Each one reaches the callback prop and is dispatched as an event, once per occurrence:
 

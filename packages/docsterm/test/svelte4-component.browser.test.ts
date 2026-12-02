@@ -197,6 +197,11 @@ describe('DocsTerminal svelte component under Svelte 4', () => {
     expect(target.innerHTML).toBe('<div class="term"></div>')
   })
 
+  it('writes a class array into the class attribute as plain text, because Svelte 4 only knows strings', () => {
+    create({ backend, class: ['a', { b: true }] })
+    expect(target.firstElementChild?.getAttribute('class')).toBe('a,[object Object]')
+  })
+
   it('sends a changed live option to setOptions and nothing for an unchanged one', async () => {
     const instance = create({ backend, theme: 'light' })
     instance.$set({ theme: 'light' })

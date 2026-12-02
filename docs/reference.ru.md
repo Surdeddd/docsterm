@@ -667,7 +667,7 @@ npm install docsterm @xterm/xterm
 | `ariaLabel` | `string` | на лету; атрибут `aria-label` задаёт его, если `ariaLabel` не передан |
 | `screenReaderMode` | `boolean` | на лету |
 | `onReady`, `onError`, `onEvent` | см. уведомления | вызывается самая новая функция |
-| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | как у `div` | на host-`div` |
+| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | как у `div`; `class` принимает массивы и объекты только начиная с Svelte 5.16 | на host-`div` |
 
 **Уведомления.** Каждое доходит до колбэк-пропса и отправляется как событие, по одному разу на каждое срабатывание:
 
