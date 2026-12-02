@@ -779,6 +779,54 @@ describe('TerminalSession reflow', () => {
     expect(screen(harness.term)).toEqual([...BANNER, '$ echo first', 'first', '$ x'])
   })
 
+  it('cancels a prompt draw whose flush returns before a queued resize is applied', async () => {
+    let stage: 'through' | 'hold' | 'buffer' = 'through'
+    let resize: (() => void) | undefined
+    const buffered: Array<[string, (() => void) | undefined]> = []
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        if (stage === 'hold' && data === '' && callback) {
+          stage = 'buffer'
+          resize = callback
+          return
+        }
+        if (stage === 'buffer') {
+          buffered.push([data, callback])
+          return
+        }
+        term.write(data, callback)
+      })
+    let host: BackendHost | undefined
+    const harness = createHarness(
+      backend({
+        init: async (given) => {
+          host = given
+        },
+      }),
+      { wrap, cols: 40, rows: 10 },
+    )
+    await settle(harness)
+    harness.session.input('echo first\r')
+    await settle(harness)
+    const line = 'x'.repeat(18)
+    harness.session.input(line)
+    await flush(harness.term)
+    reflow(harness, 20, 10)
+    await settle(harness)
+    host?.write('notice\n')
+    stage = 'hold'
+    reflow(harness, 40, 10)
+    await flush(harness.term)
+    await sleep(5)
+    resize?.()
+    stage = 'through'
+    for (const [data, callback] of buffered.splice(0)) harness.term.write(data, callback)
+    await settle(harness)
+    harness.session.input('!')
+    await flush(harness.term)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ echo first', 'first', 'notice', `$ ${line}!`])
+  })
+
   it('logs an error thrown while the size is applied and keeps the session running', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -884,6 +932,66 @@ describe('TerminalSession intro replay', () => {
     reflow(harness, 30, 24)
     await settle(harness)
     expect(screen(harness.term)).toEqual([...wrapped, '$ x'])
+  })
+
+  const acts: Array<[string, (harness: Harness, host: BackendHost) => void]> = [
+    ['run()', (harness) => void harness.session.run('echo hi')],
+    ['clear()', (harness) => harness.session.clear()],
+    ['host output', (_harness, host) => host.write('notice\n')],
+  ]
+  for (const [name, act] of acts) {
+    it(`does not lay the intro out again after ${name}`, async () => {
+      let host: BackendHost | undefined
+      const harness = createHarness(
+        backend({
+          init: async (given) => {
+            host = given
+          },
+        }),
+      )
+      await settle(harness)
+      act(harness, host as BackendHost)
+      await sleep(10)
+      await settle(harness)
+      const before = screen(harness.term)
+      reflow(harness, 60, 24)
+      await settle(harness)
+      expect(screen(harness.term)).toEqual(before)
+    })
+  }
+
+  it('does not lay the intro out again after insert()', async () => {
+    const welcome = 'welcome to the orbit docs: type help to see what you can do.'
+    const harness = createHarness(backend(), { welcome })
+    await settle(harness)
+    harness.session.insert('ls')
+    await settle(harness)
+    reflow(harness, 20, 24)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([
+      'welcome to the orbit',
+      ' docs: type help to ',
+      'see what you can do.',
+      'loading environment.',
+      '..',
+      '$ ls',
+    ])
+  })
+
+  it('lays the intro out again when only the first of two pending reflows changed the size', async () => {
+    const welcome = 'welcome to the orbit docs: type help to see what you can do.'
+    const harness = createHarness(backend(), { welcome })
+    await settle(harness)
+    harness.session.reflow(() => (harness.term.resize(20, 24), true))
+    harness.session.reflow(() => false)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([
+      'welcome to the orbit',
+      'docs: type help to',
+      'see what you can do.',
+      ...LOADING,
+      '$ ',
+    ])
   })
 
   it('replays what the backend wrote during init as it was written', async () => {
