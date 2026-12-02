@@ -136,9 +136,9 @@ const exited = (child: ChildProcess): Promise<number | null> =>
     ? Promise.resolve(child.exitCode)
     : new Promise((resolve) => child.once('exit', (code) => resolve(code)))
 
-const startServer = (overrides: Record<string, string> = {}): Promise<TestServer> =>
+const startServer = (overrides: Record<string, string> = {}, nodeArgs: string[] = []): Promise<TestServer> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverPath], {
+    const child = spawn(process.execPath, [...nodeArgs, serverPath], {
       env: baseEnv(overrides),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -1275,6 +1275,22 @@ describe('websocket reference server: connection limits and startup', () => {
       await poll(() => !isRunning(shellPid), 'the shell to exit')
     } finally {
       removeSandboxDirsOf(signalled.pid)
+    }
+  })
+
+  it('removes its sandboxes and exits with 1 on an uncaught error', async () => {
+    const crashOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{throw new Error('injected crash')})"
+    const crashing = await startServer({}, ['--import', crashOnSignal])
+    try {
+      const client = await connectReady(crashing.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(crashing.pid)).toHaveLength(1)
+      expect(await crashing.signal('SIGUSR2')).toBe(1)
+      expect(sandboxDirsOf(crashing.pid)).toEqual([])
+      expect(crashing.logs()).toMatch(/ crash error=Error code=none\n/)
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(crashing.pid)
     }
   })
 
