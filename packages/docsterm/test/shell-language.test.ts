@@ -135,6 +135,16 @@ const golden: Array<[string, Step[]]> = [
       ['echo oops >&2 2>/dev/null', 'oops\n'],
       ['echo oops 2>/dev/null >&2', ''],
       ['echo oops >/dev/stderr | upper', 'oops\n'],
+      ['echo hi 1>&-; echo $?', 'echo: write error: Bad file descriptor\n1\n'],
+      ['echo hi >&-', 'echo: write error: Bad file descriptor\n', 1],
+      ['true >&-; echo $?', '0\n'],
+      ['echo hi 2>&-', 'hi\n'],
+      ['mixed 2>&-', 'a\nb\nout\n'],
+      ['echo hi > /dev/fd/1', 'hi\n'],
+      ['echo oops > /dev/fd/2 | upper', 'oops\n'],
+      ['echo oops 2>/dev/null >/dev/fd/2', ''],
+      ['echo hi | upper < /dev/stdin; echo hi | upper </dev/fd/0', 'HI\nHI\n'],
+      ['echo hi > /dev/fd/5', 'docsterm: /dev/fd/5: No such file or directory\n', 1],
     ],
   ],
   [
@@ -206,6 +216,24 @@ const golden: Array<[string, Step[]]> = [
       ['F=dir/file.tar.gz; echo ${F%.*} ${F%%.*} ${F#*/} ${F##*.} ${#F}', 'dir/file.tar dir/file file.tar.gz gz 15\n'],
       ['echo ${MISSING:?is required}', 'docsterm: MISSING: is required\n', 1],
       ['echo ${PROJECT/o/0}', 'docsterm: unsupported syntax: parameter expansion ${PROJECT/o/0}\n', 2],
+      ['echo ${1:=x}; echo after', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['X=${1=x}', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['echo ${?:=x} ${0:=x}', '1 docsterm\n'],
+    ],
+  ],
+  [
+    'double-quoted operand words keep quotes, backslashes and tildes literal',
+    [
+      [
+        `printf '[%s]\\n' "\${UNSET:-'x'}" "\${UNSET:-a\\b}" "\${UNSET:-~/x}" "\${PROJECT:+'x'}"`,
+        "['x']\n[a\\b]\n[~/x]\n['x']\n",
+      ],
+      ['echo "${UNSET:=~}"; echo "$UNSET"', '~\n~\n'],
+      ['cd src; echo "${NONE:-~+}"', '~+\n'],
+      [`echo "\${NONE:-it's}"`, "it's\n"],
+      ['echo "${NONE:-a\\}b}" "${NONE:-"a  b"}" "${NONE:-\\$HOME}" "${NONE:-\\"q\\"}"', 'a}b a  b $HOME "q"\n'],
+      [`echo \${NONE:-'x'} \${NONE:-~/x}`, 'x /home/reader/x\n'],
+      [`X=hello; echo "\${X#'he'}" "\${X#"he"}"`, 'llo llo\n'],
     ],
   ],
   [
@@ -316,6 +344,8 @@ const golden: Array<[string, Step[]]> = [
       ['echo "${V#}" "${V#*}" "[${V##*}]" "${V%*}" "[${V%%*}]" ${V#"*"} ${V#a*?} "[${V%%?X*}]"', 'aXbXc aXbXc [] aXbXc [] aXbXc bXc []\n'],
       ['V=abcabc; echo ${V#*b*c} "[${V##*b*c}]" ${V%a*c} "[${V%%a*c}]" ${V%b*} ${V#b*}', 'abc [] abc [] abca abcabc\n'],
       ['V=привет; echo ${V#п?} ${V%%е*} ${V%[[:alpha:]]}', 'ивет прив приве\n'],
+      ['X="[z-a]x"; echo "${X#[z-a]}" "${X#[z-a]*}" "${X%[z-a]}" "${X#\\[z-a]}"', '[z-a]x [z-a]x [z-a]x x\n'],
+      ['echo "${X#[!z-a]}"; X=bx; echo "${X#[!z-a]}" "${X#[a-cz-x]}" "${X#[x[:alpha:]-z]}" "${X#[!z-a[:alpha:]]}"', 'z-a]x\nx x bx bx\n'],
     ],
   ],
   [
@@ -362,6 +392,7 @@ const golden: Array<[string, Step[]]> = [
       ['echo hi > $HOME/y.txt; cat ~/y.txt', 'hi\n'],
       ['echo ~ ~/a "~" ~reader', '/home/reader /home/reader/a ~ ~reader\n'],
       ['cd src; echo ~+ ~-', '/project/src /project\n'],
+      ["HOME=; printf '[%s]\\n' ~ ~/x", '[/x]\n'],
     ],
   ],
   [
@@ -416,6 +447,8 @@ const golden: Array<[string, Step[]]> = [
       ['echo a; ; echo b', "docsterm: syntax error near unexpected token ';'\n", 2],
       ['echo >', "docsterm: syntax error near unexpected token 'newline'\n", 2],
       ['echo "open', "docsterm: syntax error: unexpected end of file while looking for matching '\"'\n", 2],
+      ['echo ${', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
+      ['echo hi; echo "${#', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
       ['echo $?', '2\n'],
     ],
   ],
@@ -481,10 +514,13 @@ const golden: Array<[string, Step[]]> = [
     ],
   ],
   [
-    'the working directory falls back when it is removed',
+    'the working directory keeps its path when it is removed',
     [
       ['cd src; rm -r /project/src', ''],
-      ['pwd; echo $PWD', '/project\n/project\n'],
+      ['pwd; echo $PWD', '/project/src\n/project/src\n'],
+      ['touch x; echo $?', "touch: cannot touch 'x': No such file or directory\n1\n"],
+      ['cd ..; pwd; echo *', '/project\nREADME.md regions.csv\n'],
+      ['mkdir d; cd d; mv ../d ../e; pwd', '/project/d\n'],
     ],
   ],
   ['cd updates PWD and OLDPWD', [['cd src; echo $PWD $OLDPWD', '/project/src /project\n']]],
@@ -562,6 +598,44 @@ describe('pattern matching stays safe', () => {
     expect((await runLine(createDemoShell(), nested)).exitCode).toBe(1)
     expect((await runLine(createDemoShell(), 'echo {a,{b,{c,d}}}x {a{b,c}} {x{a,b}')).screen).toBe('ax bx cx dx {ab} {ac} {xa {xb\n')
   }, HEAVY_TIMEOUT)
+
+  it('leaves deep comma-less brace nesting alone in linear time', async () => {
+    const word = `${'{'.repeat(20_000)}a${'}'.repeat(20_000)}`
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${word} {1..3}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${word} 1 2 3\n`)
+  })
+
+  it('treats unmatched brackets as text in linear time', async () => {
+    const brackets = '['.repeat(20_000)
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${brackets} [R]*; X=a; echo \${X#${'['.repeat(10_000)}}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${brackets} README.md\na\n`)
+  })
+
+  it.each([
+    ['reversed ranges before one closing bracket', `${'[z-a'.repeat(10_000)}]`],
+    ['class openers before one closing bracket', `${'[[:'.repeat(20_000)}]`],
+    ['brackets around classes with no closing bracket of their own', '[[:alpha:]'.repeat(10_000)],
+    ['brackets before one closing bracket', `${'['.repeat(20_000)}]`],
+  ])('compiles %s in linear time', async (_shape, pattern) => {
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${pattern}; X=a; echo \${X#${pattern}}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${pattern}\na\n`)
+  })
+
+  it('trims the trailing newlines of a substitution in linear time', async () => {
+    const tree = demoTree()
+    const blank = `${'\n'.repeat(100_000)}x\n\n`
+    const shell = createDemoShell({ files: { project: { ...tree.project, 'blank.txt': blank } } })
+    const started = Date.now()
+    const result = await runLine(shell, 'X=$(cat blank.txt); echo ${#X}')
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe('100001\n')
+  })
 
   it('treats a reversed bracket range as text', async () => {
     const result = await runLine(createDemoShell(), 'echo [z-a]* [!R]*.csv [[:upper:]]*')
@@ -692,9 +766,11 @@ describe('localized shell diagnostics', () => {
     )
   })
 
-  it('refuses a piped pager in the run locale', async () => {
-    const screen = 'less: интерактивные команды нельзя использовать в конвейере\n'
-    expect(await runLine(createDemoShell(), 'less README.md | wc -l', 'ru')).toEqual({
+  it('refuses a piped interactive program in the run locale', async () => {
+    const screen = 'prog: интерактивные команды нельзя использовать в конвейере\n'
+    const prog: ShellCommand = () => ({ onKey: () => {}, done: Promise.resolve({ output: '', exitCode: 0 }) })
+    const shell = createDemoShell({ commands: { ...pageCommands, prog } })
+    expect(await runLine(shell, 'prog | wc -l', 'ru')).toEqual({
       screen,
       writes: [screen],
       output: '',

@@ -30,7 +30,7 @@ A backend turns a command line into output and an exit code. Six ship with the p
 | Output streams | yes | yes | yes | yes | yes | no |
 | Ctrl+C | stops the command | restarts the runtime, variables are lost | `KeyboardInterrupt`; see [Python](#docstermpyodide) | stops the program | v1: `cancel`; v2 pty: SIGINT, a second press sends `cancel` | returns the prompt |
 | Time limit | none | 10 s, exit 124 | none | 30 s, exit 124 | v1: 120 s without output; v2 pty: the server's | — |
-| Tab completion | commands, paths, `~` | — | — | — | — | — |
+| Tab completion | commands, paths, `~`, `$VAR` | — | — | — | — | — |
 | Multi-line input | `'> '` prompt | `'... '` prompt | `'... '` prompt | `'> '` prompt | `'> '` prompt | — |
 | State between commands | files, cwd, variables, `$?` | variables, functions, classes | variables, imports, packages, files | none (fresh instance) | whatever the server keeps | none |
 | Reads input | from pipes and files | — | `input()` raises `EOFError` | the fixed `stdin` option | v2 pty: yes | — |
@@ -84,12 +84,12 @@ Options:
 | `banner` | none | Printed once at start |
 | `colors` | `true` | `ls` colours directories when its output goes to the terminal |
 
-A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or redirected input), `cwd`, `env`, `fs` (the virtual file system), `setCwd()`, `write()`/`writeError()` (stream to the terminal, or into the pipe or file the command writes to), `signal` (aborts on Ctrl+C), `isTTY`, `colors`, `columns`, `commands`, `lastStatus` and `locale`. It returns a string (stdout), `{ stdout, stderr, exitCode }`, an [`InteractiveRun`](#interactive-programs) for a full-screen program, or a promise of one of these. Returned text is printed after anything the command streamed. `undefined` counts as success; `exitCode` wraps like a process status (`& 255`, fractions truncated, `NaN` and `Infinity` become 1); a thrown error prints `<name>: <message>` and exits 1.
+A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or redirected input), `cwd`, `env` (a plain copy you can clone or post to a worker; what the command changes in it reaches the shell when the command finishes, unless the run was stopped), `fs` (the virtual file system), `setCwd()`, `write()`/`writeError()` (stream to the terminal, or into the pipe or file the command writes to), `signal` (aborts on Ctrl+C), `isTTY`, `colors`, `columns`, `commands`, `lastStatus`, `locale` and `exec(argv, { env, stdin })`, which runs another command of the shell (builtin or yours) with the same output, cwd and, by default, environment, with empty stdin unless given, and resolves to its exit status; `argv` is not expanded again, and an interactive program is refused as in a pipeline. It returns a string (stdout), `{ stdout, stderr, exitCode }`, an [`InteractiveRun`](#interactive-programs) for a full-screen program, or a promise of one of these. Returned text is printed after anything the command streamed. `undefined` counts as success; `exitCode` wraps like a process status (`& 255`, fractions truncated, `NaN` and `Infinity` become 1); a thrown error prints `<name>: <message>` and exits 1.
 
 **Syntax.** The reference is POSIX `sh` as `bash --posix` implements it, with GNU coreutils behaviour in a UTF-8 locale:
 
 - pipelines `|` and `|&`, lists `&&`, `||`, `;` and newlines, negation `!`;
-- redirects `>`, `>>`, `<`, `>|`, `2>`, `2>&1`, `>&2`, `&>`, `&>>`, `n>&-`, and `/dev/null`, `/dev/stdout`, `/dev/stderr`; `>&file` sends stdout and stderr to `file`, as in bash;
+- redirects `>`, `>>`, `<`, `>|`, `2>`, `2>&1`, `>&2`, `&>`, `&>>`, `n>&-`, and `/dev/null`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`; `>&file` sends stdout and stderr to `file`, as in bash;
 - single quotes, double quotes (with `$` expansion and `\` escapes) and backslashes;
 - `$VAR`, `${VAR}`, `${VAR:-default}` and the other `-`, `=`, `?`, `+` forms with and without `:`, `${#VAR}`, `${VAR#pattern}`, `##`, `%`, `%%`, `$?`, `$$`, `$#`, `$0`, `$(command)` and backticks;
 - `~`, brace expansion `{a,b}` and `{1..3}`, field splitting of unquoted expansions;
@@ -98,9 +98,9 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `#` comments;
 - a trailing `\`, an unclosed quote or a trailing `|`, `&&`, `||` continues the command on a new line with the `'> '` prompt.
 
-**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position and paths elsewhere, understands quotes and `~`, escapes spaces and offers only directories after `cd`.
+**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
 
-`less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), their own output cannot be piped, and on a non-terminal (a file, `/dev/null`) they copy like `cat`.
+`less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), and when their output is not the terminal (a pipe, a file, `/dev/null`, `$( )`) they copy like `cat`, as GNU `less` does: `less log | head -2`.
 
 **Limits.**
 

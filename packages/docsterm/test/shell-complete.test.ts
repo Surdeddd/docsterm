@@ -46,6 +46,16 @@ describe('command position [sb-25]', () => {
   it('completes paths when the command word contains a slash', () => {
     expect(complete('./sr')).toEqual(reply(0, 4, ['./src/']))
   })
+
+  it('starts a new command inside backticks and $( ) and resumes the outer word after them', () => {
+    expect(complete('echo `ec')).toEqual(reply(6, 8, ['echo']))
+    expect(complete('echo "$(ec')).toEqual(reply(8, 10, ['echo']))
+    expect(complete('X=$(ls s')).toEqual(reply(7, 8, ['src/']))
+    expect(complete('echo `pwd` RE')).toEqual(reply(11, 13, ['README.md']))
+    expect(complete('echo "$(pwd)" RE')).toEqual(reply(14, 16, ['README.md']))
+    expect(complete('echo $(pwd) RE')).toEqual(reply(12, 14, ['README.md']))
+    expect(complete('cat "$(pwd)/sr')).toBeNull()
+  })
 })
 
 describe('arguments and redirections [sb-25]', () => {
@@ -62,6 +72,38 @@ describe('arguments and redirections [sb-25]', () => {
   it('offers nothing inside a comment', () => {
     expect(complete('echo hi #RE')).toBeNull()
   })
+
+  it('completes the value of an assignment as a path', () => {
+    expect(complete('X=src/i')).toEqual(reply(2, 7, ['src/index.ts']))
+    expect(complete('X=s')).toEqual(reply(2, 3, ['src/']))
+    expect(complete('FOO=1 X=RE')).toEqual(reply(8, 10, ['README.md']))
+    expect(complete('X=~/pro')).toEqual(reply(2, 7, ['~/profile.txt', '~/projects/']))
+    expect(complete('X="my')).toEqual(reply(2, 5, ['"my notes.txt"']))
+  })
+})
+
+describe('variables', () => {
+  const env = { HOME: '/home/reader', HOST: 'docs', PATH: '/bin' }
+
+  it('completes variable names after $ and ${', () => {
+    expect(complete('echo $HO', 8, { env })).toEqual(reply(5, 8, ['$HOME', '$HOST']))
+    expect(complete('echo "${HO', 10, { env })).toEqual(reply(6, 10, ['${HOME}', '${HOST}']))
+    expect(complete('echo a$P', 8, { env })).toEqual(reply(6, 8, ['$PATH']))
+    expect(complete('$HO', 3, { env })).toEqual(reply(0, 3, ['$HOME', '$HOST']))
+    expect(complete('echo $NOPE', 10, { env })).toBeNull()
+  })
+
+  it('leaves an escaped or single-quoted $ alone', () => {
+    expect(complete('echo \\$HO', 9, { env })).toBeNull()
+    expect(complete("echo '$HO", 9, { env })).toBeNull()
+  })
+
+  it('completes paths under a leading variable and keeps the variable', () => {
+    expect(complete('cat "$HOME/')).toEqual(reply(4, 11, ['"$HOME/profile.txt"', '"$HOME/projects/']))
+    expect(complete('cat ${HOME}/pro')).toEqual(reply(4, 15, ['${HOME}/profile.txt', '${HOME}/projects/']))
+    expect(complete('cat $HOME/projects/')).toEqual(reply(4, 19, ['$HOME/projects/orbit.md']))
+    expect(complete('cat $UNSET/')).toBeNull()
+  })
 })
 
 describe('quoting and escaping [sb-24, sb-25]', () => {
@@ -77,6 +119,13 @@ describe('quoting and escaping [sb-24, sb-25]', () => {
     expect(complete("cat 'my")).toEqual(reply(4, 7, ["'my notes.txt'"]))
     expect(complete('cat "docs')).toEqual(reply(4, 9, ['"docs dir/']))
     expect(complete('cat "docs dir/g')).toEqual(reply(4, 15, ['"docs dir/guide.md"']))
+  })
+
+  it('single-quotes a name with a newline instead of escaping the newline as a line continuation', () => {
+    const lines = new ShellFileSystem({ project: { 'new\nline': 'x\n', "it's\nnew": 'x\n', 'new\ndir': {} } })
+    expect(complete('cat new', 7, { fs: lines })).toEqual(reply(4, 7, ["'new\ndir/", "'new\nline'"]))
+    expect(complete('cat it', 6, { fs: lines })).toEqual(reply(4, 6, ["'it'\\''s\nnew'"]))
+    expect(complete('cat ~/new', 9, { fs: lines, env: { HOME: '/project' } })).toEqual(reply(4, 9, ["~/'new\ndir/", "~/'new\nline'"]))
   })
 })
 

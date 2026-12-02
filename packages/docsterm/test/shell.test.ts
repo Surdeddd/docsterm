@@ -2,11 +2,13 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getMessages } from '../src/messages.js'
 import { builtins } from '../src/shell/builtins.js'
+import { standardStream, type CommandContext, type ShellCommand } from '../src/shell/context.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { ShellFileSystem, normalizePath } from '../src/shell/fs.js'
 import {
   ShellSyntaxError,
   UnsupportedSyntaxError,
+  compilePattern,
   isComplete,
   parse,
   tokenize,
@@ -14,7 +16,7 @@ import {
   type Quoting,
   type Token,
 } from '../src/shell/parse.js'
-import type { Backend, BackendRunResult, RunOutcome } from '../src/types.js'
+import type { Backend, BackendRunResult, RunContext, RunOutcome } from '../src/types.js'
 
 const files = {
   'README.md': 'docsterm\nembeddable terminal\n',
@@ -43,6 +45,15 @@ const label = (token: Token): string => {
 }
 
 const builtinNames = [...new Set([...Object.keys(builtins), 'clear', 'help', 'less', 'more'])].sort()
+
+describe('standardStream', () => {
+  it('names the descriptor behind /dev/stdin, /dev/stdout, /dev/stderr and /dev/fd/N', () => {
+    const streams = ['/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/fd/0', '/dev/fd/2', '/dev/fd/12']
+    const others = ['/dev/fd/', '/dev/fd/x', '/dev/null', 'dev/stdin']
+    expect(streams.map(standardStream)).toEqual([0, 1, 2, 0, 2, 12])
+    expect(others.map(standardStream)).toEqual([null, null, null, null])
+  })
+})
 
 describe('normalizePath', () => {
   it('collapses dots and duplicate slashes', () => {
@@ -228,6 +239,41 @@ describe('parse', () => {
       expect({ message, incomplete }).toEqual({ message: "syntax error near unexpected token ')'", incomplete: false })
     },
   )
+})
+
+describe('bracket expressions', () => {
+  const subjects = ['a', 'b', 'c', 'd', 'x', 'z', 'A', 'Z', '1', '-', '!', ']', '[', ':', 'q']
+  const except = (...missing: string[]): string[] => subjects.filter((subject) => !missing.includes(subject))
+
+  it.each([
+    ['[z-a]', []],
+    ['[!z-a]', subjects],
+    ['[a-cz-x]', ['a', 'b', 'c']],
+    ['[z-ab]', ['b']],
+    ['[bx--]', ['b']],
+    ['[!a-cz-x]', except('a', 'b', 'c')],
+    ['[!]-!]', subjects],
+    ['[!z-a[:digit:]]', except('1')],
+    ['[a-b-c]', ['a', 'b', 'c', '-']],
+    ['[a-b--z]', except('!')],
+    ['[[:alpha:]-z]', []],
+    ['[[:upper:]-a]', []],
+    ['[a-[:digit:]]', []],
+    ['[x[:alpha:]-z]', ['x']],
+    ['[!x[:alpha:]-z]', []],
+    ['[-[:alpha:]-z1]', ['-']],
+    ['[!z-a[:alpha:]-z]', []],
+    ['[ab[:digit:]-z]', ['a', 'b']],
+    ['[z-[:alpha:]q]', []],
+    ['[!a-[:digit:]]', []],
+    ['[qz-[:alpha:]x]', ['q']],
+    ['[1-[:alpha:]q]', []],
+    ['[[:digit:]z-[:alpha:]q]', ['1']],
+    ['[!qz-[:alpha:]]', []],
+  ])('%s matches the single characters dash matches', (pattern, expected) => {
+    const matches = compilePattern([...pattern].map((char) => ({ char, active: true })))
+    expect(subjects.filter((subject) => matches([subject]))).toEqual(expected)
+  })
 })
 
 describe('shell backend basics', () => {
@@ -421,6 +467,191 @@ describe('custom commands', () => {
   })
 })
 
+describe('ctx.exec', () => {
+  const runContext = () => {
+    const written: string[] = []
+    const aborter = new AbortController()
+    const context: RunContext = { write: (text) => written.push(text), signal: aborter.signal, columns: 80, rows: 24 }
+    return { written, aborter, context }
+  }
+  const cancelled: string[] = []
+  const commands: Record<string, ShellCommand> = {
+    run: async (ctx) => {
+      const status = await ctx.exec?.(ctx.argv.slice(1))
+      ctx.write?.(`[${status}]\n`)
+      return { exitCode: status ?? 0 }
+    },
+    runwith: async (ctx) => {
+      const status = await ctx.exec?.(ctx.argv.slice(1), { env: { ...ctx.env, GREETING: 'hi' }, stdin: 'data' })
+      return `[${status}]\n`
+    },
+    seeit: (ctx) => `${ctx.env.GREETING ?? 'unset'}:${ctx.stdin}:${ctx.cwd}\n`,
+    prog: () => ({
+      onKey: () => {},
+      cancel: () => {
+        cancelled.push('prog')
+      },
+      done: new Promise(() => {}),
+    }),
+    block: (ctx) =>
+      new Promise((resolve) => {
+        ctx.signal?.addEventListener('abort', () => resolve({ stdout: 'too late\n' }))
+      }),
+  }
+  const execShell = () => createShellBackend({ files, cwd: '/src', env: { HOME: '/' }, colors: false, commands })
+
+  it('runs a builtin or custom command with the caller streams and resolves to its status', async () => {
+    const custom = execShell()
+    const outputs: Array<[string, BackendRunResult]> = []
+    for (const line of [
+      'run echo hi',
+      'run false',
+      'run nope x',
+      "run echo '$HOME' '*'",
+      'run echo hi | wc -l',
+      'run less index.ts | wc -l',
+      'run echo saved > out.txt; cat out.txt',
+      'run cat missing 2>/dev/null',
+      'echo piped | run seeit',
+      'GREETING=prefix run seeit',
+      'echo piped | runwith seeit',
+    ]) {
+      outputs.push([line, await plain(custom.run(line))])
+    }
+    expect(outputs).toEqual([
+      ['run echo hi', { output: 'hi\n[0]', exitCode: 0 }],
+      ['run false', { output: '[1]', exitCode: 1 }],
+      ['run nope x', { output: 'nope: command not found\n[127]', exitCode: 127 }],
+      ["run echo '$HOME' '*'", { output: '$HOME *\n[0]', exitCode: 0 }],
+      ['run echo hi | wc -l', { output: '2', exitCode: 0 }],
+      ['run less index.ts | wc -l', { output: '2', exitCode: 0 }],
+      ['run echo saved > out.txt; cat out.txt', { output: 'saved\n[0]', exitCode: 0 }],
+      ['run cat missing 2>/dev/null', { output: '[1]', exitCode: 1 }],
+      ['echo piped | run seeit', { output: 'unset::/src\n[0]', exitCode: 0 }],
+      ['GREETING=prefix run seeit', { output: 'prefix::/src\n[0]', exitCode: 0 }],
+      ['echo piped | runwith seeit', { output: 'hi:data:/src\n[0]', exitCode: 0 }],
+    ])
+  })
+
+  it('lets a command and the commands it runs see the directory that setCwd sets', async () => {
+    const show = (ctx: CommandContext): string => `PWD=${ctx.env.PWD} OLDPWD=${ctx.env.OLDPWD}\n`
+    const custom = createShellBackend({
+      files,
+      cwd: '/',
+      env: { HOME: '/' },
+      colors: false,
+      commands: {
+        go: (ctx) => {
+          ctx.setCwd('/src')
+          return show(ctx)
+        },
+        goback: async (ctx) => {
+          ctx.setCwd('/src')
+          return { exitCode: await ctx.exec?.(['cd', '-']) }
+        },
+        twice: async (ctx) => {
+          const first = await ctx.exec?.(['cd', 'src'])
+          await ctx.exec?.(['seen'])
+          const second = await ctx.exec?.(['cd', '-'])
+          return `[${first}][${second}]\n${show(ctx)}`
+        },
+        seen: show,
+      },
+    })
+    const outputs: Array<[string, BackendRunResult]> = []
+    for (const line of ['go; cd /', 'goback; pwd', 'twice; pwd; echo "$PWD $OLDPWD"']) {
+      outputs.push([line, await plain(custom.run(line))])
+    }
+    expect(outputs).toEqual([
+      ['go; cd /', { output: 'PWD=/src OLDPWD=/', exitCode: 0 }],
+      ['goback; pwd', { output: '/\n/', exitCode: 0 }],
+      ['twice; pwd; echo "$PWD $OLDPWD"', { output: 'PWD=/src OLDPWD=/\n/\n[0][0]\nPWD=/ OLDPWD=/src\n/\n/ /src', exitCode: 0 }],
+    ])
+  })
+
+  it('does not commit a directory that a later setCwd replaced as a change of the command', async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const custom = createShellBackend({
+      files: { src: {}, x: {} },
+      cwd: '/',
+      env: { HOME: '/' },
+      colors: false,
+      commands: {
+        both: async (ctx) => {
+          await Promise.all([ctx.exec?.(['first']), ctx.exec?.(['second'])])
+          return `${ctx.env.PWD} ${ctx.env.OLDPWD} ${ctx.env.A}\n`
+        },
+        first: async (ctx) => {
+          ctx.setCwd('/src')
+          ctx.env.A = '1'
+          await tick()
+          await tick()
+          return {}
+        },
+        second: async (ctx) => {
+          await tick()
+          ctx.setCwd('/x')
+          return {}
+        },
+      },
+    })
+    expect(await plain(custom.run('both; pwd; echo "$PWD $OLDPWD $A"'))).toEqual({ output: '/x /src 1\n/x\n/x /src 1', exitCode: 0 })
+  })
+
+  it('refuses an interactive program the way a pipeline does', async () => {
+    const custom = execShell()
+    const { written, context } = runContext()
+    expect(await custom.run('run less index.ts; run prog', context)).toEqual({ output: '', exitCode: 1 })
+    expect(written).toEqual([
+      'less: interactive commands cannot be piped\n',
+      '[1]\n',
+      'prog: interactive commands cannot be piped\n',
+      '[1]\n',
+    ])
+    expect(cancelled).toEqual(['prog'])
+  })
+
+  it('stops the command it runs on Ctrl+C', async () => {
+    const statuses: Array<number | undefined> = []
+    const probed: string[] = []
+    const { written, aborter, context } = runContext()
+    const late = runContext()
+    const custom = createShellBackend({
+      files,
+      commands: {
+        ...commands,
+        record: async (ctx) => {
+          statuses.push(await ctx.exec?.(ctx.argv.slice(1)))
+          return {}
+        },
+        halt: async (ctx) => {
+          late.aborter.abort()
+          statuses.push(await ctx.exec?.(['probe']))
+          return {}
+        },
+        probe: () => {
+          probed.push('probe')
+          return 'ran\n'
+        },
+      },
+    })
+    const pending = custom.run('record block > out.txt; echo after', context)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    aborter.abort()
+    await expect(pending).resolves.toEqual({ output: '', exitCode: 130 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(await custom.run('halt; echo after', late.context)).toEqual({ output: '', exitCode: 130 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect([written, late.written, statuses, probed, await plain(custom.run('cat out.txt'))]).toEqual([
+      [],
+      [],
+      [130, 130],
+      [],
+      { output: '', exitCode: 0 },
+    ])
+  })
+})
+
 describe('shell startup', () => {
   it('writes the banner during init', async () => {
     const custom = createShellBackend({ banner: 'docsterm shell 1.0' })
@@ -451,6 +682,10 @@ describe('continuation', () => {
     ['echo $(ls |', false],
     ['echo $(ls |\n', false],
     ['echo ${X', false],
+    ['echo ${', false],
+    ['echo "${', false],
+    ['echo ${#', false],
+    ['echo ${X:-${', false],
     ['ls |', false],
     ['ls | ', false],
     ['ls &&', false],
