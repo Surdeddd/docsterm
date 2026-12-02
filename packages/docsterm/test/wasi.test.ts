@@ -92,6 +92,72 @@ const wasmCommand = (options: { imports: Array<[string, string]>; body: number[]
     ...section(10, [[...leb(options.body.length + 2), 0x00, ...options.body, 0x0b]]),
   ])
 
+const sleb = (input: number): number[] => {
+  const out: number[] = []
+  let value = input
+  for (;;) {
+    const byte = value & 0x7f
+    value >>= 7
+    if ((value === 0 && (byte & 0x40) === 0) || (value === -1 && (byte & 0x40) !== 0)) return [...out, byte]
+    out.push(byte | 0x80)
+  }
+}
+
+const I32 = 0x7f
+const WASI = 'wasi_snapshot_preview1'
+const op = {
+  i32: (value: number) => [0x41, ...sleb(value)],
+  call: (index: number) => [0x10, ...leb(index)],
+  store: [0x36, 0x02, 0x00],
+  drop: [0x1a],
+}
+
+interface WasmModuleOptions {
+  imports: Array<[string, string, number]>
+  funcs: number[][]
+  memory?: 'export' | 'import'
+  start?: number
+  data?: Array<[number, string]>
+}
+
+const WASM_TYPES = [
+  [0x60, 0x00, 0x00],
+  [0x60, 0x01, I32, 0x00],
+  [0x60, 0x04, I32, I32, I32, I32, 0x01, I32],
+]
+const VOID = 0
+const TAKES_I32 = 1
+const FOUR_I32_TO_I32 = 2
+
+const wasmModule = ({ imports, funcs, memory = 'export', start, data = [] }: WasmModuleOptions) => {
+  const memoryImport = memory === 'import' ? [[...name('env'), ...name('memory'), 0x02, 0x00, 0x01]] : []
+  const body = (code: number[]) => [...leb(code.length + 2), 0x00, ...code, 0x0b]
+  const segment = ([offset, text]: [number, string]) => {
+    const bytes = [...new TextEncoder().encode(text)]
+    return [0x00, ...op.i32(offset), 0x0b, ...leb(bytes.length), ...bytes]
+  }
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, WASM_TYPES),
+    ...section(2, [...imports.map(([module, field, type]) => [...name(module), ...name(field), 0x00, type]), ...memoryImport]),
+    ...section(3, funcs.map(() => [VOID])),
+    ...(memory === 'export' ? section(5, [[0x00, 0x01]]) : []),
+    ...section(7, [
+      [...name('_start'), 0x00, ...leb(imports.length + funcs.length - 1)],
+      ...(memory === 'export' ? [[...name('memory'), 0x02, 0x00]] : []),
+    ]),
+    ...(start === undefined ? [] : [0x08, ...leb(leb(start).length), ...leb(start)]),
+    ...section(10, funcs.map(body)),
+    ...(data.length > 0 ? section(11, data.map(segment)) : []),
+  ])
+}
+
+const writeText = (fdWrite: number, fd: number, at: number, text: string, iov = 16) => [
+  ...op.i32(iov), ...op.i32(at), ...op.store,
+  ...op.i32(iov + 4), ...op.i32(new TextEncoder().encode(text).length), ...op.store,
+  ...op.i32(fd), ...op.i32(iov), ...op.i32(1), ...op.i32(8), ...op.call(fdWrite), ...op.drop,
+]
+
 type Call = (name: string, ...args: Array<number | bigint>) => number
 
 interface Exercise {
@@ -793,6 +859,26 @@ describe('createWasiBackend module loading', () => {
 })
 
 describe('wasi preview1 host', () => {
+  it('ends the run at proc_exit even when the program catches it, with its status and no later output', async () => {
+    const text = 'still running after proc_exit(7)\n'
+    const bytes = wasmModule({
+      imports: [
+        [WASI, 'proc_exit', TAKES_I32],
+        [WASI, 'fd_write', FOUR_I32_TO_I32],
+      ],
+      funcs: [[0x06, 0x40, ...op.i32(7), ...op.call(0), 0x19, 0x0b, ...writeText(1, 1, 100, text)]],
+      data: [[100, text]],
+    })
+    const inline = createWasiBackend({ bytes, program: 'probe', worker: false })
+    await inline.init(quietHost())
+    await expect(inline.run('probe')).resolves.toEqual({ output: '', exitCode: 7 })
+    const { createWorker } = workerStats()
+    const isolated = createWasiBackend({ bytes, program: 'probe', createWorker })
+    await isolated.init(quietHost())
+    await expect(isolated.run('probe')).resolves.toEqual({ output: '', exitCode: 7 })
+    isolated.dispose()
+  })
+
   it('decodes UTF-8 split across fd_write calls and iovecs', () => {
     const written: number[] = []
     const { output } = exercise((tools) => {

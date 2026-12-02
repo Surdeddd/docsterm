@@ -65,8 +65,10 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   let truncated = false
   let lastFd = 0
   let lineOpen = false
+  let exited = false
 
   const check = () => {
+    if (exited) throw exitSignal
     if (options.deadline !== undefined && performance.now() > options.deadline) throw timeoutSignal
   }
   const buffer = () => {
@@ -319,7 +321,8 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     },
 
     proc_exit: (code: number) => {
-      exitSignal.code = code & 255
+      if (!exited) exitSignal.code = code & 255
+      exited = true
       throw exitSignal
     },
   }
@@ -354,8 +357,8 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
       emit(1, stdoutDecoder.decode())
       emit(2, stderrDecoder.decode())
     }
+    if (exited) return { code: exitSignal.code }
     if (!failed) return { code: 0 }
-    if (thrown === exitSignal) return { code: exitSignal.code }
     if (thrown === timeoutSignal) return { code: 124, timedOut: true }
     if (thrown instanceof Error) return { code: 1, error: `${thrown.name}: ${thrown.message}` }
     return { code: 1, error: String(thrown) }
