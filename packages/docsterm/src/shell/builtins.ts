@@ -247,6 +247,9 @@ const confusingClass = (body: string): boolean => {
 
 type Translation = { source: string; warnings: string[] } | { error: string }
 
+const endsBasic = (pattern: string, index: number): boolean =>
+  index === pattern.length - 1 || pattern.startsWith('\\)', index + 1) || pattern.startsWith('\\|', index + 1)
+
 const translateRegex = (pattern: string, extended: boolean): Translation => {
   let out = ''
   let start = true
@@ -270,7 +273,7 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
       start = extended
       continue
     }
-    if (atStart && char === '^') {
+    if (atStart && char === '^' && (extended || !out.endsWith('^'))) {
       out += char
       start = true
       continue
@@ -304,6 +307,7 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
     }
     if (!extended && BRE_SPECIAL.includes(char)) out += `\\${char}`
     else if (char === ']' || char === '}') out += `\\${char}`
+    else if (!extended && (char === '^' || (char === '$' && !endsBasic(pattern, index)))) out += `\\${char}`
     else out += char
   }
   return { source: out, warnings }

@@ -1493,6 +1493,25 @@ describe('cp and mv with a . or .. source [SB-2]', () => {
   })
 })
 
+describe('grep against GNU grep 3.11', () => {
+  const ANCHORS = 'a^b\na$b\n$HOME/bin\ncost $5\n^x\nend$\n'
+
+  it("grep (BRE) reads ^ and $ literally outside anchor positions: '$HOME', 'a^b' [SB-3]", async () => {
+    sb.fs.write('/project/r.txt', ANCHORS)
+    expect(await sb.sh("grep '$HOME' r.txt")).toEqual(ok('$HOME/bin\n'))
+    expect(await sb.sh("grep '$5' r.txt")).toEqual(ok('cost $5\n'))
+    expect(await sb.sh("grep 'a^b' r.txt")).toEqual(ok('a^b\n'))
+    expect(await sb.sh("grep 'a$b' r.txt")).toEqual(ok('a$b\n'))
+    expect(await sb.sh("grep '^^' r.txt")).toEqual(ok('^x\n'))
+    expect(await sb.sh("grep '$$' r.txt")).toEqual(ok('end$\n'))
+    expect(await sb.sh("grep 'b$' r.txt")).toEqual(ok('a^b\na$b\n'))
+    expect(await sb.sh("grep '\\(b$\\)' r.txt")).toEqual(ok('a^b\na$b\n'))
+    expect(await sb.sh("grep 'a\\|^c' r.txt")).toEqual(ok('a^b\na$b\ncost $5\n'))
+    expect(await sb.sh("grep -E 'a$b' r.txt")).toEqual(failed(''))
+    expect(await sb.sh("grep -E 'a^b' r.txt")).toEqual(failed(''))
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({
