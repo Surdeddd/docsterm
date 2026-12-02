@@ -294,11 +294,16 @@ export function importProgram(specifier) {
 const importOutcome = ({ exports, module }, declaration) =>
   importVerdict({ exports, stub: isStub(module, declaration) })
 
+export const importNote = (specifier, verdict) => {
+  const preloaded = PRELOAD[specifier]
+  return verdict.ok && verdict.detail === '' && preloaded ? `after importing ${preloaded.join(', ')}` : verdict.detail
+}
+
 async function checkImports(dir, consumer, entries) {
   for (const { name, specifier } of entries) {
     const result = await run(process.execPath, ['--input-type=module', '--eval', importProgram(specifier)], dir)
     const verdict = result.ok ? importOutcome(JSON.parse(result.stdout), declarationOf(dir, name)) : { ok: false, detail: firstError(result.stderr) }
-    record(`node import ${specifier}`, consumer, verdict.ok, verdict.detail)
+    record(`node import ${specifier}`, consumer, verdict.ok, importNote(specifier, verdict))
   }
 }
 

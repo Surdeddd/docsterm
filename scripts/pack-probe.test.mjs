@@ -12,6 +12,7 @@ import {
   declarationOf,
   entryPoints,
   footprint,
+  importNote,
   importProgram,
   ignoredUsageFiles,
   importVerdict,
@@ -95,6 +96,13 @@ test('pack-probe: the angular entry is imported after @angular/compiler and ever
   for (const specifier of ['docsterm', 'docsterm/react', 'docsterm/vue', 'docsterm/element']) {
     assert.equal(importProgram(specifier), program(specifier, []))
   }
+})
+
+test('pack-probe: a passing angular import says that the compiler was loaded first, others add nothing', () => {
+  assert.equal(importNote('docsterm/angular', { ok: true, detail: '' }), 'after importing @angular/compiler')
+  assert.equal(importNote('docsterm/angular', { ok: false, detail: 'boom' }), 'boom')
+  assert.equal(importNote('docsterm/vue', { ok: true, detail: '' }), '')
+  assert.equal(importNote('docsterm/vue', { ok: true, detail: 'stub: exports nothing yet' }), 'stub: exports nothing yet')
 })
 
 test('pack-probe: node10 resolution skips the angular entry and its usage file, the others check everything', () => {
