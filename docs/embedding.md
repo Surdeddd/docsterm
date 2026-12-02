@@ -178,7 +178,73 @@ Project initialized.`}</code></pre>
 
 ## Vue
 
-`docsterm/vue` exports a Vue 3 component with the options as props, the `ready`, `error` and `event` events, and a handle through a template ref.
+`docsterm/vue` exports `DocsTerminal`, a Vue 3 component written with `defineComponent` and a render function. It is not a single-file component, so your project needs no extra build step for it. `vue` is an optional peer dependency, `^3.5.2`.
+
+```sh
+npm install docsterm @xterm/xterm vue
+```
+
+```vue
+<script setup lang="ts">
+import '@xterm/xterm/css/xterm.css'
+import { useTemplateRef } from 'vue'
+import { createPyodideBackend } from 'docsterm/pyodide'
+import { DocsTerminal } from 'docsterm/vue'
+
+const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
+const terminal = useTemplateRef('shell')
+const report = (error: unknown) => console.error(error)
+</script>
+
+<template>
+  <button type="button" @click="terminal?.insert('import numpy as np')">prefill an import</button>
+  <DocsTerminal
+    ref="shell"
+    :backend="backend"
+    theme="auto"
+    aria-label="Python playground"
+    style="height: 320px"
+    @ready="(widget) => widget.focus()"
+    @error="report"
+  />
+</template>
+```
+
+Props are the [widget options](./reference.md#widget-options), written in kebab-case in a template:
+
+| Prop | Type | A change |
+| --- | --- | --- |
+| `backend` | `Backend` | A different object remounts the terminal and wipes the session; `undefined` removes it until a backend comes back |
+| `ai` | `AIProvider` | Applied live |
+| `locale` | `'en'` or `'ru'` | Applied live |
+| `theme` | `'light'`, `'dark'`, `'auto'` or a `TerminalTheme` | Applied live; compared by value, so a `reactive` theme changed in place is noticed |
+| `font-family`, `font-size` | string, number | Applied live |
+| `page-context` | `Partial<PageContext>` | Applied live; compared by value |
+| `aria-label` | string | Applied live. The prop is `ariaLabel`, and the `aria-label` attribute is the same prop |
+| `screen-reader-mode` | boolean | Applied live |
+| `welcome` | string | Read at mount only |
+
+| Notification | Payload | When |
+| --- | --- | --- |
+| `@ready` | the `DocsTerminal` widget | The first prompt is shown |
+| `@error` | the reason (`unknown`) | A mount failed. Without a listener nothing is logged; the terminal prints the reason itself |
+| `@event` | a [`DocsTerminalEvent`](./reference.md#control-api) | Every event. It is `onEvent` in Vue's naming: a listener written either way is called once per event |
+
+| Handle member | What it does |
+| --- | --- |
+| `run(text)` | Runs `text` as if it were typed and followed by Enter; resolves with `{ exitCode, output }` |
+| `insert(text)` | Types `text` at the cursor without Enter |
+| `focus()` | Focuses the terminal |
+| `clear()` | Clears the screen |
+| `element` | The terminal's element, else the host `div`; `null` after unmount |
+
+- **Keep the backend stable.** `<script setup>` runs once per component instance, so a `const` there is enough; module scope works too. The component remounts the terminal whenever the `backend` prop is a different object, so `:backend="createPyodideBackend()"` written in the template would restart Python on every render. `backend` may be `undefined` while it loads through `import()`: nothing mounts until it arrives.
+- **Reactive values.** The component hands the widget the raw `backend`, `ai`, `theme` and `pageContext`, even when you pass a `ref()` or `reactive()` proxy, so a terminal never runs a backend through a proxy. Keep your own reference to a backend in a `shallowRef` or mark it with `markRaw` all the same: a deep `ref` returns a proxy to your code, and calling a backend that keeps `#private` state through it throws a `TypeError`. A `reactive` `theme` or `pageContext` changed in place is noticed; a `shallowRef` one is noticed when it is replaced.
+- **Handle and types.** `ref="shell"` with `useTemplateRef('shell')` or `ref<InstanceType<typeof DocsTerminal>>()` is typed; `DocsTerminalHandle` is exported too. Calls made before the terminal exists, for example from a sibling's `onMounted` or while `backend` is `undefined`, wait for it and run in order; after unmount `run()` rejects with an `AbortError`.
+- **Host attributes.** `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners such as `@click` go to the host `div`. `aria-label` labels the terminal, not the `div`; if you write both `aria-label` and `ariaLabel`, the one written last wins.
+- **`<KeepAlive>`.** A deactivated terminal stays mounted and keeps its scrollback and session. Vue clears the parent's template ref while it is hidden, so keep the handle if you need it then; it still works.
+- **`<Suspense>`.** With an async parent the terminal mounts when the Suspense resolves, into a host that is in the document.
+- **Server rendering.** The component renders the empty host `div` with its attributes and touches no DOM; the terminal mounts after hydration, without a hydration warning. Importing `docsterm/vue` in Node has no side effects.
 
 ## Svelte
 
@@ -259,50 +325,11 @@ Lifecycle:
 
 ## Vue and VitePress
 
-Tell Vue that `docs-terminal` is a custom element, define it before the app mounts, and bind the backend with `:backend`. Vue sets it as a property because the element has one.
+The [`docsterm/vue` component](#vue) renders an empty `div` on the server and mounts the terminal in the browser after hydration, so a page needs no `<ClientOnly>`.
 
-```ts
-import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
+### VitePress
 
-export default defineConfig({
-  plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === 'docs-terminal' } } })],
-})
-```
-
-```ts
-import '@xterm/xterm/css/xterm.css'
-import { createApp } from 'vue'
-import { defineDocsTerminal } from 'docsterm/element'
-import App from './App.vue'
-
-defineDocsTerminal()
-createApp(App).mount('#app')
-```
-
-```vue
-<script setup lang="ts">
-import { createShellBackend } from 'docsterm/shell'
-
-const backend = createShellBackend({ cwd: '/project', files: { project: { 'README.md': '# demo\n' } } })
-</script>
-
-<template>
-  <docs-terminal :backend="backend" theme="auto" style="height: 300px" />
-</template>
-```
-
-VitePress renders pages on the server first, where no property can be set. Register the element in the theme, mark it as a custom element in the config, and render it inside `<ClientOnly>`.
-
-`.vitepress/config.ts`:
-
-```ts
-import { defineConfig } from 'vitepress'
-
-export default defineConfig({
-  vue: { template: { compilerOptions: { isCustomElement: (tag) => tag === 'docs-terminal' } } },
-})
-```
+Register the component and the stylesheet once, in the theme.
 
 `.vitepress/theme/index.ts`:
 
@@ -310,12 +337,12 @@ export default defineConfig({
 import '@xterm/xterm/css/xterm.css'
 import type { Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
-import { defineDocsTerminal } from 'docsterm/element'
+import { DocsTerminal } from 'docsterm/vue'
 
 export default {
   extends: DefaultTheme,
-  enhanceApp() {
-    defineDocsTerminal()
+  enhanceApp({ app }) {
+    app.component('DocsTerminal', DocsTerminal)
   },
 } satisfies Theme
 ```
@@ -333,12 +360,72 @@ const backend = createShellBackend({ cwd: '/project' })
 
 # Getting started
 
-<ClientOnly>
-  <docs-terminal :backend="backend" :theme="isDark ? 'dark' : 'light'" style="height: 300px" />
-</ClientOnly>
+<DocsTerminal :backend="backend" :theme="isDark ? 'dark' : 'light'" style="height: 300px" />
 ```
 
-`:theme` follows VitePress's appearance toggle; a plain `theme="auto"` follows only the operating system.
+- `:theme` follows VitePress's appearance toggle; a plain `theme="auto"` follows only the operating system.
+- Without a global registration, write `import { DocsTerminal } from 'docsterm/vue'` in the page's `<script setup>` block and keep the stylesheet import in the theme.
+- Every docsterm entry imports in Node, so a backend from the package can be created at the top of `<script setup>`: the server only renders the empty host. A backend that must load in the browser only, such as your own module that reads `window`, is imported in `onMounted` and kept in a `shallowRef`. The component renders the host and waits until the backend arrives:
+
+```md
+<script setup lang="ts">
+import { onMounted, shallowRef } from 'vue'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/vue'
+
+const backend = shallowRef<Backend>()
+onMounted(async () => {
+  const { createShellBackend } = await import('docsterm/shell')
+  backend.value = createShellBackend({ cwd: '/project' })
+})
+</script>
+
+<DocsTerminal :backend="backend" style="height: 300px" />
+```
+
+### Nuxt
+
+Nuxt renders on the server and hydrates, which the component handles the same way. Load the stylesheet in `nuxt.config.ts`:
+
+```ts
+export default defineNuxtConfig({
+  css: ['@xterm/xterm/css/xterm.css'],
+})
+```
+
+Import the component where you use it. This works with Nuxt's auto-imports on and also with `imports.autoImport` and the `components` directories turned off:
+
+```vue
+<script setup lang="ts">
+import { DocsTerminal } from 'docsterm/vue'
+import { createShellBackend } from 'docsterm/shell'
+
+const backend = createShellBackend({ cwd: '/project' })
+</script>
+
+<template>
+  <DocsTerminal :backend="backend" theme="auto" style="height: 300px" />
+</template>
+```
+
+To write `<DocsTerminal>` in any page without the import, let a local module register it. `modules/docsterm.ts`:
+
+```ts
+import { addComponent, defineNuxtModule } from '@nuxt/kit'
+
+export default defineNuxtModule({
+  meta: { name: 'docsterm' },
+  setup() {
+    addComponent({ name: 'DocsTerminal', export: 'DocsTerminal', filePath: 'docsterm/vue' })
+  },
+})
+```
+
+A page that awaits something in its `<script setup>` is an async parent inside Nuxt's `<Suspense>`: the terminal mounts once the page has resolved.
+
+### The element instead
+
+[`<docs-terminal>`](#the-docs-terminal-element) remains the way to put a terminal into a page that is not a Vue app, or into a Vue app that cannot import the component. In Vue it needs `isCustomElement` in the compiler options and `defineDocsTerminal()` before the app mounts; in VitePress it has to sit inside `<ClientOnly>`, because the server cannot set its `backend` property.
 
 ## Astro and Starlight
 

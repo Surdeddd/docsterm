@@ -534,6 +534,15 @@ describe('DocsTerminal vue component', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('logs nothing for a failed mount when no error listener is given, and leaves no unhandled rejection', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mountVue({ backend })
+    instances[0]?.failMount(new Error('environment failed to start'))
+    await settle()
+    expect(consoleError).not.toHaveBeenCalled()
+    expect(unhandled).toEqual([])
+  })
+
   it('does not report a mount that settles after the component unmounted', async () => {
     const onReady = vi.fn()
     const onError = vi.fn()

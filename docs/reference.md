@@ -629,7 +629,78 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Vue
 
-`docsterm/vue` exports a Vue 3 component with the options as props, the `ready`, `error` and `event` events, and a handle through a template ref.
+```vue
+<script setup lang="ts">
+import '@xterm/xterm/css/xterm.css'
+import { useTemplateRef } from 'vue'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal } from 'docsterm/vue'
+import { createShellBackend } from 'docsterm/shell'
+
+defineProps<{ dark: boolean }>()
+
+const backend = createShellBackend({ cwd: '/project' })
+const terminal = useTemplateRef('shell')
+const listFiles = () => void terminal.value?.run('ls -la')
+const track = (event: DocsTerminalEvent) => {
+  if (event.type === 'error') console.warn(event.message)
+}
+</script>
+
+<template>
+  <button type="button" @click="listFiles">list files</button>
+  <DocsTerminal
+    ref="shell"
+    :backend="backend"
+    :theme="dark ? 'dark' : 'light'"
+    aria-label="Project shell"
+    style="height: 320px"
+    @event="track"
+  />
+</template>
+```
+
+```sh
+npm install docsterm @xterm/xterm vue
+```
+
+`DocsTerminal` is a Vue 3 component written with `defineComponent` and a render function, not a single-file component, so your build needs nothing extra. `vue` is an optional peer dependency, `^3.5.2`.
+
+| Prop | Type | A change |
+| --- | --- | --- |
+| `backend` | `Backend` | A different object remounts the terminal and wipes the session; `undefined` removes it until a backend comes back |
+| `ai` | `AIProvider` | Applied live |
+| `locale` | `'en'` or `'ru'` | Applied live |
+| `theme` | `'light'`, `'dark'`, `'auto'` or a `TerminalTheme` | Applied live; compared by value |
+| `font-family`, `font-size` | string, number | Applied live |
+| `page-context` | `Partial<PageContext>` | Applied live; compared by value |
+| `aria-label` | string | Applied live. The prop is `ariaLabel`; the `aria-label` attribute is the same prop |
+| `screen-reader-mode` | boolean | Applied live |
+| `welcome` | string | Read at mount only |
+
+| Notification | Payload | When |
+| --- | --- | --- |
+| `@ready` | the `DocsTerminal` widget | The first prompt is shown |
+| `@error` | the reason (`unknown`) | A mount failed. Without a listener nothing is logged; the terminal prints the reason itself |
+| `@event` | a [`DocsTerminalEvent`](#control-api) | Every event. `@event` and `onEvent` are the same listener in Vue, called once per event |
+
+| Handle member | What it does |
+| --- | --- |
+| `run(text)` | Runs `text` as if it were typed and followed by Enter; resolves with a `RunReport` |
+| `insert(text)` | Types `text` at the cursor without Enter |
+| `focus()` | Focuses the terminal |
+| `clear()` | Clears the screen |
+| `element` | The terminal's own element, else the host `div`; `null` after unmount (read-only) |
+
+- The props are the [widget options](#widget-options) except `onEvent`, which is the `event` notification. A prop that is removed or set to `undefined` goes to the terminal as `undefined`, which restores its default.
+- Types: `DocsTerminalProps` lists the props and `DocsTerminalHandle` the handle; `InstanceType<typeof DocsTerminal>` is exactly the handle (plus Vue's own `$props` and the like), so `useTemplateRef` and `ref<InstanceType<typeof DocsTerminal>>()` are typed. `vue-tsc` checks each prop and each notification payload in a template.
+- A new `backend` object remounts the terminal and wipes the session, so create it once: a `const` in `<script setup>` or module scope. A backend created inline in the template remounts on every render. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
+- `backend`, `ai`, `theme` and `pageContext` reach the terminal unwrapped with `toRaw`, even when you pass a `ref()` or `reactive()` proxy. A `reactive` `theme` or `pageContext` changed in place is noticed. Keep your own reference to a backend in a `shallowRef` or mark it with `markRaw`: a deep `ref` hands your code a proxy, and a backend with `#private` state throws a `TypeError` when called through it.
+- `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners go to the host `div`. `aria-label` labels the terminal instead; with both `aria-label` and `ariaLabel` written, the last one wins.
+- The handle comes from a template ref. Calls made before the terminal exists, for example from a sibling's `onMounted` or while `backend` is `undefined`, wait for it and run in order, as on `DocsTerminal` and the element; after unmount `run()` rejects with an `AbortError`.
+- The terminal mounts in `onMounted` and is disposed in `onBeforeUnmount`. Inside `<KeepAlive>` a deactivated terminal stays mounted with its scrollback and session, and Vue clears the parent's template ref while it is hidden. With an async parent in `<Suspense>` it mounts once the Suspense resolves.
+- Server rendering gives the empty host `div` with its attributes; nothing touches the DOM or the backend, and the terminal mounts after hydration without a hydration warning. `import 'docsterm/vue'` has no side effects in Node.
+- VitePress and Nuxt need no `<ClientOnly>`: see [the recipes](./embedding.md#vue-and-vitepress).
 
 ## Svelte
 
