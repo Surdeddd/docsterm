@@ -982,11 +982,12 @@ const formatOnce = (format: string, state: PrintfState): void => {
     const match = CONVERSION.exec(format) as RegExpExecArray
     const [whole, flags = '', widthRaw, precisionRaw, modifier, conversion] = match
     index += whole.length
-    if (conversion === '%') {
+    if (whole === '%%') {
       state.output += '%'
       continue
     }
-    if (conversion === undefined || !'diouxXfFeEgGcsb'.includes(conversion) || (modifier && conversion === 'b')) {
+    const known = conversion !== undefined && 'diouxXfFeEgGcsb'.includes(conversion)
+    if (!known || (modifier && conversion === 'b')) {
       printfError(state, `printf: ${whole}: invalid conversion specification\n`)
       state.stop = true
       break
