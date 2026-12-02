@@ -240,6 +240,15 @@ describe('createTerminalBinding', () => {
     expect(instances).toHaveLength(1)
   })
 
+  it('compares the live options other than theme and page context by identity, a copy equal by value included', () => {
+    const binding = bind({ backend, ai })
+    binding.attach(host)
+    const copy = { ...ai }
+    binding.update({ backend, ai: copy })
+    binding.update({ backend, ai: copy })
+    expect(widget().calls).toStrictEqual([['setOptions', { ai: copy }]])
+  })
+
   it('compares theme and page context with the key they had when applied, so a change made in place reaches the widget', () => {
     const theme = { background: '#000000' }
     const pageContext = { title: 'A' }
@@ -329,6 +338,26 @@ describe('createTerminalBinding', () => {
     widget(1).finishMount()
     await settle()
     expect([widget(0).calls, widget(1).calls]).toEqual([[['focus', undefined], ['dispose', undefined]], []])
+  })
+
+  it('applies a focus() made before the mount before it calls onReady', async () => {
+    const seen: unknown[] = []
+    const binding = bind({ backend }, { onReady: () => seen.push([...widget().calls]) })
+    binding.focus()
+    binding.attach(host)
+    widget().finishMount()
+    await settle()
+    expect(seen).toEqual([[['focus', undefined]]])
+  })
+
+  it('disposes the widget of an earlier attach when attach comes again without a detach', () => {
+    const binding = bind({ backend })
+    const other = document.createElement('div')
+    binding.attach(host)
+    binding.attach(other)
+    expect(instances).toHaveLength(2)
+    expect([widget(0).calls, widget(1).calls, binding.terminal]).toEqual([[['dispose', undefined]], [], widget(1)])
+    expect(binding.element).toBe(other)
   })
 
   it('rejects the caller of a waiting run when the widget rejects it', async () => {
@@ -454,6 +483,23 @@ describe('createTerminalBinding', () => {
       [[bug]],
       [],
     ])
+  })
+
+  it('logs an onError that throws instead of rethrowing it', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bug = new Error('onError bug')
+    const binding = bind(
+      { backend },
+      {
+        onError: () => {
+          throw bug
+        },
+      },
+    )
+    binding.attach(host)
+    widget().failMount(new Error('cannot connect'))
+    await settle()
+    expect([consoleError.mock.calls, unhandled]).toEqual([[[bug]], []])
   })
 
   it('calls onReady and onError without a this', async () => {
