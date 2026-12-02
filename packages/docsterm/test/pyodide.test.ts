@@ -471,8 +471,8 @@ describe('pyodide backend REPL', () => {
       const captured = await capture(backend, code)
       expect([code, captured, typeof captured.exitCode]).toEqual([code, expected, 'number'])
     }
-    expect(await capture(backend, 'sys.stdin.closed, repr(exit)')).toEqual({
-      text: "(False, 'Use exit() or Ctrl-D (i.e. EOF) to exit')\n",
+    expect(await capture(backend, 'sys.stdin.closed, repr(exit), repr(quit)')).toEqual({
+      text: "(False, 'Use exit() to exit', 'Use quit() to exit')\n",
       exitCode: 0,
     })
     expect(probe.errors).toEqual([])

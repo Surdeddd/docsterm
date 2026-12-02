@@ -216,12 +216,15 @@ builtins.input = _input
 
 
 class _Quitter(type(builtins.exit)):
+    def __repr__(self):
+        return f'Use {self.name}() to exit'
+
     def __call__(self, code=None):
         raise SystemExit(code)
 
 
-builtins.exit = _Quitter('exit', 'Ctrl-D (i.e. EOF)')
-builtins.quit = _Quitter('quit', 'Ctrl-D (i.e. EOF)')
+builtins.exit = _Quitter('exit', '')
+builtins.quit = _Quitter('quit', '')
 
 
 def _user_traceback(tb):
