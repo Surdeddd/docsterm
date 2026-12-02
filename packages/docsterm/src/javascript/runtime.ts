@@ -88,6 +88,8 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const send = scope.postMessage
   const evaluate = scope.eval
   const stopImmediate = typeof Event === 'function' ? Event.prototype.stopImmediatePropagation : undefined
+  const dataDescriptor = typeof MessageEvent === 'function' ? ObjectGetOwnPropertyDescriptor(MessageEvent.prototype, 'data') : undefined
+  const readData = dataDescriptor === undefined ? undefined : dataDescriptor.get
   const inspector = createInspector()
   const counts: Record<string, number> = Object.create(null) as Record<string, number>
   const timers: Record<string, number> = Object.create(null) as Record<string, number>
@@ -545,15 +547,31 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       }
     })
 
+  const ownValue = (target: object, key: string): unknown => {
+    const found = ObjectGetOwnPropertyDescriptor(target, key)
+    if (found === undefined) return undefined
+    const own = bare(found)
+    return own.get === undefined ? own.value : ReflectApply(own.get, target, [])
+  }
+
+  const dataOf = (event: object): unknown => {
+    if (readData === undefined) return ownValue(event, 'data')
+    try {
+      return ReflectApply(readData, event, [])
+    } catch {
+      return ownValue(event, 'data')
+    }
+  }
+
   scope.addEventListener('message', (event) => {
-    if (!event || event.isTrusted !== true) return
+    if (!isObject(event) || ownValue(event, 'isTrusted') !== true) return
     try {
       ReflectApply(stopImmediate as () => void, event, [])
     } catch {
-      if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
     }
-    const message = event ? (event.data as HostMessage | undefined) : undefined
-    if (!message || typeof message !== 'object') return
+    const message = dataOf(event) as HostMessage | undefined
+    if (!isObject(message)) return
     if (message.type === 'init') initialize(message)
     else if (message.type === 'run') {
       const next = (): Promise<void> => execute(message)

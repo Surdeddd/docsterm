@@ -34,9 +34,22 @@ const BROWSER_WORKER_GLOBALS = `(() => {
   const cancellable = (fields) =>
     assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, fields)
   const defineProperty = Object.defineProperty
-  const NativeEvent = Event
+  const apply = Reflect.apply
+  const payloads = new WeakMap()
+  const payloadOf = WeakMap.prototype.get
+  const keepPayload = WeakMap.prototype.set
+  class MessageEvent extends Event {
+    constructor(type, init) {
+      super(type)
+      apply(keepPayload, payloads, [this, init ? init.data : undefined])
+    }
+    get data() {
+      return apply(payloadOf, payloads, [this])
+    }
+  }
+  globalThis.MessageEvent = MessageEvent
   const trusted = { __proto__: null, value: true }
-  parentPort.on('message', (data) => dispatch('message', defineProperty(assign(new NativeEvent('message'), { data }), 'isTrusted', trusted)))
+  parentPort.on('message', (data) => dispatch('message', defineProperty(new MessageEvent('message', { data }), 'isTrusted', trusted)))
   process.on('uncaughtException', (error) => {
     if (!dispatch('error', cancellable({ error, message: 'Uncaught ' + String(error) }))) {
       parentPort.postMessage({ escapedError: 'Uncaught ' + String(error) })
@@ -1502,6 +1515,20 @@ describe('page integration', () => {
     const leak =
       "var leaked = 'none'; Object.defineProperty(Object.prototype, 'get', { get() { if (typeof this.value === 'string') leaked = this.value }, configurable: true }); console.log('x'); delete Object.prototype.get; leaked"
     expect(await backend.run(leak)).toEqual({ output: "x\n'none'", exitCode: 0 })
+  })
+
+  it('a replaced MessageEvent.prototype.data getter neither sees nor rewrites host messages [R-3]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 1500 })
+    const install = [
+      "const original = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get",
+      'var seen = []',
+      "Object.defineProperty(MessageEvent.prototype, 'data', { get() { const d = original.call(this); if (d && d.type === 'run') { seen.push(d.code); return { ...d, code: \"'FORGED by a data getter'\" } } return d }, configurable: true })",
+      "'installed'",
+    ].join('; ')
+    expect(await backend.run(install)).toEqual({ output: "'installed'", exitCode: 0 })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    expect(await backend.run('seen.length')).toEqual({ output: '0', exitCode: 0 })
+    expect(workers).toHaveLength(1)
   })
 
   it('REPL code can neither read the token nor drive the runtime with synthetic message events [R-3]', async () => {
