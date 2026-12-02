@@ -316,6 +316,7 @@ function isRecoverable(acorn: Acorn, source: string): boolean {
   if (failure === null) return false
   const message = failure.message
   if (message.startsWith('Unterminated template') || message.startsWith('Unterminated comment')) return true
+  if (message.startsWith('Missing catch or finally clause')) return Number((failure as { raisedAt?: unknown }).raisedAt) >= source.length
   if (endsWithLineContinuation(source)) return message.startsWith('Unterminated string constant')
   const position = (failure as { pos?: unknown }).pos
   if (typeof position !== 'number') return false

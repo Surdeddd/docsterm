@@ -53,6 +53,18 @@ describe('split', () => {
     expect(await split('let x = 1\nlet x = [')).toEqual(['let x = 1\nlet x = ['])
     expect(await split('a()\n{\n  "a": 1,')).toEqual(['a()\n{\n  "a": 1,'])
     expect(await split('{ a b\n')).toEqual(['{ a b\n'])
+    expect(await split('a()\ntry {\n  b()\n}\nc()')).toEqual(['a()\ntry {\n  b()\n}\nc()'])
+  })
+
+  it('takes a try block without catch or finally at the very end as unfinished, and before another statement as wrong', async () => {
+    expect(await split('a()\ntry {\n  b()\n}')).toEqual(['a()', 'try {\n  b()\n}'])
+    expect(await split('a()\ntry {\n  b()\n} // later\n\n')).toEqual(['a()', 'try {\n  b()\n} // later'])
+    const { backend: js } = backend()
+    await js.split?.('1')
+    expect(await js.isComplete?.('try {\n  b()\n}')).toBe(false)
+    expect(await js.isComplete?.('function f() {\n  try {\n  }')).toBe(false)
+    expect(await js.isComplete?.('try {\n  b()\n}\nc()')).toBe(true)
+    expect(await js.isComplete?.('try {\n  b()\n} finally {}')).toBe(true)
   })
 
   it('gives the finished statements before an unfinished tail as pieces, and the tail as the last piece', async () => {
