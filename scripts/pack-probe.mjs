@@ -307,6 +307,35 @@ async function checkImports(dir, consumer, entries) {
   }
 }
 
+const NAMED_IMPORT = /import\s+(type\s+)?\{([^}]*)\}\s*from\s*['"](docsterm(?:\/[\w-]+)?)['"]/g
+
+export function usageImports(source) {
+  const found = []
+  for (const [, typeOnly, list, specifier] of source.matchAll(NAMED_IMPORT)) {
+    if (typeOnly) continue
+    const names = list
+      .split(',')
+      .map((word) => word.trim())
+      .filter((word) => word !== '' && !/^type\s/.test(word))
+      .map((word) => (word.split(/\s+as\s+/)[0] ?? '').trim())
+    if (names.length > 0) found.push({ specifier, names })
+  }
+  return found
+}
+
+async function checkUsageImports(dir, consumer) {
+  let count = 0
+  for (const usage of usageFiles().filter((name) => !name.endsWith('.d.ts'))) {
+    for (const { specifier, names } of usageImports(readFileSync(join(USAGE_DIR, usage), 'utf8'))) {
+      count += 1
+      const file = `names-${count}.mjs`
+      writeFileSync(join(dir, file), `import { ${names.join(', ')} } from '${specifier}'\nprocess.stdout.write('ok')\n`)
+      const result = await run(process.execPath, [file], dir)
+      record(`node import { ${names.join(', ')} } from ${specifier}`, consumer, result.ok, result.ok ? `as usage/${usage}` : firstError(result.stderr))
+    }
+  }
+}
+
 function checkUseClient(dir, consumer) {
   const file = join(dir, 'node_modules/docsterm/dist/react/index.js')
   const head = isFile(file) ? readFileSync(file, 'utf8').trimStart().split('\n')[0] : ''
@@ -427,6 +456,7 @@ async function probe(dist, temp, manifest) {
   )
   if (consumerB) {
     await checkImports(consumerB, 'B', entries)
+    await checkUsageImports(consumerB, 'B')
     if (entries.some((entry) => entry.name === 'react')) checkUseClient(consumerB, 'B')
     await checkTypes(consumerB, 'B', entries)
   }

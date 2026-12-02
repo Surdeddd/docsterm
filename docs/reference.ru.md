@@ -633,7 +633,77 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Svelte
 
-`docsterm/svelte` экспортирует action `docsTerminal` и компонент `DocsTerminal.svelte` поверх него.
+```sh
+npm install docsterm @xterm/xterm
+```
+
+```svelte
+<script lang="ts">
+  import '@xterm/xterm/css/xterm.css'
+  import { DocsTerminal } from 'docsterm/svelte'
+  import { createShellBackend } from 'docsterm/shell'
+
+  const backend = createShellBackend({ cwd: '/project' })
+  let terminal = $state.raw<DocsTerminal>()
+</script>
+
+<button type="button" onclick={() => void terminal?.run('ls -la')}>list files</button>
+<DocsTerminal bind:this={terminal} {backend} theme="auto" aria-label="Project shell" style="height: 320px" />
+```
+
+`docsterm/svelte` работает со Svelte 4 и 5 (необязательный peer `svelte` без диапазона версий) и экспортирует две вещи: компонент `DocsTerminal`, поставляемый исходником под условием экспорта `svelte`, и действие `docsTerminal`, на котором он построен, — обычный JavaScript, который импортируется где угодно. Рецепты (Svelte 4, действие, SvelteKit, mdsvex) — в [руководстве по встраиванию](./embedding.ru.md#svelte).
+
+**Пропсы компонента.** [Опции виджета](#опции-виджета) кроме `onEvent`, три колбэка уведомлений и атрибуты контейнера:
+
+| Проп | Тип | Применяется |
+| --- | --- | --- |
+| `backend` | `Backend`, может быть `undefined` | при монтировании; другой объект перемонтирует; `undefined` освобождает и ждёт |
+| `ai` | `AIProvider` | на лету |
+| `locale` | `'en' \| 'ru'` | на лету |
+| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | на лету, сравнивается по значению |
+| `fontFamily`, `fontSize` | `string`, `number` | на лету |
+| `pageContext` | `Partial<PageContext>` | на лету, сравнивается по значению |
+| `welcome` | `string` | при монтировании |
+| `ariaLabel` | `string` | на лету; атрибут `aria-label` задаёт его, если `ariaLabel` не передан |
+| `screenReaderMode` | `boolean` | на лету |
+| `onReady`, `onError`, `onEvent` | см. уведомления | вызывается самая новая функция |
+| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | как у `div`; `class` принимает массивы и объекты только начиная с Svelte 5.16 | на `div`-контейнер |
+
+**Уведомления.** Каждое доходит до колбэк-пропса и отправляется как событие, по одному разу на каждое срабатывание:
+
+| Уведомление | Колбэк-проп | Событие | Данные |
+| --- | --- | --- | --- |
+| ready | `onReady(terminal)` | `ready` | `DocsTerminal`, когда показано первое приглашение; у события он в `event.detail` |
+| error | `onError(error)` | `error` | причина, по которой не удалось смонтировать (`event.detail`); без `onError` пишется в `console.error`, если слушатель не вызовет `event.preventDefault()` (событие отменяемое) |
+| event | `onEvent(event)` | `event` | каждый `DocsTerminalEvent` (`event.detail`) |
+
+Колбэк-пропсы — основной способ в Svelte 5; события (`on:ready`, `on:error`, `on:event`) — основной способ в Svelte 4 и работают в 5 тоже.
+
+**Экземпляр**, доступный через `bind:this`; его тип — `DocsTerminal`, то же имя, что у компонента:
+
+| Член | Тип |
+| --- | --- |
+| `run(text)` | `(text: string) => Promise<RunReport>` |
+| `insert(text)` | `(text: string) => void` |
+| `focus()` | `() => void` |
+| `clear()` | `() => void` |
+| `element` | `HTMLElement \| null`, только чтение: `div`-контейнер, после уничтожения `null` |
+
+Вызовы до появления терминала, например пока `backend` равен `undefined`, ждут его и применяются по порядку; после уничтожения компонента `run()` отклоняется с `AbortError`, а остальные ничего не делают. Это верно и сразу после `mount()` из Svelte 5, до того как отработали эффекты компонента; навсегда ожидающим такой вызов остаётся, только если компонент уничтожен до первого запуска его эффектов. Svelte 4 убирает методы с экземпляра при `$destroy()`.
+
+**Действие.** `use:docsTerminal={params}`, где `params` имеет тип `DocsTerminalActionParams`: пропсы выше без атрибутов контейнера, с `onEvent` как колбэком, и ещё
+
+| Параметр | Тип | Смысл |
+| --- | --- | --- |
+| `handle` | `(handle: DocsTerminalHandle \| null) => void` | получает хэндл (`run`, `insert`, `focus`, `clear`, `element`) при запуске действия и, если передать другой колбэк, при его смене; получает `null`, когда узел уходит |
+
+Действие не может вернуть значение в шаблон, поэтому хэндл приходит через колбэк. Узел, на котором стоит действие, и есть контейнер: его `class`, `style` и остальное остаются вашими. Svelte вызывает `update` с новыми параметрами, когда меняется опция, в том числе объект в `$state`, изменённый на месте. Как прикрепление в Svelte 5.32 и новее: `{@attach fromAction(docsTerminal, () => params)}`, где `fromAction` из `svelte/attachments`; прикрепление не видит объект, изменённый на месте, поэтому передавайте `$state.snapshot(theme)` или присваивайте новый объект.
+
+- **Экспорты.** `DocsTerminal` (компонент и тип экземпляра), `docsTerminal` и типы `DocsTerminalProps`, `DocsTerminalEvents`, `DocsTerminalExports`, `DocsTerminalInstance`, `DocsTerminalConstructorOptions`, `DocsTerminalActionParams`, `DocsTerminalActionReturn` и `DocsTerminalHandle`. Типы компонента ничего не импортируют из `svelte`, поэтому читаются одинаково в Svelte 4 и 5, а неизвестный проп или неверное значение отмечает `svelte-check` в обеих. В Svelte 5 `DocsTerminal` присваивается `Component<DocsTerminalProps, DocsTerminalExports>`, и `mount()` его принимает. В Svelte 4 у типа его экземпляра нет `$$`, `$$set`, `$capture_state` и `$inject_state`, поэтому `ComponentType<SvelteComponent<DocsTerminalProps>>` и `ComponentProps<DocsTerminal>` из Svelte 4 его отвергают; `new`, `$set`, `$on`, `$destroy` и `<svelte:component>` работают.
+- **Бэкенды в `$state`.** Svelte 5 оборачивает в прокси простой объект, лежащий в `$state`, а бэкенд именно такой. Терминал тогда получает прокси (не `===` созданному вами объекту), Svelte читает его вглубь, чтобы следить, а повторное присваивание того же объекта создаёт новый прокси, который перемонтирует терминал. Используйте `$state.raw` для бэкенда, который заменяете, и обычную `const` для того, который не заменяете.
+- **Серверный рендеринг.** Компонент рисует только пустой `div`-контейнер с его атрибутами; действие на сервере не запускается; при импорте модуль не трогает DOM. В Node и в сборщике без условия экспорта `svelte` `docsterm/svelte` разрешается в модуль, который экспортирует действие и `DocsTerminal`, отвечающий одной фразой об ошибке при использовании (ему нужен инструмент сборки с условием `svelte`: `@sveltejs/vite-plugin-svelte`, SvelteKit), так что сам импорт не падает.
+- **Компиляция.** `DocsTerminal.svelte` написан в синтаксисе, который компилируют Svelte 4 и 5 (без TypeScript и рун), поэтому препроцессор не нужен. В Svelte 5 он работает в режиме совместимости; если конфиг принудительно включает `runes: true`, исключите `node_modules`.
+- **Поддерживаемые версии.** Svelte 4.0.0 и новее, а также Svelte 5.0.0 и новее. Запущено из упакованного пакета 2026-12-03: 4.0.0, 4.1.2, 4.2.20, 5.0.0, 5.20.0 и 5.60.0; запускается тестами этого репозитория: 4.2.20 и 5.59.2. Необязательный peer `svelte` без диапазона версий, поэтому никакая версия Svelte не мешает установить docsterm. Действие и компонент работали и на Svelte 3.59.2, но Svelte 3 не поддерживается.
 
 ## Solid
 
