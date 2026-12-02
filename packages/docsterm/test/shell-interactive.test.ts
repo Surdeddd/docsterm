@@ -697,6 +697,49 @@ describe('shell run lifecycle', () => {
     expect([shell.prompt, check.written]).toEqual(['/p $ ', ['/p\n', '[unset][here]\n']])
   })
 
+  it('hands commands a plain environment that they can clone and post to a worker', async () => {
+    const shell = createShellBackend({
+      env: { A: '1' },
+      commands: {
+        clone: async (ctx) => {
+          const copy = structuredClone(ctx.env)
+          const { port1, port2 } = new MessageChannel()
+          const posted = new Promise<Record<string, string>>((resolve) => {
+            port2.onmessage = (event) => resolve(event.data as Record<string, string>)
+          })
+          port1.postMessage(ctx.env)
+          const received = await posted
+          port1.close()
+          port2.close()
+          return `${copy.A} ${received.A}\n`
+        },
+      },
+    })
+    const ctx = context()
+    expect(await shell.run('clone', ctx)).toEqual({ output: '', exitCode: 0 })
+    expect(ctx.written).toEqual(['1 1\n'])
+  })
+
+  it('commits what a command writes to its environment when it finishes', async () => {
+    const shell = createShellBackend({
+      files: { src: {} },
+      env: { GONE: 'here', KEEP: 'same' },
+      commands: {
+        edit: async (ctx) => {
+          ctx.env.ADDED = 'new'
+          delete ctx.env.GONE
+          ctx.setCwd('/src')
+          return { exitCode: await ctx.exec?.(['show']) }
+        },
+        show: (ctx) => `[${ctx.env.ADDED ?? 'unset'}][${ctx.env.GONE ?? 'unset'}]\n`,
+        nested: async (ctx) => ({ exitCode: await ctx.exec?.(['export', 'INNER=1']) }),
+      },
+    })
+    const ctx = context()
+    await shell.run('edit; nested; echo "[$ADDED][${GONE-unset}][$KEEP][$INNER][$PWD][$OLDPWD]"', ctx)
+    expect(ctx.written).toEqual(['[new][unset]\n', '[new][unset][same][1][/src][/]\n'])
+  })
+
   it('ignores cancel and Ctrl+C once the line has finished', async () => {
     const shell = createShellBackend({ files })
     const ctx = context()

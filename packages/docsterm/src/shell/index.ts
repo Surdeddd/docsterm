@@ -229,11 +229,28 @@ const guarded =
     if (!rt.stopped()) sink.write(text)
   }
 
-const guardedEnv = (env: Env, rt: Runtime): Env =>
-  new Proxy(env, {
-    set: (target, name, value) => rt.stopped() || Reflect.set(target, name, value),
-    deleteProperty: (target, name) => rt.stopped() || Reflect.deleteProperty(target, name),
-  })
+interface CommandEnv {
+  readonly env: Env
+  adopt(values: Env): void
+  commit(): void
+}
+
+const commandEnv = (target: Env, rt: Runtime): CommandEnv => {
+  const before = createEnv(target)
+  const env = createEnv(target)
+  return {
+    env,
+    adopt: (values) => {
+      Object.assign(env, values)
+      Object.assign(before, values)
+    },
+    commit: () => {
+      if (rt.stopped()) return
+      for (const name of Object.keys(before)) if (!Object.hasOwn(env, name)) delete target[name]
+      for (const [name, value] of Object.entries(env)) if (!Object.hasOwn(before, name) || before[name] !== value) target[name] = value
+    },
+  }
+}
 
 const exitStatus = (value: unknown): number => {
   if (typeof value !== 'number') return 0
@@ -617,16 +634,18 @@ const runCommand = async (
     stderr.write(`${name}: command not found\n`)
     return 127
   }
-  const ctx = commandContext(fields, io.input, env, { state, rt, stdout, stderr })
+  const { ctx, commit } = commandContext(fields, io.input, env, { state, rt, stdout, stderr })
   let value: unknown
   try {
     value = await (pager ? lessCommand(ctx, rt.context, { piped: io.piped }) : handler?.(ctx))
   } catch (error) {
+    commit()
     if (rt.stopped()) return 130
     stderr.write(failureLine(name, error))
     return 1
   }
-  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt)
+  commit()
+  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt).finally(commit)
   if (rt.stopped()) return 130
   const status = writeResult(value, { stdout, stderr })
   if (stdout instanceof ClosedSink && stdout.written) {
@@ -639,6 +658,7 @@ const runCommand = async (
 interface Caller extends Streams {
   readonly state: ShellState
   readonly rt: Runtime
+  readonly follow?: (values: Env) => void
 }
 
 const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
@@ -648,16 +668,23 @@ const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
   return result.exitCode
 }
 
-const commandContext = (argv: string[], stdin: string, env: Env, caller: Caller): CommandContext => {
+const commandContext = (argv: string[], stdin: string, target: Env, caller: Caller): CommandEnv & { ctx: CommandContext } => {
   const { state, rt, stdout, stderr } = caller
-  return {
+  const { env, adopt, commit } = commandEnv(target, rt)
+  const follow = (values: Env): void => {
+    adopt(values)
+    caller.follow?.(values)
+  }
+  const ctx: CommandContext = {
     argv,
     stdin,
     cwd: state.cwd,
-    env: guardedEnv(env, rt),
+    env,
     fs: rt.fs,
     setCwd: (path) => {
-      if (!rt.stopped()) changeDirectory(state, path)
+      if (rt.stopped()) return
+      changeDirectory(state, path)
+      follow({ PWD: state.env.PWD, OLDPWD: state.env.OLDPWD })
     },
     write: guarded(stdout, rt),
     writeError: guarded(stderr, rt),
@@ -668,8 +695,9 @@ const commandContext = (argv: string[], stdin: string, env: Env, caller: Caller)
     commands: rt.names,
     lastStatus: state.status,
     locale: rt.locale,
-    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, caller),
+    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, { ...caller, follow }),
   }
+  return { ctx, env, adopt, commit }
 }
 
 const execute = async (argv: string[], stdin: string | undefined, env: Env, caller: Caller): Promise<number> => {
@@ -688,15 +716,17 @@ const execute = async (argv: string[], stdin: string | undefined, env: Env, call
     return 1
   }
   if (pager && stdout.tty) return refused()
-  const ctx = commandContext(argv, stdin ?? '', env, caller)
+  const { ctx, commit } = commandContext(argv, stdin ?? '', env, caller)
   let value: unknown
   try {
     value = await (pager ? lessCommand(ctx, rt.context, { piped: stdin !== undefined }) : handler?.(ctx))
   } catch (error) {
+    commit()
     if (rt.stopped()) return 130
     stderr.write(failureLine(name, error))
     return 1
   }
+  commit()
   if (isInteractive(value)) {
     dismiss(value)
     return rt.stopped() ? 130 : refused()
