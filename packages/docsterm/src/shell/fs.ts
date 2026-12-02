@@ -182,6 +182,10 @@ export class ShellFileSystem {
   remove(path: string, recursive = false): void {
     const target = normalizePath(path)
     if (target === '/') throw new FsError('EINVAL', target)
+    if (target === DEV && recursive) {
+      for (const candidate of this.files.keys()) if (isWithin(candidate, DEV)) this.files.delete(candidate)
+      for (const candidate of this.dirs) if (isWithin(candidate, DEV)) this.dirs.delete(candidate)
+    }
     if (target === DEV || this.isDevice(target)) throw new FsError('EACCES', target)
     if (this.files.delete(target)) return
     if (!this.dirs.has(target)) throw new FsError('ENOENT', target)

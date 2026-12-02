@@ -1702,7 +1702,11 @@ describe('/dev [SB-37]', () => {
     expect(await sb.sh('find / -name null')).toEqual(ok(''))
     expect(await sb.sh('grep -r x /dev')).toEqual(failed(''))
     expect(await sb.sh('rm /dev/null')).toEqual(failed("rm: cannot remove '/dev/null': Permission denied\n"))
-    expect(await sb.sh('rm -rf /dev')).toEqual(failed("rm: cannot remove '/dev': Permission denied\n"))
+    expect(await sb.sh('rm -rf /dev')).toEqual(
+      failed(
+        ['null', 'stderr', 'stdin', 'stdout'].map((name) => `rm: cannot remove '/dev/${name}': Permission denied\n`).join(''),
+      ),
+    )
     expect(await sb.sh('mv /dev/stdin x')).toEqual(failed("mv: cannot move '/dev/stdin' to 'x': Permission denied\n"))
     expect(await sb.sh('mkdir /dev')).toEqual(failed("mkdir: cannot create directory '/dev': File exists\n"))
     expect(await sb.sh('touch /dev/note')).toEqual(ok(''))
@@ -2002,6 +2006,19 @@ describe('review round 1', () => {
     })
     expect(await sb.sh('cp -rv /dev devcopy')).toEqual(ok("'/dev' -> 'devcopy'\n"))
     expect(sb.fs.list('/project/devcopy')).toEqual([])
+  })
+
+  it('rm -r /dev removes the reader’s entries and refuses only the devices [R-5]', async () => {
+    const refused = ['null', 'stderr', 'stdin', 'stdout']
+      .map((name) => `rm: cannot remove '/dev/${name}': Permission denied\n`)
+      .join('')
+    sb.fs.write('/dev/mine', 'x')
+    sb.fs.mkdir('/dev/sub')
+    expect(await sb.sh('rm -rfv /dev')).toEqual(failed(refused, 1, "removed '/dev/mine'\nremoved directory '/dev/sub'\n"))
+    expect([sb.fs.list('/dev'), sb.fs.list('/')]).toEqual([['null', 'stderr', 'stdin', 'stdout'], ['home', 'project']])
+    sb.fs.write('/dev/again', 'x')
+    expect(await sb.sh('rm -rf --no-preserve-root /')).toEqual(failed(refused))
+    expect([sb.fs.list('/dev'), sb.fs.list('/')]).toEqual([['null', 'stderr', 'stdin', 'stdout'], []])
   })
 
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {

@@ -1161,10 +1161,13 @@ const isDotOperand = (operand: string): boolean => {
   return last === '.' || last === '..'
 }
 
+const DEVICE_DIR = '/dev'
+
 const removals = (ctx: CommandContext, path: string, display: string): string => {
+  if (ctx.fs.isDevice(path)) return ''
   if (!ctx.fs.isDir(path)) return `removed '${display}'\n`
   const children = (ctx.fs.list(path) ?? []).map((name) => removals(ctx, joinPath(path, name), joinDisplay(display, name)))
-  return `${children.join('')}removed directory '${display}'\n`
+  return path === DEVICE_DIR ? children.join('') : `${children.join('')}removed directory '${display}'\n`
 }
 
 const rm = withOptions(RM_SPEC, (ctx, options, io) => {
@@ -1211,12 +1214,20 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
     }
     const targets = path === '/' ? (ctx.fs.list('/') ?? []).map((name) => joinPath('/', name)) : [path]
     for (const target of targets) {
+      const display = target === path ? operand : target
+      const report = has('v') ? removals(ctx, target, display) : ''
       try {
-        const report = has('v') ? removals(ctx, target, target === path ? operand : target) : ''
         ctx.fs.remove(target, recursive)
         io.out(report)
       } catch (error) {
-        io.err(`rm: cannot remove '${target === path ? operand : target}': ${errorMessage(error)}\n`)
+        if (target !== DEVICE_DIR || !recursive) {
+          io.err(`rm: cannot remove '${display}': ${errorMessage(error)}\n`)
+          continue
+        }
+        io.out(report)
+        for (const name of ctx.fs.list(target) ?? []) {
+          io.err(`rm: cannot remove '${joinDisplay(display, name)}': ${errorMessage(error)}\n`)
+        }
       }
     }
   }
