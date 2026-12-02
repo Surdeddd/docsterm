@@ -456,6 +456,20 @@ describe('createTerminalBinding', () => {
     ])
   })
 
+  it('calls onReady and onError without a this', async () => {
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const ready = bind({ backend }, { onReady, onError })
+    ready.attach(host)
+    widget(0).finishMount()
+    const failing = bind({ backend }, { onReady, onError })
+    failing.attach(document.createElement('div'))
+    widget(1).failMount(new Error('no connection'))
+    await settle()
+    expect([onReady.mock.calls.length, onReady.mock.contexts]).toEqual([1, [undefined]])
+    expect([onError.mock.calls.length, onError.mock.contexts]).toEqual([1, [undefined]])
+  })
+
   it('reports nothing for a widget detached before its mount settled', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const onReady = vi.fn()

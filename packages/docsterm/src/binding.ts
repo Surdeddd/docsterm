@@ -134,7 +134,8 @@ export function createTerminalBinding(
         if (widget !== instance) return
         for (const [name, args] of whenReady) invoke(instance, name, args)
         whenReady.clear()
-        safely(() => notifications.onReady?.(instance))
+        const { onReady } = notifications
+        if (onReady) safely(() => onReady(instance))
       },
       (error: unknown) => {
         if (widget !== instance) return
