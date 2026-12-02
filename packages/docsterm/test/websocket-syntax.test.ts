@@ -116,6 +116,42 @@ describe('isShellComplete', () => {
     expect(verdicts(rows)).toEqual(rows)
   })
 
+  it('reads command substitutions as commands, here-documents and case included', () => {
+    const rows: Array<[string, boolean]> = [
+      ["VERSION=$(cat <<EOF\nIt's version 1.0\nEOF\n)", true],
+      ['x=$(cat <<EOF\nsay "hi\nEOF\n)', true],
+      ['echo "$(cat <<EOF\nit\'s\nEOF\n)"', true],
+      ['x=$(cat <<EOF\nhello )', false],
+      ['x=$(cat <<EOF\nhello )\nEOF', false],
+      ['x=$(cat <<EOF\nhello )\nEOF\n)', true],
+      ["x=$(cat <<'X1' | wc -l\nesac\nX1)", false],
+      ['x=$(cat <<X1; echo after\ncase ) esac', false],
+      ['x=$(case $1 in\n a) echo A;;', false],
+      ['x=$(case $1 in\n a) echo A;;\nesac)', true],
+      ['result=$(case "$1" in\n  start) echo starting ;;\n  *) echo unknown ;;', false],
+      ['result=$(case "$1" in\n  start) echo starting ;;\n  *) echo unknown ;;\nesac)', true],
+      ['case x in a) y=$(echo b);; esac', true],
+      ['for f in $(ls\n); do echo $f; done', true],
+      ['x=$(echo a) # c )', true],
+      ['x=$( (cd /tmp; ls) )', true],
+    ]
+    expect(verdicts(rows)).toEqual(rows)
+  })
+
+  it('reads substitutions in unquoted here-document bodies and leaves quoted bodies alone', () => {
+    const rows: Array<[string, boolean]> = [
+      ['cat <<EOF\n$(\nEOF', false],
+      ['cat <<EOF\n`\nEOF', false],
+      ['cat <<EOF\n$(echo hi\n)\nEOF', true],
+      ['cat <<EOF\n${x\n}\nEOF', true],
+      ['cat <<EOF\nfoo\\\nEOF', false],
+      ['cat <<EOF\nfoo\\\nEOF\nbar\nEOF', true],
+      ["cat <<'EOF'\n$(\nEOF", true],
+      ['cat <<"EOF"\n`\nEOF', true],
+    ]
+    expect(verdicts(rows)).toEqual(rows)
+  })
+
   it('says complete whenever it cannot be sure, so the server reports the error instead of the reader waiting', () => {
     const rows: Array<[string, boolean]> = [
       ['fi', true],
