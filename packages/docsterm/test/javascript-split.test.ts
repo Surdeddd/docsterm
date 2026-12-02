@@ -138,6 +138,29 @@ describe('split', () => {
     expect(await split('function a() {}\nfunction a() { return 2 }\na()')).toEqual(['function a() {}', 'function a() { return 2 }', 'a()'])
   })
 
+  it('splits a long paste in time close to parsing it once [N-B]', async () => {
+    const acorn = await import('acorn')
+    const lines: string[] = []
+    for (let index = 0; index < 1000; index += 1) {
+      lines.push(index === 0 ? 'function f0() { return 0 }' : `function f${index}() { return f${index - 1}() }`, `f${index}()`)
+    }
+    const text = lines.join('\n')
+    const { backend: js } = backend()
+    expect(await js.split?.(text)).toHaveLength(2000)
+    const fastest = (work: () => unknown): number => {
+      let best = Number.POSITIVE_INFINITY
+      for (let round = 0; round < 3; round += 1) {
+        const started = performance.now()
+        work()
+        best = Math.min(best, performance.now() - started)
+      }
+      return best
+    }
+    const parsing = fastest(() => acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true }))
+    const splitting = fastest(() => js.split?.(text))
+    expect(splitting).toBeLessThan(parsing * 25 + 50)
+  }, 60_000)
+
   it('answers at once once the parser is loaded', async () => {
     const { backend: js } = backend()
     await js.split?.('1')
