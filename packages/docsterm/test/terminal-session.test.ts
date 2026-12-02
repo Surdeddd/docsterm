@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/headless'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { getMessages } from '../src/messages.js'
+import { createShellBackend } from '../src/shell/index.js'
 import { splitKeys, TerminalSession, type TerminalLike } from '../src/terminal-session.js'
 import type {
   AIProvider,
@@ -1351,6 +1352,28 @@ describe('TerminalSession input pipeline', () => {
     await settle(harness)
     expect(screen(harness.term)).toEqual([...BANNER, '$ orbit de', 'deploy  destroy', '$ orbit de'])
     expect(cursorOf(harness.term)).toEqual({ x: 10, y: 4 })
+  })
+
+  it('keeps the prompt block whole when a completion holds a line break (known limit: the line break is dropped)', async () => {
+    const shell = createShellBackend({ files: { project: { 'new\nline': 'inside\n' } }, cwd: '/project' })
+    const harness = createHarness(shell)
+    await settle(harness)
+    harness.session.input('cat new')
+    harness.session.input('\t')
+    const completed = "/project $ cat 'newline' "
+    await until(() => screen(harness.term).at(-1) === completed, 'the completion')
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, completed])
+    expect(cursorOf(harness.term)).toEqual({ x: completed.length, y: 2 })
+    harness.session.input('\r')
+    await until(() => screen(harness.term).length === 5, 'the output')
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([
+      ...BANNER,
+      completed,
+      'cat: newline: No such file or directory',
+      '/project $ ',
+    ])
   })
 
   it('recalls submitted lines with the arrow keys', async () => {
