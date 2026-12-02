@@ -6,6 +6,7 @@ import { loadConfig, originAllowed } from './config.mjs'
 import { clientKey, createLogLimiter, createTokenBucket } from './limits.mjs'
 import {
   checkDockerImage,
+  checkPty,
   dockerSecurityWarnings,
   ensureSpawnHelper,
   sweepDockerSandboxes,
@@ -62,6 +63,12 @@ try {
   config = loadConfig(process.env)
 } catch (error) {
   process.stderr.write(`docsterm-server: ${error.message}\n`)
+  process.exit(1)
+}
+
+const ptyProblem = checkPty()
+if (ptyProblem) {
+  process.stderr.write(`docsterm-server: ${ptyProblem}\n`)
   process.exit(1)
 }
 

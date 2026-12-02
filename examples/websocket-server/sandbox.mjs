@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, write as writeFd } from 'node:fs'
 import { createRequire } from 'node:module'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -15,6 +15,10 @@ const LIVE_STATES = new Set(['running', 'paused', 'restarting'])
 const INSPECT_FORMAT = '{{.Id}} {{.State.Status}} {{.Created}} {{index .Config.Labels "docsterm.owner"}}'
 const LOCAL_PATH = '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 const FOREGROUND_KILL = 'read -r s < /proc/1/stat; s=${s##*")"}; set -- $s; [ "${6:-0}" -gt 1 ] && kill -9 "-$6"'
+const PTY_VERSION = '1.1.0'
+const RETRY_FIRST_MS = 1
+const RETRY_LAST_MS = 100
+const ENDS_WITH_SIGNAL_KEY = /[\u0003\u001a\u001c]$/
 
 const LOCAL_PREFIX = 'docsterm-sandbox-'
 const LOCAL_OWNED = /^docsterm-sandbox-(\d+)-/
@@ -81,9 +85,107 @@ export function ensureSpawnHelper() {
   return fixed
 }
 
+export function checkPty() {
+  const { version } = require('node-pty/package.json')
+  return version === PTY_VERSION
+    ? null
+    : `node-pty ${PTY_VERSION} is required (found ${version}): the server writes to its pty file descriptor itself`
+}
+
 const loadPty = () => {
   ptyModule ??= require('node-pty')
   return ptyModule
+}
+
+const spawnPty = (file, args, options) => {
+  const term = loadPty().spawn(file, args, options)
+  if (Number.isSafeInteger(term.fd) && term.fd >= 0 && typeof term.on === 'function') return term
+  term.kill('SIGKILL')
+  throw new Error(`node-pty ${PTY_VERSION} is required: the pty file descriptor is not available`)
+}
+
+export function createPtyWriter(fd, limit) {
+  const entries = []
+  let waiting = 0
+  let busy = false
+  let timer
+  let retryMs = 0
+  let closed = false
+
+  const remove = (entry) => {
+    entries.splice(entries.indexOf(entry), 1)
+    if (entry.input) waiting -= entry.length
+  }
+
+  const pump = () => {
+    timer = undefined
+    if (closed || busy || entries.length === 0) return
+    const entry = entries[0]
+    busy = true
+    writeFd(fd, entry.buffer, entry.offset, entry.buffer.length - entry.offset, null, (error, written) => {
+      busy = false
+      if (closed) return
+      if (error && error.code !== 'EAGAIN') {
+        close()
+        return
+      }
+      if (!error) {
+        retryMs = 0
+        entry.offset += written
+      }
+      const cut = entry.cut
+      if (cut || entry.offset >= entry.buffer.length) remove(entry)
+      if (!error || cut) {
+        pump()
+        return
+      }
+      retryMs = Math.min(Math.max(retryMs * 2, RETRY_FIRST_MS), RETRY_LAST_MS)
+      timer = setTimeout(pump, retryMs)
+    })
+  }
+
+  const enqueue = (data, input) => {
+    entries.push({ buffer: Buffer.from(data, 'utf8'), offset: 0, input, length: input ? data.length : 0, cut: false })
+    if (input) waiting += data.length
+    if (!busy && timer === undefined) pump()
+  }
+
+  const discardInput = () => {
+    for (const entry of entries.filter((candidate) => candidate.input)) {
+      if (busy && entry === entries[0]) entry.cut = true
+      else remove(entry)
+    }
+  }
+
+  const close = () => {
+    closed = true
+    clearTimeout(timer)
+    timer = undefined
+    entries.length = 0
+    waiting = 0
+  }
+
+  return {
+    write: (data) => {
+      if (!closed && data) enqueue(data, false)
+    },
+    writeInput: (data) => {
+      if (closed || !data) return true
+      if (!ENDS_WITH_SIGNAL_KEY.test(data)) {
+        if (waiting + data.length > limit) return false
+        enqueue(data, true)
+        return true
+      }
+      discardInput()
+      enqueue(data, true)
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        pump()
+      }
+      return true
+    },
+    close,
+  }
 }
 
 const run = (file, args, timeout = 10_000) =>
@@ -226,14 +328,17 @@ const childEnv = () => {
   return env
 }
 
-function wrap(term, extra) {
+function wrap(term, extra, limit) {
   let disposed = false
   const dataListeners = []
   const exitListeners = []
+  const writer = createPtyWriter(term.fd, limit)
+  term.on('close', writer.close)
   term.onData((data) => {
     if (!disposed) for (const listener of dataListeners) listener(data)
   })
   term.onExit(({ exitCode, signal }) => {
+    writer.close()
     if (disposed) return
     disposed = true
     const code = signal ? 128 + signal : exitCode
@@ -243,8 +348,9 @@ function wrap(term, extra) {
     ...extra,
     pid: term.pid,
     write: (data) => {
-      if (!disposed) term.write(data)
+      if (!disposed) writer.write(data)
     },
+    writeInput: (data) => disposed || writer.writeInput(data),
     resize: (columns, rows) => {
       if (disposed) return
       try {
@@ -263,6 +369,7 @@ function wrap(term, extra) {
     onExit: (listener) => exitListeners.push(listener),
     detach: () => {
       disposed = true
+      writer.close()
     },
     killTerm: (signal) => {
       try {
@@ -274,7 +381,7 @@ function wrap(term, extra) {
   }
 }
 
-async function createDockerSandbox(config, size) {
+async function createDockerSandbox(config, size, limit) {
   const name = `docsterm-${randomBytes(6).toString('hex')}`
   const created = await run('docker', dockerCreateArgs(config, name), 30_000)
   const id = created.stdout.trim()
@@ -284,7 +391,7 @@ async function createDockerSandbox(config, size) {
   }
   let term
   try {
-    term = loadPty().spawn('docker', ['start', '--attach', '--interactive', '--detach-keys', DETACH_KEYS, id], {
+    term = spawnPty('docker', ['start', '--attach', '--interactive', '--detach-keys', DETACH_KEYS, id], {
       name: 'xterm-256color',
       cols: size.columns,
       rows: size.rows,
@@ -295,16 +402,20 @@ async function createDockerSandbox(config, size) {
     await removeContainer(id)
     throw error
   }
-  return dockerSandbox(term, id, name)
+  return dockerSandbox(term, id, name, limit)
 }
 
-export function dockerSandbox(term, id, name) {
-  const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME })
+export function dockerSandbox(term, id, name, limit) {
+  const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME }, limit)
   const guard = createDetachGuard()
-  const write = sandbox.write
+  const { write, writeInput } = sandbox
   sandbox.write = (data) => {
     const safe = guard(data)
     if (safe) write(safe)
+  }
+  sandbox.writeInput = (data) => {
+    const safe = guard(data)
+    return safe ? writeInput(safe) : true
   }
   sandbox.killForeground = async () => {
     await run('docker', ['exec', id, 'sh', '-c', FOREGROUND_KILL], 5000)
@@ -317,13 +428,13 @@ export function dockerSandbox(term, id, name) {
   return sandbox
 }
 
-function createLocalSandbox(config, size) {
+function createLocalSandbox(config, size, limit) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), `${LOCAL_PREFIX}${process.pid}-`)))
   const env = { PATH: LOCAL_PATH, HOME: home, TERM: 'xterm-256color' }
   if (process.env.LANG) env.LANG = process.env.LANG
   let term
   try {
-    term = loadPty().spawn(config.localShell, [], {
+    term = spawnPty(config.localShell, [], {
       name: 'xterm-256color',
       cols: size.columns,
       rows: size.rows,
@@ -334,7 +445,7 @@ function createLocalSandbox(config, size) {
     rmSync(home, { recursive: true, force: true })
     throw error
   }
-  const sandbox = wrap(term, { kind: 'local', name: `local-${term.pid}`, home })
+  const sandbox = wrap(term, { kind: 'local', name: `local-${term.pid}`, home }, limit)
   const foreground = async () => {
     const { ok, stdout } = await run('ps', ['-o', 'tpgid=', '-p', String(term.pid)], 5000)
     const group = ok ? Number.parseInt(stdout.trim(), 10) : Number.NaN
@@ -353,6 +464,6 @@ function createLocalSandbox(config, size) {
   return sandbox
 }
 
-export async function createSandbox(config, size) {
-  return config.sandbox === 'local' ? createLocalSandbox(config, size) : createDockerSandbox(config, size)
+export async function createSandbox(config, size, limit) {
+  return config.sandbox === 'local' ? createLocalSandbox(config, size, limit) : createDockerSandbox(config, size, limit)
 }

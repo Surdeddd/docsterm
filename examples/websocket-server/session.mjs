@@ -112,10 +112,12 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const writeKeys = (run, data) => {
     const at = data.search(SIGNAL_KEY)
     if (at === -1) {
-      sandbox.write(data)
+      if (sandbox.writeInput(data)) return
+      limitedLog('unread-input-dropped', { id: run.id })
+      overflowed(run)
       return
     }
-    sandbox.write(data.slice(0, at + 1))
+    sandbox.writeInput(data.slice(0, at + 1))
     run.held = data.slice(at + 1)
     holdKeys(run)
   }
@@ -324,7 +326,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (reason === 'timeout') notice(run, 'timedOut', { seconds: formatSeconds(config.commandTimeoutMs, run.locale) })
     if (shell !== 'running' && shell !== 'recovering') return
     if (shell === 'running') {
-      sandbox.write(INTERRUPT)
+      sandbox.writeInput(INTERRUPT)
       holdKeys(run)
     }
     run.escalation = setTimeout(async () => {
@@ -431,7 +433,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const create = async () => {
-    const made = createSandbox(config, size).then(
+    const made = createSandbox(config, size, holdLimit).then(
       async (box) => {
         if (disposed) await box.destroy().catch(() => undefined)
         return box

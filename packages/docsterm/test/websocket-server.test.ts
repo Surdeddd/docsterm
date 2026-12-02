@@ -1,7 +1,18 @@
 // @vitest-environment node
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { request } from 'node:http'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -75,7 +86,16 @@ interface LimitsModule {
 interface SandboxModule {
   dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
   createDetachGuard(): (data: string) => string
-  dockerSandbox(term: unknown, id: string, name: string): { kind: string; name: string; write(data: string): void }
+  dockerSandbox(
+    term: unknown,
+    id: string,
+    name: string,
+    limit: number,
+  ): { kind: string; name: string; write(data: string): void; writeInput(data: string): boolean }
+  createPtyWriter(
+    fd: number,
+    limit: number,
+  ): { write(data: string): void; writeInput(data: string): boolean; close(): void }
 }
 
 interface ConfigModule {
@@ -599,25 +619,37 @@ describe('websocket reference server: docker sandbox arguments', () => {
     expect(written.map(guard)).toEqual(['a\u001eb', '\u001e', 'c', '\u001e\u001e', '\u001e', '', 'x\u001f'])
   })
 
-  it('sends every write of a Docker sandbox through the detach guard', () => {
-    const writes: string[] = []
-    const term = {
-      pid: 4242,
-      onData: () => undefined,
-      onExit: () => undefined,
-      write: (data: string) => writes.push(data),
-      resize: () => undefined,
-      pause: () => undefined,
-      resume: () => undefined,
-      kill: () => undefined,
+  it('sends every write of a Docker sandbox through the detach guard', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-guard-'))
+    const file = join(dir, 'pty')
+    const fd = openSync(file, 'w')
+    try {
+      const term = {
+        pid: 4242,
+        fd,
+        on: () => undefined,
+        onData: () => undefined,
+        onExit: () => undefined,
+        resize: () => undefined,
+        pause: () => undefined,
+        resume: () => undefined,
+        kill: () => undefined,
+      }
+      const box = sandbox.dockerSandbox(term, 'abc123', 'docsterm-test', 1000)
+      box.write('echo a\u001e')
+      box.writeInput('\u001f\u001fb\r')
+      box.write('\u001e\u001fc')
+      const expected = 'echo a\u001eb\r\u001ec'
+      await poll(() => readFileSync(file, 'utf8') === expected, 'the guarded writes')
+      expect({ kind: box.kind, name: box.name, written: readFileSync(file, 'utf8') }).toEqual({
+        kind: 'docker',
+        name: 'docsterm-test',
+        written: expected,
+      })
+    } finally {
+      closeSync(fd)
+      rmSync(dir, { recursive: true, force: true })
     }
-    const box = sandbox.dockerSandbox(term, 'abc123', 'docsterm-test')
-    for (const data of ['echo a\u001e', '\u001f\u001fb\r', '\u001e\u001fc']) box.write(data)
-    expect({ kind: box.kind, name: box.name, writes }).toEqual({
-      kind: 'docker',
-      name: 'docsterm-test',
-      writes: ['echo a\u001e', 'b\r', '\u001ec'],
-    })
   })
 })
 
@@ -900,6 +932,100 @@ describe('websocket reference server: sessions', () => {
       await bounded.stop()
     }
   }, 60_000)
+
+  describe('input the program does not read', () => {
+    const counter =
+      'perl -e \'$| = 1; my ($n, $r) = (0, ""); vec($r, fileno(STDIN), 1) = 1; while (select(my $w = $r, undef, undef, 2) > 0) { my $got = sysread(STDIN, my $b, 65536); last unless $got; $n += $got } print "n=$n\\r\\n"\''
+    const notice = 'docsterm-server: too much input at once; some of it was dropped'
+    const fast = { STDIN_BYTES_PER_SECOND: '1048576', MAX_STDIN_LENGTH: '1000', MESSAGE_BURST: '1000', MESSAGES_PER_SECOND: '1000' }
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const flood = async (send: (data: string) => void, ms: number): Promise<number> => {
+      let sent = 0
+      for (const started = Date.now(); Date.now() - started < ms; sent += 1000) {
+        send('a'.repeat(1000))
+        await sleep(5)
+      }
+      return sent
+    }
+
+    it('drops it beyond STDIN_BURST_BYTES plus MAX_STDIN_LENGTH and idles while the terminal is full', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'docsterm-cpu-'))
+      const hook = join(dir, 'cpu.mjs')
+      writeFileSync(
+        hook,
+        "process.on('SIGUSR2', () => { const { user, system } = process.cpuUsage(); process.stderr.write(`probe-cpu ${user + system}\\n`) })\n",
+      )
+      const bounded = await startServer({ ...fast, STDIN_BURST_BYTES: '4096' }, ['--import', pathToFileURL(hook).href])
+      const bound = 4096 + 1000
+      const samples = () => [...bounded.logs().matchAll(/probe-cpu (\d+)\n/g)].map((match) => Number(match[1]) / 1e6)
+      const cpu = async (): Promise<number> => {
+        const count = samples().length
+        process.kill(bounded.pid, 'SIGUSR2')
+        await poll(() => samples().length > count, 'a CPU sample')
+        return samples().at(-1) ?? 0
+      }
+      try {
+        const client = await connectReady(bounded.url)
+        const run = client.start(1, `stty raw -echo; printf ready; sleep 8; ${counter}`, {}, 60_000)
+        await run.waitFor('ready')
+        const sent = await flood((data) => run.stdin(data), 3000)
+        const idleFrom = await cpu()
+        await sleep(2000)
+        const idle = (await cpu()) - idleFrom
+        const result = await run.done
+        const received = Number(/n=(\d+)/.exec(result.output)?.[1])
+        expect({
+          notices: result.output.split(notice).length - 1,
+          logged: bounded.logs().includes(' unread-input-dropped '),
+          idleBelowOneFifthOfACore: idle < 0.4,
+          backlogWithinBoundAndPtyBuffers: received <= bound + 128 * 1024,
+          dropped: received < sent / 2,
+        }).toEqual({
+          notices: 1,
+          logged: true,
+          idleBelowOneFifthOfACore: true,
+          backlogWithinBoundAndPtyBuffers: true,
+          dropped: true,
+        })
+      } finally {
+        await bounded.stop()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 60_000)
+
+    it('still ends such a command within the cancel grace', async () => {
+      const bounded = await startServer({ ...fast, STDIN_BURST_BYTES: '4096', CANCEL_GRACE_MS: '500' })
+      try {
+        const client = await connectReady(bounded.url)
+        const run = client.start(1, 'stty raw -echo; printf ready; sleep 30', {}, 30_000)
+        await run.waitFor('ready')
+        await flood((data) => run.stdin(data), 1000)
+        const cancelled = Date.now()
+        run.cancel()
+        const result = await run.done
+        expect({ code: result.code, withinGrace: Date.now() - cancelled < 500 + 3000 }).toEqual({
+          code: 130,
+          withinGrace: true,
+        })
+        expect(await client.run(2, 'echo after')).toMatchObject({ output: 'after\r\n', code: 0 })
+      } finally {
+        await bounded.stop()
+      }
+    }, 30_000)
+
+    it('delivers the same input whole to a program that reads it', async () => {
+      const reading = await startServer({ ...fast, STDIN_BURST_BYTES: '65536' })
+      try {
+        const client = await connectReady(reading.url)
+        const run = client.start(1, `stty raw -echo; printf ready; ${counter}`, {}, 60_000)
+        await run.waitFor('ready')
+        const sent = await flood((data) => run.stdin(data), 3000)
+        expect((await run.done).output).toBe(`readyn=${sent}\r\n`)
+      } finally {
+        await reading.stop()
+      }
+    }, 60_000)
+  })
 
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
     const client = await connectReady(server.url)
