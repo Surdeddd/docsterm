@@ -38,6 +38,7 @@ type Op =
   | { readonly type: 'insert'; readonly text: string }
   | { readonly type: 'clear' }
   | { readonly type: 'host' }
+  | { readonly type: 'prompt'; readonly prompt: string }
   | { readonly type: 'wait'; readonly ms: number }
   | { readonly type: 'check' }
 
@@ -68,6 +69,8 @@ interface State {
   cleared: boolean
   alternate: boolean
   hosts: number
+  prompt: string
+  readonly prompts: Set<string>
 }
 
 interface Harness {
@@ -114,7 +117,7 @@ const PROFILES: Record<string, Profile> = {
   api: { api: 15, resize: 0, host: 6 },
   sane: { api: 5, resize: 8, host: 3, cols: [20, 37, 80, 120], rows: [6, 10, 24] },
   resize: { api: 0, resize: 20, host: 0 },
-  'two-line': { api: 5, resize: 8, host: 3, prompts: [TWO_LINE_PROMPT] },
+  'two-line': { api: 5, resize: 8, host: 3, prompts: [TWO_LINE_PROMPT, 'dir /project/src\n$ '] },
 }
 
 const pick = <T,>(rng: () => number, list: readonly T[]): T => list[Math.floor(rng() * list.length)] as T
@@ -132,6 +135,7 @@ function generate(seed: number, length: number, profile: Profile): Op[] {
     insert: profile.api ? 3 : 0,
     clear: profile.api ? 2 : 0,
     host: profile.host,
+    prompt: profile.host ? 4 : 0,
     wait: 8,
     check: 6,
   }
@@ -160,6 +164,10 @@ function generate(seed: number, length: number, profile: Profile): Op[] {
     } else if (type === 'insert') ops.push({ type: 'insert', text: pick(rng, TEXTS) })
     else if (type === 'clear') ops.push({ type: 'clear' })
     else if (type === 'host') ops.push({ type: 'host' })
+    else if (type === 'prompt') {
+      ops.push({ type: 'prompt', prompt: pick(rng, profile.prompts ?? PROMPTS) })
+      if (rng() < 0.5) ops.push({ type: 'check' })
+    }
     else if (type === 'wait') ops.push({ type: 'wait', ms: Math.floor(rng() * 6) })
     else ops.push({ type: 'check' })
   }
@@ -185,11 +193,13 @@ const splitters: Record<SplitKind, Backend['split']> = {
   },
 }
 
-function createBackend(state: State, prompt: string, split: SplitKind): Backend {
+function createBackend(state: State, split: SplitKind): Backend {
   const splitter = splitters[split]
   return {
     id: 'fuzz',
-    prompt,
+    get prompt() {
+      return state.prompt
+    },
     continuationPrompt: '> ',
     init: async () => {},
     dispose: () => {},
@@ -354,7 +364,7 @@ async function referenceRows(text: string, cols: number) {
   return { rows, pending }
 }
 
-async function screenViolations(term: Terminal, session: TerminalSession): Promise<string[]> {
+async function screenViolations(term: Terminal, session: TerminalSession, state: State): Promise<string[]> {
   const found: string[] = []
   const { controller, editor } = internals(session)
   const buffer = term.buffer.active
@@ -400,6 +410,23 @@ async function screenViolations(term: Terminal, session: TerminalSession): Promi
       if (want.length <= cols && above !== want) found.push(`prompt head row is ${JSON.stringify(above)}, expected ${JSON.stringify(want)}`)
     }
   }
+  const backendLine = !controller.isConfirming && !controller.isContinuing && value.trim() !== ''
+  if (backendLine && !state.alternate) {
+    const head = controller.promptText.replace(/\r\n?/g, '\n').split('\n').slice(0, -1)
+    const headRows = head.reduce((total, line) => total + layout(stripAnsi(line), cols).rows.length, 0)
+    const last = top - 1 - headRows
+    let first = last
+    while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1
+    const above = Array.from({ length: last - first + 1 }, (_, offset) =>
+      buffer.getLine(first + offset)?.translateToString(first + offset === last) ?? '',
+    )
+      .join('')
+      .trimEnd()
+    for (const former of state.prompts) {
+      const copy = `${stripAnsi(former.replace(/\r\n?/g, '\n').split('\n').pop() ?? '')}${value}`.trimEnd()
+      if (last >= 0 && above === copy) found.push(`a copy of the prompt block is left above it: ${JSON.stringify(above)}`)
+    }
+  }
   return found
 }
 
@@ -412,6 +439,9 @@ interface Outcome {
 }
 
 async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
+  const rng = mulberry(options.seed)
+  const prompt = options.prompt ?? pick(rng, options.prompts ?? PROMPTS)
+  const split = options.split ?? pick(rng, SPLITS)
   const state: State = {
     execs: 0,
     must: new Set(),
@@ -421,17 +451,16 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
     cleared: false,
     alternate: false,
     hosts: 0,
+    prompt,
+    prompts: new Set([prompt]),
   }
   const violations: string[] = []
-  const rng = mulberry(options.seed)
-  const prompt = options.prompt ?? pick(rng, options.prompts ?? PROMPTS)
-  const split = options.split ?? pick(rng, SPLITS)
   const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 100000 })
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'
   const session = new TerminalSession({
     terminal: term,
-    backend: createBackend(state, prompt, split),
+    backend: createBackend(state, split),
     ai: createAI(),
     messages: getMessages('en'),
     locale: 'en',
@@ -491,7 +520,7 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
 
   const check = async (index?: number) => {
     if (!(await quiesce(index))) return
-    const seen = await screenViolations(term, session)
+    const seen = await screenViolations(term, session, state)
     for (const message of seen) report(message, index)
     if (seen.length > 0 && !snapshot) snapshot = snap()
     const text = bufferText(term)
@@ -550,6 +579,10 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
           else state.must.add(token)
           state.order.push(token)
           session.host.write(`${token}\n`)
+        } else if (op.type === 'prompt') {
+          state.prompt = op.prompt
+          state.prompts.add(op.prompt)
+          session.host.promptChanged?.()
         } else if (op.type === 'wait') await sleep(op.ms)
         else await check(index)
       } catch (error) {
@@ -571,6 +604,11 @@ async function execute(ops: readonly Op[], options: Options): Promise<Outcome> {
     await check()
     for (const [mark, cols, rows] of MARKS) {
       type(mark)
+      if (mark === MARKS[0][0]) {
+        state.prompt = state.prompt === PROMPTS[1] ? PROMPTS[0] : PROMPTS[1]
+        state.prompts.add(state.prompt)
+        session.host.promptChanged?.()
+      }
       resize(harness, cols, rows)
     }
     await check()
@@ -636,6 +674,7 @@ const show = (op: Op): string => {
   if (op.type === 'run') return `run ${JSON.stringify(op.text)}`
   if (op.type === 'insert') return `insert ${JSON.stringify(op.text)}`
   if (op.type === 'wait') return `wait ${op.ms}`
+  if (op.type === 'prompt') return `prompt ${JSON.stringify(op.prompt)}`
   return op.type
 }
 

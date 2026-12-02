@@ -375,7 +375,7 @@ On Windows and Linux, Ctrl+C with a selection copies, and Ctrl+F, Ctrl+P, Ctrl+S
 With an AI provider configured:
 
 - `#<request>`, for example `#find large log files`: the AI answers with one command and a one-sentence explanation. The explanation is printed first, the command directly above `run it? [y/N]`, and nothing runs without `y` or `yes` (with the Russian locale also `д` or `да`). A command too tall for the screen is refused.
-- `explain` streams an explanation of the last failed command, using the first 500 and last 1500 characters of its output.
+- `explain` streams an explanation of the last failed command, using the first 500 and last 1500 characters of its output. If the request fails after part of the answer was shown, a dim line says that the answer above is incomplete, followed by the error.
 - The AI sees the page title, description and headings as they are when the request starts (fields set with `pageContext` win), the backend's description and the last five commands.
 
 **`#` asks the AI only for typed lines.** The line goes to the AI only when its first non-blank character was typed by the reader: typing `#` and then pasting the question still asks the AI, and a line recalled from history counts as typed. Lines that come from a paste, `run()`, `insert()` or a Run button go to the backend unchanged: `#` is a comment in sh and Python, so pasted snippets with comments never start paid requests. In the JavaScript backend such a line is a syntax error. Without an AI provider, every `#` line goes to the backend.
@@ -744,7 +744,7 @@ The contract (`Backend` and the related types are exported from `docsterm`):
 - **Cancellation.** `context.signal` aborts on Ctrl+C and on `dispose()`. Return quickly, by convention with exit code 130.
 - **Exit codes.** `exitCode` must be a finite number; a numeric string is accepted and anything else counts as 0. A non-zero code makes the command the one `explain` talks about. Use 124 for time limits.
 - **Locale.** `context.locale` and `host.locale` (a live value) tell you the reader's language.
-- **Prompt.** `prompt` is read before every prompt, so it can be a getter that follows a working directory.
+- **Prompt.** `prompt` is read before every prompt, so it can be a getter that follows a working directory. If it changes while the reader sits at an idle prompt, for example because a server reports the directory after the command ended, call `host.promptChanged()`: the prompt is drawn again with the new text, and the typed line and the cursor stay where they were. Anywhere else (a running command, a y/N question, a continuation) the call does nothing, and the next prompt shows the new text.
 - **Continuation.** `isComplete(source)` receives all lines typed so far, joined with `\n`. The first line comes without its leading spaces. Its trailing spaces are kept when the line is incomplete, or when it is complete only with them (a final backslash and space stay an escaped space), and dropped otherwise. `false` asks for another line with `continuationPrompt` (default `'... '`); an empty line is appended too, which is how Python ends a block. Ctrl+C drops the pending lines.
 - **Description.** `describe()` returns plain text without escape sequences, at most about 600 characters: what runs and which commands or syntax exist. `help` prints it and the AI receives it.
 - **Completion.** `complete({ line, cursor })` returns `{ from, to, candidates }` or `null`; the range is replaced.
@@ -764,7 +764,7 @@ split: (text) =>
 
 `run()` may return an `InteractiveRun` instead of a result:
 
-- `onKey(data)` receives every key as raw terminal data while the program runs. A paste arrives as xterm sends it: line breaks become `\r`, and the text is wrapped in `\x1b[200~`…`\x1b[201~` only if the program enabled bracketed paste (`\x1b[?2004h`). Return `done`, a promise of the final result.
+- `onKey(data)` receives every key as raw terminal data while the program runs. A paste arrives as xterm sends it: line breaks become `\r`, and the text is wrapped in `\x1b[200~`…`\x1b[201~` only if the program enabled bracketed paste (`\x1b[?2004h`). A paste made while the command was still starting arrives the same way, in one go. Return `done`, a promise of the final result.
 - The first Ctrl+C is passed to `onKey` as `\x03`, so the program decides what it means; handle it. A second Ctrl+C within one second calls `cancel()` and abandons the run, and the prompt returns.
 - `cancel()` is also called when an interactive run arrives after the reader already pressed Ctrl+C. Writes made inside `cancel()` still reach the screen, so leave the alternate screen there; during `dispose()` they are dropped, because the terminal is being removed.
 - `resize(columns, rows)` is called when the terminal is resized.

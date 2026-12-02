@@ -8,6 +8,7 @@ export interface BackendRunResult {
 export interface BackendHost {
   write(text: string): void
   readonly locale?: Locale
+  promptChanged?(): void
 }
 
 export interface RunContext {

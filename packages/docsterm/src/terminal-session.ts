@@ -159,9 +159,13 @@ export function splitKeys(data: string): string[] {
   return keys
 }
 
-function pasteText(key: string): string {
+function pasteBody(key: string): string {
   const body = key.slice(PASTE_START.length)
-  return sanitizeProse(body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body)
+  return body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body
+}
+
+function pasteText(key: string): string {
+  return sanitizeProse(pasteBody(key))
 }
 
 function pasteKeys(text: string): Pending[] {
@@ -259,11 +263,13 @@ export class TerminalSession {
     this.width = options.width ?? basicCodePointWidth
     const write = (text: string) => this.hostWrite(text)
     const locale = () => this.locale
+    const promptChanged = () => this.promptChanged()
     this.host = {
       write,
       get locale() {
         return locale()
       },
+      promptChanged,
     }
     this.editor = new LineEditor({
       onRender: (buffer, cursor) => this.render(buffer, cursor),
@@ -470,6 +476,12 @@ export class TerminalSession {
     this.print(this.wrapped(text))
   }
 
+  private promptChanged(): void {
+    if (!this.accepting || this.controller.isConfirming || this.controller.isContinuing) return
+    this.out(this.clearBlock())
+    this.showPrompt(true)
+  }
+
   private hostWrite(text: string): void {
     if (this.phase === 'booting') this.intro.push({ prose: false, text })
     else this.pristine = false
@@ -519,8 +531,9 @@ export class TerminalSession {
         return
       }
       if (typeof item === 'string' && item.startsWith(PASTE_START)) {
-        this.queue.splice(index, 0, ...pasteKeys(pasteText(item)))
-        step()
+        const keys = this.programPaste === true ? [item] : splitKeys(pasteBody(item))
+        for (const key of keys) this.controller.handleInteractiveKey(key)
+        setTimeout(step, 0)
         return
       }
       if (typeof item !== 'string' && item.kind === 'text' && item.enter) this.queue.splice(index, 0, '\r')

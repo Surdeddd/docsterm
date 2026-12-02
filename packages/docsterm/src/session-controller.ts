@@ -80,6 +80,8 @@ const FIRST_WIDE_CODE_POINT = 0x1100
 const BUILTINS = new Set(['clear', 'help', 'history', 'explain'])
 const KEY_MISSING_ERRORS = new Set(['KeyMissingError', 'ProviderKeyMissingError'])
 const ERASE_LINE = '\x1b[K'
+const FAINT = '\x1b[2m'
+const NORMAL_INTENSITY = '\x1b[22m'
 const ESCAPES = new RegExp(ANSI_SOURCE, 'g')
 const SCREEN_SWITCH = /^(?:\x1b\[|\x9b)\?([\d;]*)([hl])$/
 const ALTERNATE_SCREEN_MODES = new Set([47, 1047, 1049])
@@ -95,6 +97,7 @@ const YES: Record<Locale, readonly string[]> = {
 
 const AI_ERROR_MESSAGES: Readonly<Record<string, keyof Messages>> = {
   'key-missing': 'keyMissing',
+  unauthorized: 'aiKeyRejected',
   refused: 'aiRefused',
   truncated: 'aiTruncated',
   empty: 'aiEmpty',
@@ -781,11 +784,19 @@ export class SessionController {
     } catch (error) {
       if (!task.current()) return
       const text = this.failed(error)
+      if (answer !== '') this.faint(messages.aiPartialAnswer)
       this.prose(text)
       this.result(1, text)
     } finally {
       if (task.current()) this.finish()
     }
+  }
+
+  private faint(text: string): void {
+    this.endLine()
+    this.emit(FAINT)
+    this.prose(text)
+    this.emit(NORMAL_INTENSITY)
   }
 
   private aiInput(signal: AbortSignal): Omit<SuggestInput, 'request'> {
