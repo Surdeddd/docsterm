@@ -1720,6 +1720,42 @@ describe('websocket reference server: connection limits and startup', () => {
     }
   })
 
+  it('logs the stack frames of an uncaught error without its message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-crash-'))
+    const inject = join(dir, 'inject.mjs')
+    writeFileSync(
+      inject,
+      [
+        'const now = Date.now',
+        'let armed = false',
+        "process.on('SIGUSR2', () => { armed = true })",
+        'Date.now = () => {',
+        '  if (!armed) return now()',
+        '  armed = false',
+        "  throw new Error('typed by a reader\\n    at fake (/reader/input.mjs:1:1)')",
+        '}',
+        '',
+      ].join('\n'),
+    )
+    const crashing = await startServer({}, ['--import', pathToFileURL(inject).href])
+    try {
+      const client = await connectReady(crashing.url)
+      const ended = crashing.signal('SIGUSR2')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      client.send({ type: 'ping' })
+      expect(await ended).toBe(1)
+      const logs = crashing.logs()
+      expect({
+        crash: / crash error=Error code=none\n/.test(logs),
+        serverFrame: / crash-frame function=\S+ at=(?:server|session|limits|sandbox)\.mjs:\d+\n/.test(logs),
+        message: logs.includes('typed by a reader') || logs.includes('/reader/input.mjs'),
+      }).toEqual({ crash: true, serverFrame: true, message: false })
+    } finally {
+      removeSandboxDirsOf(crashing.pid)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('shuts down and removes its sandboxes when its output pipes are closed', async () => {
     const child = spawn(process.execPath, [serverPath], { env: baseEnv({}), stdio: ['ignore', 'pipe', 'pipe'] })
     const pid = child.pid ?? 0

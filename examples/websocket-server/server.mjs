@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { loadConfig, originAllowed } from './config.mjs'
 import { clientKey, createLogLimiter, createTokenBucket } from './limits.mjs'
@@ -21,7 +22,28 @@ const DOCKER_SWEEP_MS = 5 * 60 * 1000
 const BUCKET_CLEANUP_MS = 60_000
 const PARENT_POLL_MS = 1000
 
+const FRAME = /^\s+at (?:(.+?) \()?(.+?):(\d+):\d+\)?$/
+const SERVER_DIR = fileURLToPath(new URL('.', import.meta.url))
+
 const clean = (value) => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
+
+const placeOf = (file) => {
+  const path = file.startsWith('file://') ? fileURLToPath(file) : file
+  return path.startsWith(SERVER_DIR) ? path.slice(SERVER_DIR.length) : path
+}
+
+const framesOf = (error) => {
+  if (typeof error?.stack !== 'string') return []
+  const header = typeof error.message === 'string' ? error.message.split('\n').length : 1
+  return error.stack
+    .split('\n')
+    .slice(header)
+    .flatMap((line) => {
+      const match = FRAME.exec(line)
+      if (!match) return []
+      return [{ function: (match[1] ?? '<anonymous>').replace(/\s+/g, '_'), at: `${placeOf(match[2])}:${match[3]}` }]
+    })
+}
 
 let outputClosed = false
 
@@ -246,6 +268,7 @@ const shutdown = async (signal, code = 0) => {
 
 const crash = (error) => {
   log('crash', { error: error?.name ?? typeof error, code: error?.code ?? 'none' })
+  for (const frame of framesOf(error)) log('crash-frame', frame)
   void shutdown('crash', 1)
 }
 
