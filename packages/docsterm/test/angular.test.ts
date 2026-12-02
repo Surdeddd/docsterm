@@ -652,7 +652,8 @@ describe('DocsTerminalComponent before the first render', () => {
 
   it('creates no terminal when it is destroyed before the first render callback runs', async () => {
     const fixture = TestBed.createComponent(DocsTerminalComponent)
-    fixture.componentRef.setInput('backend', backend)
+    fixture.componentInstance.backend = backend
+    fixture.componentInstance.ngDoCheck()
     fixture.destroy()
     TestBed.tick()
     await settle()
