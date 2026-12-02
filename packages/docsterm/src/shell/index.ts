@@ -174,6 +174,14 @@ const changeDirectory = (state: ShellState, path: string): void => {
   state.cwd = target
 }
 
+const relocate = (state: ShellState, fs: ShellFileSystem): void => {
+  if (fs.isDir(state.cwd)) return
+  let cwd = state.cwd
+  while (!fs.isDir(cwd)) cwd = dirnameOf(cwd)
+  state.cwd = cwd
+  state.env.PWD = cwd
+}
+
 const readFailure = (fs: ShellFileSystem, path: string): string => {
   if (fs.isDir(path)) return new FsError('EISDIR', path).message
   for (let parent = dirnameOf(path); parent !== '/'; parent = dirnameOf(parent)) {
@@ -741,26 +749,30 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
   const forked = commands.length > 1
   let stdin: string | null = null
   let status = 0
-  for (const [index, command] of commands.entries()) {
-    if (rt.stopped()) {
-      status = 130
-      break
+  try {
+    for (const [index, command] of commands.entries()) {
+      if (rt.stopped()) {
+        status = 130
+        break
+      }
+      const last = index === commands.length - 1
+      const pipe = last ? null : capture()
+      const member = forked ? fork(state) : state
+      const result = await runCommand(command, { stdout: pipe ?? streams.stdout, stderr: streams.stderr }, stdin, member, rt, last).catch(
+        (error: unknown) => {
+          if (forked && error instanceof Discarded) return 1
+          throw error
+        },
+      )
+      if (result === REFUSED) {
+        status = 1
+        break
+      }
+      status = result
+      stdin = pipe?.text() ?? ''
     }
-    const last = index === commands.length - 1
-    const pipe = last ? null : capture()
-    const member = forked ? fork(state) : state
-    const result = await runCommand(command, { stdout: pipe ?? streams.stdout, stderr: streams.stderr }, stdin, member, rt, last).catch(
-      (error: unknown) => {
-        if (forked && error instanceof Discarded) return 1
-        throw error
-      },
-    )
-    if (result === REFUSED) {
-      status = 1
-      break
-    }
-    status = result
-    stdin = pipe?.text() ?? ''
+  } finally {
+    relocate(state, rt.fs)
   }
   if (!rt.stopped()) state.status = pipeline.negated ? Number(status === 0) : status
 }

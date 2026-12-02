@@ -514,13 +514,10 @@ const golden: Array<[string, Step[]]> = [
     ],
   ],
   [
-    'the working directory keeps its path when it is removed',
+    'the working directory falls back when it is removed',
     [
       ['cd src; rm -r /project/src', ''],
-      ['pwd; echo $PWD', '/project/src\n/project/src\n'],
-      ['touch x; echo $?', "touch: cannot touch 'x': No such file or directory\n1\n"],
-      ['cd ..; pwd; echo *', '/project\nREADME.md regions.csv\n'],
-      ['mkdir d; cd d; mv ../d ../e; pwd', '/project/d\n'],
+      ['pwd; echo $PWD', '/project\n/project\n'],
     ],
   ],
   ['cd updates PWD and OLDPWD', [['cd src; echo $PWD $OLDPWD', '/project/src /project\n']]],
