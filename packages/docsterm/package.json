@@ -102,6 +102,10 @@
       "types": "./dist/solid/index.d.ts",
       "default": "./dist/solid/index.js"
     },
+    "./solid-v1": {
+      "types": "./dist/solid-v1/index.d.ts",
+      "default": "./dist/solid-v1/index.js"
+    },
     "./preact": {
       "types": "./dist/preact/index.d.ts",
       "default": "./dist/preact/index.js"
@@ -119,8 +123,8 @@
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "node -e \"require('node:fs').rmSync('.dist-next',{recursive:true,force:true})\" && tsc -p tsconfig.build.json --outDir .dist-next && node ../../scripts/copy-assets.mjs src .dist-next .svelte && node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.renameSync('.dist-next','dist')\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node -e \"require('node:fs').rmSync('.dist-next',{recursive:true,force:true})\" && tsc -p tsconfig.build.json --outDir .dist-next && tsc -p tsconfig.solid-v1.build.json --outDir .dist-next && node ../../scripts/copy-assets.mjs src .dist-next .svelte && node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.renameSync('.dist-next','dist')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.solid-v1.json --noEmit",
     "test": "vitest run",
     "prepack": "pnpm run build && node ../../scripts/sync-readme.mjs"
   },

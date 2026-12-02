@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "paths": {
+      "solid-js": ["./node_modules/solid-js-v1/types/index.d.ts"],
+      "solid-js/web": ["./node_modules/solid-js-v1/web/types/index.d.ts"],
+      "solid-js/store": ["./node_modules/solid-js-v1/store/types/index.d.ts"]
+    }
+  },
+  "include": ["src/solid-v1"],
+  "exclude": []
+}
