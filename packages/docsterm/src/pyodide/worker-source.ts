@@ -150,7 +150,16 @@ def is_complete(source):
         with warnings.catch_warnings(action='ignore'):
             return _compiler(source, '<python-input>', 'single') is not None
     except SyntaxError:
-        return not _unfinished(source.split('\n'))
+        pass
+    except BaseException:
+        return True
+    lines = source.split('\n')
+    try:
+        with warnings.catch_warnings(action='ignore'):
+            if _compiler(source, '<python-input>', 'exec') is None:
+                return False
+            starts = _starts(lines)
+            return not starts or _compiler('\n'.join(lines[starts[-1]:]), '<python-input>', 'single') is not None
     except BaseException:
         return True
 

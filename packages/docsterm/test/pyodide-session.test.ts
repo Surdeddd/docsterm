@@ -268,6 +268,45 @@ describe('Python blocks through a terminal session', () => {
     expect(await inspect("print('a' in globals())")).toBe('False')
   }, RUN_TIMEOUT)
 
+  it('runs a typed block whose last statement starts at column 0 once that statement is complete', async () => {
+    const typed = async (lines: string[], rows: number, ran: number) => {
+      for (const [index, line] of lines.entries()) {
+        await type(`${line}\r`)
+        const prompted = () => ['... ', '>>> '].includes(screen().at(-1) ?? '')
+        await until(() => session.ready && screen().length > rows + index && prompted(), `the line ${line}`)
+        await sleep(30)
+        expect([line, commands() - ran, screen().at(-1)]).toEqual([line, 0, '... '])
+      }
+    }
+    await inspect("for name in ('a', 'f', 'x'): globals().pop(name, None)")
+    let rows = screen().length
+    let ran = commands()
+    await typed(['if True:', '    a = 1', 'for i in range(2):', '    print(i)', '    print(i * 10)'], rows, ran)
+    await type('\r')
+    await until(() => commands() === ran + 1 && session.ready && screen().at(-1) === '>>> ', 'the block to run')
+    expect(screen().slice(rows - 1)).toEqual([
+      '>>> if True:',
+      '...     a = 1',
+      '... for i in range(2):',
+      '...     print(i)',
+      '...     print(i * 10)',
+      '... ',
+      '0',
+      '0',
+      '1',
+      '10',
+      '>>> ',
+    ])
+    expect(await inspect('print(a)')).toBe('1')
+    rows = screen().length
+    ran = commands()
+    await typed(['def f():', '    return 1'], rows, ran)
+    await type('x = 5\r')
+    await until(() => commands() === ran + 1 && session.ready && screen().at(-1) === '>>> ', 'the block to run')
+    expect(screen().slice(rows - 1)).toEqual(['>>> def f():', '...     return 1', '... x = 5', '>>> '])
+    expect(await inspect('print(f() + x)')).toBe('6')
+  }, RUN_TIMEOUT)
+
   it('runs the statements before a trailing backslash and a final line break, through a paste and run()', async () => {
     const blocks: Array<[string, string[], string[], string[], string[]]> = [
       [

@@ -417,6 +417,10 @@ describe('pyodide backend REPL', () => {
       ['x = 1\ns = """abc', false],
       ['x = 1\ny = 2', true],
       ['z = 5\ndef f(:\n  pass', true],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)', false],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)\n', true],
+      ['if True:\n    a = 1\n@staticmethod\ndef g():\n    pass', false],
+      ['def f():\n  return 1\nx = 5', true],
     ]
     for (const [source, complete] of checks) {
       expect([source, await backend.isComplete?.(source)]).toEqual([source, complete])
