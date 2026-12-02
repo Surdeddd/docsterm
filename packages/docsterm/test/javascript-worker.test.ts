@@ -101,6 +101,24 @@ for (const name of ['EventSource', 'WebSocket', 'Worker']) {
 globalThis.location = { href: 'blob:https://docs.example/4f1c', toString() { return this.href } }
 `
 
+const ENGINE_REJECTS_MARKER = `
+{
+  const nativeEval = globalThis.eval
+  const NativeFunction = globalThis.Function
+  const reject = (code) => {
+    if (String(code).includes('engineRejects')) throw new SyntaxError('Unexpected identifier')
+  }
+  globalThis.eval = function (code) {
+    reject(code)
+    return nativeEval(code)
+  }
+  globalThis.Function = function (...args) {
+    reject(args[args.length - 1])
+    return new NativeFunction(...args)
+  }
+}
+`
+
 const CSP_WITHOUT_UNSAFE_EVAL = `
 globalThis.eval = () => {
   throw new EvalError('Evaluating a string as JavaScript violates the Content Security Policy')
@@ -950,6 +968,16 @@ describe('evaluation', () => {
       exitCode: 1,
     })
     expect(await backend.run('typeof undefined')).toEqual({ output: "'undefined'", exitCode: 0 })
+  })
+
+  it('a command that does not compile keeps earlier functions and bindings [JS-26]', async () => {
+    const { backend } = await start({ prelude: ENGINE_REJECTS_MARKER })
+    await backend.run('function f() { return 1 }; let kept = 1')
+    expect(await backend.run('function f() { return 2 }\nlet kept = 2\nengineRejects')).toEqual({
+      output: 'Uncaught SyntaxError: Unexpected identifier',
+      exitCode: 1,
+    })
+    expect(await backend.run('[f(), kept]')).toEqual({ output: '[ 1, 1 ]', exitCode: 0 })
   })
 
   it('does not join a declaration with the next line when the line break ended it', async () => {

@@ -76,6 +76,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const ObjectToString = Object.prototype.toString
   const NativeReferenceError = ReferenceError
   const NativeTypeError = TypeError
+  const NativeFunction = Function
   const MathMin = Math.min
   const MathMax = Math.max
   const MathFloor = Math.floor
@@ -470,6 +471,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         quiet = 0
         budget = typeof message.outputLimit === 'number' && message.outputLimit > 0 ? message.outputLimit : Infinity
         breakLength = MathMin(80, MathMax(40, message.columns > 0 ? message.columns : 80))
+        ReflectConstruct(NativeFunction, [message.code], NativeFunction)
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
         bind(message.lets, false)
         bind(message.consts, true)
