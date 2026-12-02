@@ -1107,8 +1107,13 @@ describe('cancellation and timeouts', () => {
       const pending = backend.run(source)
       await dispatched()
       await vi.advanceTimersByTimeAsync(300)
-      expect(await pending, source).toEqual({ output: 'Promise { <pending> }', exitCode: 0 })
+      expect(await pending, source).toEqual({ output: 'Promise { <pending> }\ntimed out after 0.3 s', exitCode: 124 })
     }
+    const { controller, context } = session()
+    const interrupted = backend.run("console.log('before'); new Promise(() => {})", context)
+    await dispatched()
+    controller.abort()
+    expect(await interrupted).toEqual({ output: 'Promise { <pending> }', exitCode: 130 })
     vi.useRealTimers()
     expect(await backend.run('typeof kept')).toEqual({ output: "'number'", exitCode: 0 })
     const thenable = { output: '{ then: [Function: then] }', exitCode: 0 }

@@ -502,7 +502,8 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const unbox = (box: unknown): void => settle(isObject(box) ? (box as { value?: unknown }).value : undefined)
       running = {
         id,
-        cancel: () => reply(awaitingValue ? { type: 'result', id, value: 'Promise { <pending> }' } : { type: 'result', id, cancelled: true }),
+        cancel: () =>
+          reply(awaitingValue ? { type: 'result', id, value: 'Promise { <pending> }', cancelled: true } : { type: 'result', id, cancelled: true }),
       }
       const redeclared: Redeclared[] = []
       const finished = (): void => restore(redeclared)

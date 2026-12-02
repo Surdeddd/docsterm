@@ -284,10 +284,11 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     const run = active
     if (run === null || run.id !== id) return
     active = null
+    const stopped = value === undefined ? run.logs : run.logs.concat(value)
     if (cancelled && run.cancelling === 'timeout') {
-      finish(run, { output: run.logs.concat(timedOutText(localeOf(run.context))).join('\n'), exitCode: EXIT_TIMED_OUT })
+      finish(run, { output: stopped.concat(timedOutText(localeOf(run.context))).join('\n'), exitCode: EXIT_TIMED_OUT })
     } else if (cancelled) {
-      finish(run, { output: run.logs.join('\n'), exitCode: EXIT_INTERRUPTED })
+      finish(run, { output: stopped.join('\n'), exitCode: EXIT_INTERRUPTED })
     } else {
       const shown = limited(run, error ?? value)
       finish(run, { output: run.logs.concat(shown).join('\n'), exitCode: error === undefined ? 0 : 1 })
