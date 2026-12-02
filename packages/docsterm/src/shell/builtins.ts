@@ -2465,7 +2465,7 @@ const find: ShellCommand = (ctx) => {
 
 const SHELL_ONLY = new Set(['cd', 'export', 'unset', 'type', 'help'])
 
-const ENV_SPEC: OptionSpec ={ flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
+const ENV_SPEC: OptionSpec = { flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
 
 const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
   const listed: Record<string, string> = options.flags.has('i') ? {} : { ...ctx.env }
