@@ -679,6 +679,19 @@ describe('createWebSocketBackend', () => {
     expect(written).toEqual(['переподключаюсь...\n'])
   })
 
+  it('reports the close code and reason when the server refuses the reconnect', async () => {
+    const { socket, backend } = await connected()
+    socket().drop({ code: 1000, reason: 'idle limit reached' })
+    const { context, written } = runContext()
+    const running = backend.run('ls', context)
+    socket(1).open()
+    socket(1).drop({ code: 1008, reason: 'unauthorized' })
+    await expect(running).rejects.toThrow(
+      new Error('not connected to the server: connection closed by the server (1008: unauthorized)'),
+    )
+    expect(written).toEqual(['reconnecting...\n'])
+  })
+
   it('never sends a command whose run was aborted while reconnecting', async () => {
     const { socket, backend } = await connected()
     socket().drop({ code: 1006 })

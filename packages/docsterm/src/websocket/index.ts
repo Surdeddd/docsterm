@@ -120,6 +120,14 @@ const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xd
 
 const promptOf = (text: string): string => sanitizeProse(text).replace(/[\n\t]/g, '')
 
+const closeErrors = new WeakSet<Error>()
+
+const closeError = (notice: string): Error => {
+  const error = new Error(notice)
+  closeErrors.add(error)
+  return error
+}
+
 const secondsText = (milliseconds: number, locale: Locale): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(milliseconds / 1000)
 
@@ -459,7 +467,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       const wasOpen = open
       disconnect()
       if (settled) lost(event)
-      else settle(wasOpen ? new Error(closeNotice(messagesFor(), event)) : failedToConnect())
+      else settle(wasOpen ? closeError(closeNotice(messagesFor(), event)) : failedToConnect())
     }
     return promise
   }
@@ -477,7 +485,8 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     try {
       await (pending ? pending.promise : connect(false))
     } catch (error) {
-      throw new Error(messages.notConnected, { cause: error })
+      const detail = error instanceof Error && closeErrors.has(error) ? `: ${error.message}` : ''
+      throw new Error(`${messages.notConnected}${detail}`, { cause: error })
     }
     if (!pending?.initial && protocol >= 2) say(`${messages.wsNewSession}\n`)
   }
