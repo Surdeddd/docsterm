@@ -212,6 +212,28 @@ describe('AI errors', () => {
     )
   })
 
+  it('prints the localized message for a rejected key', async () => {
+    const rejected = () => new AIProviderError('unauthorized', '401: invalid x-api-key', { status: 401 })
+    for (const [locale, messages, request] of [
+      ['en', en, '#deploy'],
+      ['ru', ru, '#задеплой'],
+    ] as const) {
+      screen = new Screen()
+      ai.failWith = rejected()
+      await start(locale).submit(request)
+      expect(screen.text).toBe(`${messages.aiThinking}\n${messages.aiKeyRejected}\n$ `)
+      screen = new Screen()
+      ai.failWith = null
+      const session = start(locale)
+      await fail(session)
+      ai.failWith = rejected()
+      await session.submit('explain')
+      expect(screen.text).toBe(
+        `${messages.explainHeader} - orbit destroy (${formatMessage(messages.exitStatus, { code: 1 })}):\n${messages.aiKeyRejected}\n$ `,
+      )
+    }
+  })
+
   it('shows http errors with their message', async () => {
     ai.failWith = new AIProviderError('http', '429: rate limited', { status: 429 })
     await start().submit('#deploy')

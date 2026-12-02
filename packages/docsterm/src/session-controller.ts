@@ -95,6 +95,7 @@ const YES: Record<Locale, readonly string[]> = {
 
 const AI_ERROR_MESSAGES: Readonly<Record<string, keyof Messages>> = {
   'key-missing': 'keyMissing',
+  unauthorized: 'aiKeyRejected',
   refused: 'aiRefused',
   truncated: 'aiTruncated',
   empty: 'aiEmpty',
