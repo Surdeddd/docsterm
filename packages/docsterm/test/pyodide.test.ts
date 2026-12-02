@@ -437,6 +437,20 @@ describe('pyodide backend REPL', () => {
     expect(await backend.split?.('    x = 1\n    if x:\n\n        y = 2\n')).toEqual(['x = 1', 'if x:\n\n    y = 2'])
   }, RUN_TIMEOUT)
 
+  it('keeps whitespace-only lines inside strings, removing only a common margin', async () => {
+    expect(await backend.split?.('s = """a\n    \nb"""\nlen(s)')).toEqual(['s = """a\n    \nb"""', 'len(s)'])
+    expect(await capture(backend, 's = """a\n    \nb"""')).toEqual({ text: '', exitCode: 0 })
+    expect(await capture(backend, 'len(s)')).toEqual({ text: '8\n', exitCode: 0 })
+    expect(await backend.split?.('    t = """a\n      \n    b"""\n    len(t)\n')).toEqual(['t = """a\n  \nb"""', 'len(t)'])
+  }, RUN_TIMEOUT)
+
+  it('does not cut a block at a pip-like line inside a string', async () => {
+    expect(await backend.split?.('pip install six\ndoc = """\npip install foo\n"""\n')).toEqual([
+      'pip install six',
+      'doc = """\npip install foo\n"""',
+    ])
+  }, RUN_TIMEOUT)
+
   it('gives a block with a syntax error back as one piece', async () => {
     const broken = 'x = 1\ndef f(:\n    pass\n'
     expect(await backend.split?.(broken)).toEqual([broken])

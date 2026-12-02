@@ -16,7 +16,6 @@ import os
 import shlex
 import signal
 import sys
-import textwrap
 import time
 import traceback
 import warnings
@@ -161,6 +160,14 @@ def _spans(source):
     ]
 
 
+def _unfinished(lines):
+    try:
+        with warnings.catch_warnings(action='ignore'):
+            return codeop.compile_command('\n'.join(lines), '<python-input>', 'exec') is None
+    except (SyntaxError, ValueError, OverflowError):
+        return False
+
+
 def _units(lines):
     try:
         return _spans('\n'.join(lines))
@@ -169,7 +176,7 @@ def _units(lines):
     units = []
     first = 0
     for index, line in enumerate([*lines, None]):
-        if line is not None and (line[:1].isspace() or _pip_words(line) is None):
+        if line is not None and (line[:1].isspace() or _pip_words(line) is None or _unfinished(lines[first:index])):
             continue
         units += [(first + start, first + end) for start, end in _spans('\n'.join(lines[first:index]))]
         if line is not None:
@@ -183,8 +190,14 @@ def _trimmed(lines):
     return '\n'.join(lines[filled[0]:filled[-1] + 1]) if filled else None
 
 
+def _dedented(text):
+    lines = text.split('\n')
+    margin = os.path.commonprefix([line[:len(line) - len(line.lstrip())] for line in lines if line.strip()])
+    return [line[len(margin):] if line.startswith(margin) else '' for line in lines]
+
+
 def split(text):
-    lines = textwrap.dedent(text).split('\n')
+    lines = _dedented(text)
     try:
         units = _units(lines)
     except Exception:
