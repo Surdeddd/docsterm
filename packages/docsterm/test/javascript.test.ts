@@ -646,6 +646,29 @@ describe('workers that die before they reply', () => {
     })
   })
 
+  it('an early error with a message is reported with that message, not as CSP [JS-13]', async () => {
+    const outcome = async (message: string) => {
+      const worker = new FakeWorker(answer('1'), false)
+      const backend = createJavaScriptBackend({ createWorker: () => worker })
+      const starting = backend.init(host())
+      worker.onerror?.(errorEvent(message))
+      const error = await starting.then(
+        () => 'started',
+        (failure: Error) => failure.message,
+      )
+      return [error, (await backend.run('1')).output]
+    }
+    const failed = 'environment failed to start: Uncaught ReferenceError: __name is not defined\nreload the page to try again.'
+    expect(await outcome('Uncaught ReferenceError: __name is not defined')).toEqual([failed, failed])
+    for (const message of [
+      "Refused to create a worker from 'blob:https://docs.example/1' because it violates the following Content Security Policy directive",
+      "Uncaught EvalError: call to eval() blocked by CSP",
+      'Uncaught SecurityError: Failed to construct Worker',
+    ]) {
+      expect(await outcome(message), message).toEqual([CSP_BLOCKED, CSP_BLOCKED])
+    }
+  })
+
   it('names an error event without a message in the language of the run, not in English [review: Uncaught error]', async () => {
     const worker = new FakeWorker()
     const backend = createJavaScriptBackend({ createWorker: () => worker })

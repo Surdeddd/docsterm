@@ -39,6 +39,7 @@ export function buildOutput(reply: EvalReply): BackendRunResult {
 export const WORKER_SOURCE = `;(${workerRuntime.toString()})(self, ${createInspector.toString()})\n`
 
 const CSP_DIRECTIVE = "worker-src blob:; script-src 'unsafe-eval'"
+const CSP_TEXT = /Content[- ]Security[- ]Policy|\bCSP\b|SecurityError|Refused to/i
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_INIT_TIMEOUT_MS = 10_000
 const DEFAULT_OUTPUT_LIMIT = 1_048_576
@@ -321,6 +322,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       routeLog(active === null ? null : active.id, detail ?? getMessages(localeOf(active?.context)).backendError)
     } else if (proven) {
       recover(detail)
+    } else if (detail !== null && !CSP_TEXT.test(detail)) {
+      breakDown(failedToStart(detail))
     } else {
       breakDown(cspBlocked)
     }
