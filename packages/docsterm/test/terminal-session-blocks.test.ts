@@ -226,6 +226,41 @@ describe('TerminalSession blocks from run()', () => {
     expect(commands).toEqual(['slow'])
   })
 
+  it('drops a block whose split is pending when Ctrl+C arrives during a reflow', async () => {
+    const splitting = gate()
+    const { commands, backend } = recording({
+      split: async (text) => {
+        await splitting.opened
+        return cut(text)
+      },
+    })
+    const harness = createHarness(backend)
+    await settle(harness)
+    const run = harness.session.run('a\nb')
+    await sleep(2)
+    harness.session.reflow(() => (harness.term.resize(60, 24), true))
+    harness.session.input('\x03')
+    splitting.open()
+    expect(await run).toEqual({ exitCode: 130, output: '' })
+    await settle(harness)
+    expect(commands).toEqual([])
+    expect(screen(harness.term)).toEqual([...BANNER, '$ ^C', '$ '])
+  })
+
+  it('cuts a run() that waits when Ctrl+C arrives during a reflow', async () => {
+    const { commands, backend } = recording()
+    const harness = createHarness(backend)
+    await settle(harness)
+    harness.session.input('abc')
+    harness.session.reflow(() => (harness.term.resize(60, 24), true))
+    const run = harness.session.run('slow')
+    harness.session.input('\x03')
+    expect(await run).toEqual({ exitCode: 130, output: '' })
+    await settle(harness)
+    expect(commands).toEqual([])
+    expect(screen(harness.term)).toEqual([...BANNER, '$ abc^C', '$ '])
+  })
+
   it('passes a piece through unchanged, indentation and blank line included', async () => {
     const text = '  def f(self):\n    return 1\n\n  x = 2'
     const { commands, backend } = recording({ split: (block) => [block] })

@@ -243,6 +243,7 @@ export class TerminalSession {
   private resized = false
   private drawing: boolean | null = null
   private owed: boolean | null = null
+  private owedInterrupt = false
   private readonly intro: IntroItem[] = []
   private pristine = true
   private piece: PieceBoundary | undefined = undefined
@@ -434,6 +435,7 @@ export class TerminalSession {
     this.promptSeq += 1
     this.drawing = null
     this.owed = null
+    this.owedInterrupt = false
     this.splitting = null
     this.controller.dispose()
     this.rejectAll(abortError())
@@ -483,7 +485,12 @@ export class TerminalSession {
   }
 
   private dispatch(key: string): void {
-    if (key === INTERRUPT && this.owed === null) {
+    if (key === INTERRUPT && this.owed !== null) {
+      this.dropQueue()
+      this.owedInterrupt = true
+      return
+    }
+    if (key === INTERRUPT) {
       this.interrupt()
       return
     }
@@ -534,8 +541,7 @@ export class TerminalSession {
 
   private feed(item: Pending, index: number): void {
     if (typeof item === 'string') {
-      if (item === INTERRUPT) this.interrupt()
-      else if (item.startsWith(PASTE_START)) this.paste(pasteText(item), index)
+      if (item.startsWith(PASTE_START)) this.paste(pasteText(item), index)
       else this.editor.handleKey(item)
       return
     }
@@ -616,6 +622,10 @@ export class TerminalSession {
 
   private interrupt(): void {
     this.dropQueue()
+    this.cancel()
+  }
+
+  private cancel(): void {
     if (this.controller.isInteractive || this.controller.busy) {
       this.controller.interrupt()
       return
@@ -806,6 +816,11 @@ export class TerminalSession {
     this.out(`${fresh ? '\r\n' : ''}${lines.map((line) => `${line}\r\n`).join('')}`)
     this.render(this.editor.value, this.editor.position)
     this.release()
+    if (this.owedInterrupt) {
+      this.owedInterrupt = false
+      this.cancel()
+      return
+    }
     this.drain()
   }
 

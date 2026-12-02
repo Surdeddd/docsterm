@@ -774,6 +774,36 @@ describe('TerminalSession reflow', () => {
     }
   })
 
+  it('cancels a y/N question that is owed when Ctrl+C arrives during a reflow', async () => {
+    const answer = gate()
+    const ai: AIProvider = {
+      id: 'x',
+      suggestCommand: async () => {
+        await answer.opened
+        return { command: 'ls', explanation: '' }
+      },
+      explainError: async () => '',
+    }
+    const harness = createHarness(backend(), { ai })
+    await settle(harness)
+    harness.session.input('#list\r')
+    await sleep(5)
+    reflow(harness, 60, 24)
+    answer.open()
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
+    harness.session.input('\x03')
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([
+      ...BANNER,
+      '$ #list',
+      'thinking...',
+      'suggested command: ls',
+      'run it? [y/N] ^C',
+      'cancelled.',
+      '$ ',
+    ])
+  })
+
   it('prints the cancelled line with ^C when Ctrl+C arrives during a reflow', async () => {
     const harness = createHarness(backend())
     await settle(harness)
