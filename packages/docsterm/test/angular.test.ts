@@ -131,7 +131,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const settle = () => sleep(0)
 
 const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 3000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
     await sleep(2)
@@ -733,7 +733,7 @@ describe('DocsTerminalComponent with the real widget', () => {
     expect(open).toHaveBeenCalledTimes(1)
     expect(await view.host.terminal.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
     const term = open.mock.contexts[0] as xterm.Terminal
-    await until(() => screen(term).at(-1) === '$ ', 'the prompt')
+    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ', 'the command output')
     expect(screen(term)).toEqual(['welcome', 'loading environment...', '$ hello', 'hi from mock', '$ '])
     expect(view.host.events).toEqual([
       { type: 'ready' },
