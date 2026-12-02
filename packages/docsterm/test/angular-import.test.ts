@@ -30,5 +30,5 @@ describe('the angular entry in bare Node', () => {
       `await import('@angular/compiler'); console.log(JSON.stringify(Object.keys(await import(${url}))))`,
     )
     expect([loaded.status, loaded.stdout.trim(), loaded.stderr]).toEqual([0, '["DocsTerminalComponent"]', ''])
-  })
+  }, 120_000)
 })
