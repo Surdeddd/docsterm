@@ -1604,6 +1604,36 @@ describe('websocket reference server: sessions', () => {
         rmSync(dir, { recursive: true, force: true })
       }
     }, 60_000)
+
+    it('keeps one waiting copy of the release line while a program forges boundary events and nothing reads the terminal', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'docsterm-forge-'))
+      const forged = await startServer({ READY_WAIT_MS: '1000', CANCEL_GRACE_MS: '300' }, ['--import', writeProbeHook(dir)])
+      const forge = `i=0; while [ $i -lt 20000 ]; do printf '%s%sX%s;%s;%s%s%s' "$__dt_a" "$__dt_n" 9 0 / "$__dt_n" "$__dt_b"; i=$((i+1)); done`
+      try {
+        const client = await connectReady(forged.url)
+        const run = client.start(1, `stty raw -echo; printf started; ${forge}; printf looped; cat >/dev/null`, {}, 60_000)
+        await run.waitFor('started')
+        const from = await probeSample(forged)
+        await client.until(() => (run.output().includes('looped') ? true : undefined), 'the forging loop to end', 60_000)
+        let last = await probeSample(forged)
+        for (let steady = 0; steady < 3; ) {
+          await sleep(300)
+          const next = await probeSample(forged)
+          steady = next.taken === last.taken ? steady + 1 : 0
+          last = next
+        }
+        const took = last.taken - from.taken
+        run.cancel()
+        const result = await run.done
+        expect(
+          { terminalTookSomething: took > 0, terminalTookLessThan100KB: took < 100_000, code: result.code },
+          `the terminal took ${took} bytes between started and the end of the forging`,
+        ).toEqual({ terminalTookSomething: true, terminalTookLessThan100KB: true, code: 130 })
+      } finally {
+        await forged.stop()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
   })
 
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
