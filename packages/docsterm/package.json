@@ -137,7 +137,7 @@
     "react": ">=18",
     "solid-js": "*",
     "svelte": "*",
-    "vue": "^3.5.2"
+    "vue": "*"
   },
   "peerDependenciesMeta": {
     "@anthropic-ai/sdk": {
