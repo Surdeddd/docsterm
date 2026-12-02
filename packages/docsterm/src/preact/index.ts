@@ -68,9 +68,7 @@ export const DocsTerminal: FunctionComponent<DocsTerminalProps> = function DocsT
   })
 
   useEffect(() => {
-    const element = container.current
-    if (!element) return
-    binding.attach(element)
+    binding.attach(container.current as HTMLDivElement)
     return () => binding.detach()
   }, [binding])
 
