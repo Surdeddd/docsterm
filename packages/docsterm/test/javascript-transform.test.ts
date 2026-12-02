@@ -420,6 +420,9 @@ describe('isCompleteSource', () => {
     ['x = await', false],
     ['obj?.', false],
     ['a?.b?.', false],
+    ['a b?.', true],
+    ['let 1x = a?.', true],
+    ['foo(1))?.', true],
     ['a\\', true],
     ['`abc\\', false],
   ])('%j is complete: %s', async (source, expected) => {

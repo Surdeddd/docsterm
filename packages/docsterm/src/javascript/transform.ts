@@ -318,8 +318,10 @@ function isRecoverable(acorn: Acorn, source: string): boolean {
   if (message.startsWith('Unterminated template') || message.startsWith('Unterminated comment')) return true
   if (endsWithLineContinuation(source)) return message.startsWith('Unterminated string constant')
   const position = (failure as { pos?: unknown }).pos
-  if (typeof position === 'number' && position >= source.length) return true
-  return source.trimEnd().endsWith('?.')
+  if (typeof position !== 'number') return false
+  if (position >= source.length) return true
+  const trimmed = source.trimEnd()
+  return trimmed.endsWith('?.') && position >= trimmed.length - 2
 }
 
 export async function isCompleteSource(source: string): Promise<boolean> {
