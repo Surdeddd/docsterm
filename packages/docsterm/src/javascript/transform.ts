@@ -381,15 +381,36 @@ function referencedNames(statement: AnyNode): Set<string> {
   return names
 }
 
+function reachesBefore(statements: readonly AnyNode[], later: number, hoisted: readonly string[], references: Array<Set<string>>): boolean {
+  const referencesOf = (index: number): Set<string> => (references[index] ??= referencedNames(statements[index] as AnyNode))
+  const functions = new Map<string, number>()
+  const live: string[] = []
+  for (let index = 0; index < later; index += 1) {
+    const statement = statements[index] as AnyNode
+    if (statement.type === 'FunctionDeclaration') functions.set((statement as unknown as FunctionDeclaration).id.name, index)
+  }
+  for (let index = 0; index < later; index += 1) {
+    if ((statements[index] as AnyNode).type === 'FunctionDeclaration') continue
+    const used = referencesOf(index)
+    if (hoisted.some((name) => used.has(name))) return true
+    for (const name of used) if (functions.has(name) && !live.includes(name)) live.push(name)
+  }
+  for (let position = 0; position < live.length; position += 1) {
+    const used = referencesOf(functions.get(live[position] as string) as number)
+    if (hoisted.some((name) => used.has(name))) return true
+    for (const name of used) if (functions.has(name) && !live.includes(name)) live.push(name)
+  }
+  return false
+}
+
 function usesHoistedName(statements: readonly AnyNode[]): boolean {
   const references: Array<Set<string>> = []
-  for (let later = 1; later < statements.length; later += 1) {
-    const hoisted = hoistedNames(statements[later] as AnyNode)
-    if (hoisted.length === 0) continue
-    for (let earlier = 0; earlier < later; earlier += 1) {
-      references[earlier] ??= referencedNames(statements[earlier] as AnyNode)
-      if (hoisted.some((name) => (references[earlier] as Set<string>).has(name))) return true
-    }
+  const declared = new Set<string>()
+  for (let later = 0; later < statements.length; later += 1) {
+    const names = hoistedNames(statements[later] as AnyNode)
+    const hoisted = names.filter((name) => !declared.has(name))
+    if (hoisted.length > 0 && reachesBefore(statements, later, hoisted, references)) return true
+    for (const name of names) declared.add(name)
   }
   return false
 }

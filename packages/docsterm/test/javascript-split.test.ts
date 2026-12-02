@@ -98,6 +98,38 @@ describe('split', () => {
     expect(await split('const later = { start: 1 }\nfunction start() {}')).toEqual(['const later = { start: 1 }', 'function start() {}'])
   })
 
+  it('splits function declarations whose bodies use a later one when nothing calls them before it [N-3]', async () => {
+    const helpers = [
+      'function formatPrice(cents) { return currency(cents / 100) }',
+      "function currency(n) { return '$' + n.toFixed(2) }",
+      'formatPrice(1999)',
+      'formatPrice(5)',
+    ]
+    expect(await split(helpers.join('\n'))).toEqual(helpers)
+    const recursive = [
+      'function isEven(n) { return n === 0 ? true : isOdd(n - 1) }',
+      'function isOdd(n) { return n === 0 ? false : isEven(n - 1) }',
+      'isEven(4)',
+      'isOdd(3)',
+    ]
+    expect(await split(recursive.join('\n'))).toEqual(recursive)
+    expect(await split('for (var i = 0; i < 2; i++) {}\nfor (var i = 0; i < 3; i++) {}\ni')).toEqual([
+      'for (var i = 0; i < 2; i++) {}',
+      'for (var i = 0; i < 3; i++) {}',
+      'i',
+    ])
+    expect(await split('var x = 1\nx\nvar x = 2\nx')).toEqual(['var x = 1', 'x', 'var x = 2', 'x'])
+  })
+
+  it('keeps a block whole when a call before a later declaration reaches it through a function body [N-3]', async () => {
+    const reached = 'function total(items) { return sum(items) }\ntotal([1, 2])\nfunction sum(list) { return list.length }'
+    expect(await split(reached)).toEqual([reached])
+    const chain = 'function a() { return b() }\nfunction b() { return c() }\na()\nfunction c() { return 1 }'
+    expect(await split(chain)).toEqual([chain])
+    expect(await split("main()\nfunction main() { return 'ran' }")).toEqual(["main()\nfunction main() { return 'ran' }"])
+    expect(await split('console.log(v)\nvar v = 1')).toEqual(['console.log(v)\nvar v = 1'])
+  })
+
   it('answers at once once the parser is loaded', async () => {
     const { backend: js } = backend()
     await js.split?.('1')
