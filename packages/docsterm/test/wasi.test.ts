@@ -863,6 +863,24 @@ describe('createWasiBackend module loading', () => {
     )
   })
 
+  it('names a WASI preview 2 component, from bytes or a download', async () => {
+    const component = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00])
+    const backend = createWasiBackend({ bytes: component, program: 'probe', worker: false })
+    await expect(backend.init(quietHost())).rejects.toThrowError(
+      /^options\.bytes is a WASI preview 2 component; build it with --target wasm32-wasip1$/,
+    )
+    await expect(backend.init(quietHost('ru'))).rejects.toThrowError(
+      /^options\.bytes - компонент WASI preview 2; собери его с --target wasm32-wasip1$/,
+    )
+    for (const type of ['application/wasm', 'application/octet-stream']) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(component, { headers: { 'content-type': type } })))
+      const downloaded = createWasiBackend({ url: '/probe.wasm', program: 'probe', worker: false })
+      await expect(downloaded.init(quietHost()), type).rejects.toThrowError(
+        /^\/probe\.wasm is a WASI preview 2 component; build it with --target wasm32-wasip1$/,
+      )
+    }
+  })
+
   it('names an imported memory at init', async () => {
     const shared = wasmModule({ imports: [[WASI, 'proc_exit', TAKES_I32]], funcs: [[]], memory: 'import' })
     const backend = createWasiBackend({ bytes: shared, program: 'probe', worker: false })

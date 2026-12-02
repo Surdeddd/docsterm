@@ -42,6 +42,7 @@ const MAX_TIMER_MS = 2_147_483_647
 const DESCRIPTION_LIMIT = 600
 const EXIT_INTERRUPTED = 130
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d]
+const COMPONENT_LAYER = [0x0d, 0x00, 0x01, 0x00]
 const WORKER_DIRECTIVE = 'worker-src blob:'
 
 const timeoutOf = (value: number | undefined, fallback: number): number | null => {
@@ -59,10 +60,25 @@ const loadFailure = (error: unknown, source: string, messages: Messages): Error 
     ? new Error(formatMessage(messages.wasiCompileFailed, { source, detail: error.message }), { cause: error })
     : new Error(formatMessage(messages.wasiFetchNetworkError, { url: source }), { cause: error })
 
+const isComponent = (bytes: Uint8Array) =>
+  [...WASM_MAGIC, ...COMPONENT_LAYER].every((byte, index) => bytes[index] === byte)
+
+const startsAsComponent = async (url: string): Promise<boolean> => {
+  try {
+    const reader = (await fetch(url)).body?.getReader()
+    const first = await reader?.read()
+    await reader?.cancel()
+    return first?.value !== undefined && isComponent(first.value)
+  } catch {
+    return false
+  }
+}
+
 const compileBytes = async (bytes: Uint8Array<ArrayBuffer>, source: string, messages: Messages) => {
   if (!WASM_MAGIC.every((byte, index) => bytes[index] === byte)) {
     throw new Error(formatMessage(messages.wasiNotModule, { source }))
   }
+  if (isComponent(bytes)) throw new Error(formatMessage(messages.wasiComponent, { source }))
   try {
     return await WebAssembly.compile(bytes)
   } catch (error) {
@@ -80,7 +96,10 @@ const download = async (url: string, messages: Messages): Promise<WebAssembly.Mo
   if (!response.ok) throw new Error(formatMessage(messages.wasiFetchFailed, { url, status: response.status }))
   const type = (response.headers.get('content-type') ?? '').split(';')[0]?.trim()
   if (type === 'application/wasm' && typeof WebAssembly.compileStreaming === 'function') {
-    return WebAssembly.compileStreaming(response).catch((error: unknown) => {
+    return WebAssembly.compileStreaming(response).catch(async (error: unknown) => {
+      if (error instanceof WebAssembly.CompileError && (await startsAsComponent(url))) {
+        throw new Error(formatMessage(messages.wasiComponent, { source: url }))
+      }
       throw loadFailure(error, url, messages)
     })
   }

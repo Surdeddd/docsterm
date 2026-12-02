@@ -58,6 +58,7 @@ export interface Messages {
   wasiTrap: string
   wasiForeignImport: string
   wasiImportedMemory: string
+  wasiComponent: string
   shellBuiltins: string
   shellPageCommands: string
   shellDescription: string
@@ -170,6 +171,7 @@ const en: Messages = {
   wasiTrap: 'program aborted (wasm trap: {detail})',
   wasiForeignImport: 'the module imports {name}, which a WASI preview1 host does not provide',
   wasiImportedMemory: 'the module imports its memory ({name}); build it without --import-memory',
+  wasiComponent: '{source} is a WASI preview 2 component; build it with --target wasm32-wasip1',
   shellBuiltins: 'shell builtins: {names}',
   shellPageCommands: 'page commands: {names}',
   shellDescription:
@@ -287,6 +289,7 @@ const ru: Messages = {
   wasiTrap: 'программа аварийно завершилась (wasm trap: {detail})',
   wasiForeignImport: 'модуль импортирует {name}, а хост WASI preview1 такого не даёт',
   wasiImportedMemory: 'модуль импортирует свою память ({name}); собери его без --import-memory',
+  wasiComponent: '{source} - компонент WASI preview 2; собери его с --target wasm32-wasip1',
   shellBuiltins: 'встроенные команды оболочки: {names}',
   shellPageCommands: 'команды страницы: {names}',
   shellDescription:
