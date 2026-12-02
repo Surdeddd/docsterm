@@ -115,13 +115,15 @@ def _sleep(seconds):
     if isinstance(seconds, float):
         if math.isnan(seconds):
             raise ValueError('Invalid value NaN (not a number)')
+        if not -_TIME_LIMIT <= seconds * 1e9 < _TIME_LIMIT:
+            raise OverflowError('timestamp out of range for platform time_t')
     else:
         try:
             seconds = operator.index(seconds)
         except TypeError:
             raise TypeError(f"'{type(seconds).__name__}' object cannot be interpreted as an integer or float") from None
-    if not abs(seconds) * 1e9 < _TIME_LIMIT:
-        raise OverflowError('timestamp out of range for C PyTime_t')
+        if not -_TIME_LIMIT <= seconds * 10**9 < _TIME_LIMIT:
+            raise OverflowError('timestamp too large to convert to C PyTime_t')
     if seconds < 0:
         raise ValueError('sleep length must be non-negative')
     if seconds == 0:

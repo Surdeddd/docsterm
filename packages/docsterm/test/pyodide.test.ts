@@ -244,8 +244,8 @@ const SLEEP_VERDICTS = [
   'ValueError: Invalid value NaN (not a number)',
   "TypeError: 'str' object cannot be interpreted as an integer or float",
   "TypeError: 'NoneType' object cannot be interpreted as an integer or float",
-  'OverflowError: timestamp out of range for C PyTime_t',
-  'OverflowError: timestamp out of range for C PyTime_t',
+  'OverflowError: timestamp too large to convert to C PyTime_t',
+  'OverflowError: timestamp out of range for platform time_t',
   'ok',
   'ok',
   '',
@@ -812,6 +812,22 @@ describe('pyodide backend REPL', () => {
 
   it('time.sleep rejects negative, non-number and out-of-range delays like CPython 3.14', async () => {
     expect(await capture(backend, SLEEP_PROBE)).toEqual({ text: SLEEP_VERDICTS, exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it("time.sleep fails with the same errors as the runtime's own time.sleep", async () => {
+    const code = [
+      'import time',
+      "values = (-1, -0.5, float('nan'), '1', None, 2**70, -2**70, 2**63, float('inf'), float('-inf'), 1e300, -1e300)",
+      'def failure(call, value):',
+      '    try:',
+      '        call(value)',
+      '    except Exception as error:',
+      "        return f'{type(error).__name__}: {error}'",
+      'import pyodide.webloop',
+      'native = pyodide.webloop._orig_sleep',
+      '[(value, failure(time.sleep, value)) for value in values if failure(time.sleep, value) != failure(native, value)]',
+    ].join('\n')
+    expect(await capture(backend, code)).toEqual({ text: '[]\n', exitCode: 0 })
   }, RUN_TIMEOUT)
 
   it('runs in a worker realm that cannot reach page globals or the DOM', async () => {
