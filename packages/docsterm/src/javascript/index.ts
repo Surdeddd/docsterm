@@ -310,6 +310,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       settleStarting()
     } else if (message.type === 'log' && typeof message.text === 'string') {
       routeLog(typeof message.id === 'number' ? message.id : null, message.text)
+    } else if (message.type === 'closing') {
+      closed()
     } else if (message.type === 'result' && typeof message.id === 'number') {
       complete(
         message.id,
@@ -409,6 +411,16 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
     interruptQueued(queued, notice)
     announce(notice(localeOf()))
+  }
+
+  const closed = (): void => {
+    const run = active
+    active = null
+    const queued = queue.splice(0)
+    const notice = restart() ?? restarted
+    if (run === null) announce(notice(localeOf()))
+    else finish(run, { output: run.logs.concat(notice(localeOf(run.context))).join('\n'), exitCode: 0 })
+    interruptQueued(queued, notice)
   }
 
   const cancel = (run: PendingRun, reason: Cancel): void => {

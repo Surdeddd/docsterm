@@ -30,6 +30,7 @@ export type WorkerMessage = (
   | { type: 'ready'; evalBlocked: boolean }
   | { type: 'log'; id: number | null; text: string }
   | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
+  | { type: 'closing' }
 ) & { token?: string }
 
 export interface WorkerEventLike {
@@ -265,6 +266,9 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   Object.keys(methods).forEach((name) => {
     scope.console[name] = methods[name]
   })
+  scope.close = function close(): void {
+    post({ type: 'closing' })
+  }
 
   const installBase = (base: string): void => {
     const NativeURL = scope.URL

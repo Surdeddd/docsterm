@@ -18,6 +18,7 @@ const BROWSER_WORKER_GLOBALS = `(() => {
     if (listeners[type]) listeners[type].push(listener)
   }
   globalThis.postMessage = (message) => parentPort.postMessage(message)
+  globalThis.close = () => process.exit(0)
   globalThis.importScripts = (...urls) => {
     globalThis.importedScripts = (globalThis.importedScripts || []).concat(urls.map((url) => NativeString(url)))
   }
@@ -1166,6 +1167,22 @@ describe('lifecycle', () => {
       new Error('the global "helper" cannot be passed to the worker: only cloneable data is allowed (no functions or DOM objects)'),
     )
     expect(workers).toHaveLength(0)
+  })
+})
+
+describe('closing the worker', () => {
+  it('close() restarts the runtime at once instead of hanging [JS-15]', async () => {
+    const { backend, workers, host } = await start({ timeoutMs: 0 })
+    await backend.run('var kept = 1')
+    expect(await backend.run("close(); 'closing'")).toEqual({ output: RESTARTED, exitCode: 0 })
+    expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(workers[0]?.terminated).toBe(true)
+    expect(await backend.run("setTimeout(() => self.close(), 10); 'later'")).toEqual({ output: "'later'", exitCode: 0 })
+    await until(() => host.length > 0)
+    expect(host).toEqual([`${RESTARTED}\n`])
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(3)
   })
 })
 
