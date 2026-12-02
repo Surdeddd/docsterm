@@ -421,7 +421,8 @@ const expandParam = async (part: ParamPart, scope: Scope): Promise<Chunk[]> => {
   if (operator.endsWith('-')) return operandChunks(part.word, part.quoted, scope)
   const text = joinChunks(await operandChunks(part.word, true, scope))
   if (operator.endsWith('?')) throw new ExpansionError(`${part.name}: ${text || 'parameter null or not set'}`)
-  if (/^[A-Za-z_]/.test(part.name)) scope.env[part.name] = text
+  if (!/^[A-Za-z_]/.test(part.name)) throw new ExpansionError(`$${part.name}: cannot assign in this way`)
+  scope.env[part.name] = text
   return [{ text, kind }]
 }
 

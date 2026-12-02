@@ -211,6 +211,9 @@ const golden: Array<[string, Step[]]> = [
       ['F=dir/file.tar.gz; echo ${F%.*} ${F%%.*} ${F#*/} ${F##*.} ${#F}', 'dir/file.tar dir/file file.tar.gz gz 15\n'],
       ['echo ${MISSING:?is required}', 'docsterm: MISSING: is required\n', 1],
       ['echo ${PROJECT/o/0}', 'docsterm: unsupported syntax: parameter expansion ${PROJECT/o/0}\n', 2],
+      ['echo ${1:=x}; echo after', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['X=${1=x}', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['echo ${?:=x} ${0:=x}', '1 docsterm\n'],
     ],
   ],
   [
