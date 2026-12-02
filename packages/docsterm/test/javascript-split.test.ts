@@ -75,6 +75,29 @@ describe('split', () => {
     expect(await split("'not strict'\na()")).toEqual(["'not strict'", 'a()'])
   })
 
+  it('keeps a block whole when an earlier statement uses a function or var declared below it [R-6]', async () => {
+    const call = "main()\nasync function main() {\n  return 'ran'\n}"
+    expect(await split(call)).toEqual([call])
+    expect(await split('console.log(v)\nvar v = 1')).toEqual(['console.log(v)\nvar v = 1'])
+    expect(await split('if (ready) start()\nfor (var ready = 1; !ready;) {}\nfunction start() {}')).toEqual([
+      'if (ready) start()\nfor (var ready = 1; !ready;) {}\nfunction start() {}',
+    ])
+    expect(await split("const run = () => helper()\nfunction helper() { return 'h' }\nrun()")).toEqual([
+      "const run = () => helper()\nfunction helper() { return 'h' }\nrun()",
+    ])
+  })
+
+  it('still splits a block that declares before it uses, or only shares a property name [R-6]', async () => {
+    expect(await split('function f() { return 1 }\nf()')).toEqual(['function f() { return 1 }', 'f()'])
+    expect(await split('var v = 1\nconsole.log(v)')).toEqual(['var v = 1', 'console.log(v)'])
+    expect(await split('obj.main()\nlabel: for (;;) break label\nfunction main() {}')).toEqual([
+      'obj.main()',
+      'label: for (;;) break label',
+      'function main() {}',
+    ])
+    expect(await split('const later = { start: 1 }\nfunction start() {}')).toEqual(['const later = { start: 1 }', 'function start() {}'])
+  })
+
   it('answers at once once the parser is loaded', async () => {
     const { backend: js } = backend()
     await js.split?.('1')

@@ -345,6 +345,53 @@ function lineBreakBetween(source: string, comments: readonly Comment[], from: nu
   return -1
 }
 
+function hoistedNames(statement: AnyNode): string[] {
+  if (statement.type === 'FunctionDeclaration') return [(statement as unknown as FunctionDeclaration).id.name]
+  const names: string[] = []
+  const walk = (node: AnyNode): void => {
+    if (node.type === 'VariableDeclaration' && (node as unknown as VariableDeclaration).kind === 'var') {
+      for (const declarator of (node as unknown as VariableDeclaration).declarations) collectNames(declarator.id, names)
+    }
+    if (SCOPE_BOUNDARIES.has(node.type)) return
+    for (const child of childrenOf(node)) walk(child)
+  }
+  walk(statement)
+  return names
+}
+
+function isPropertyName(node: AnyNode, parent: AnyNode | null): boolean {
+  if (parent === null) return false
+  if (parent.type === 'MemberExpression') return parent.property === node && parent.computed !== true
+  if (parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') {
+    return parent.key === node && parent.computed !== true && parent.shorthand !== true
+  }
+  if (parent.type === 'LabeledStatement' || parent.type === 'BreakStatement' || parent.type === 'ContinueStatement') return parent.label === node
+  return parent.type === 'MetaProperty'
+}
+
+function referencedNames(statement: AnyNode): Set<string> {
+  const names = new Set<string>()
+  const walk = (node: AnyNode, parent: AnyNode | null): void => {
+    if (node.type === 'Identifier' && !isPropertyName(node, parent)) names.add(node.name as string)
+    for (const child of childrenOf(node)) walk(child, node)
+  }
+  walk(statement, null)
+  return names
+}
+
+function usesHoistedName(statements: readonly AnyNode[]): boolean {
+  const references: Array<Set<string>> = []
+  for (let later = 1; later < statements.length; later += 1) {
+    const hoisted = hoistedNames(statements[later] as AnyNode)
+    if (hoisted.length === 0) continue
+    for (let earlier = 0; earlier < later; earlier += 1) {
+      references[earlier] ??= referencedNames(statements[earlier] as AnyNode)
+      if (hoisted.some((name) => (references[earlier] as Set<string>).has(name))) return true
+    }
+  }
+  return false
+}
+
 function splitWith(acorn: Acorn, text: string): string[] {
   if (text.trim() === '') return []
   const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
@@ -356,7 +403,7 @@ function splitWith(acorn: Acorn, text: string): string[] {
     return wrapObject(acorn, source) === null ? [text] : [trimBlankLines(text)]
   }
   const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
-  if (statements.length === 0 || isStrict(program)) return [trimBlankLines(text)]
+  if (statements.length === 0 || isStrict(program) || usesHoistedName(statements as unknown as AnyNode[])) return [trimBlankLines(text)]
   const pieces: string[] = []
   let start = 0
   for (let index = 0; index < statements.length - 1; index += 1) {
