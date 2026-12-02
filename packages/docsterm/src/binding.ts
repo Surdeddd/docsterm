@@ -73,17 +73,27 @@ const notMounted = () => new DOMException('DocsTerminal is not mounted', 'AbortE
 const invoke = (terminal: DocsTerminal, name: ControlName, args: unknown[]): unknown =>
   (terminal[name] as Method).apply(terminal, args)
 
+type LiveName = (typeof LIVE_OPTIONS)[number]
+
+type Baseline = Partial<Record<LiveName, unknown>>
+
 const valueKey = (value: unknown): unknown =>
   typeof value === 'object' && value !== null ? JSON.stringify(value) : value
 
-function changedOptions(next: TerminalBindingOptions, applied: TerminalBindingOptions): DocsTerminalLiveOptions | null {
+const baselineOf = (options: TerminalBindingOptions): Baseline =>
+  Object.fromEntries(
+    LIVE_OPTIONS.map((name) => [name, COMPARED_BY_VALUE.has(name) ? valueKey(options[name]) : options[name]]),
+  )
+
+function changedOptions(
+  next: TerminalBindingOptions,
+  keys: Baseline,
+  applied: Baseline,
+): DocsTerminalLiveOptions | null {
   const patch: Record<string, unknown> = {}
   let changed = false
   for (const name of LIVE_OPTIONS) {
-    const same = COMPARED_BY_VALUE.has(name)
-      ? valueKey(next[name]) === valueKey(applied[name])
-      : Object.is(next[name], applied[name])
-    if (same) continue
+    if (Object.is(keys[name], applied[name])) continue
     patch[name] = next[name]
     changed = true
   }
@@ -107,16 +117,17 @@ export function createTerminalBinding(
   let widget: DocsTerminal | null = null
   let mounted: Backend | undefined
   let latest = options
-  let applied = options
+  let applied: Baseline = {}
   let notifications = callbacks
   const waiting: Waiting[] = []
   const whenReady = new Map<ControlName, unknown[]>()
 
   const mount = (target: HTMLElement, backend: Backend): void => {
+    const baseline = baselineOf(latest)
     const instance = new DocsTerminal({ ...latest, backend })
     widget = instance
     mounted = backend
-    applied = latest
+    applied = baseline
     for (const item of waiting.splice(0)) item.apply(instance)
     instance.mount(target).then(
       () => {
@@ -190,9 +201,10 @@ export function createTerminalBinding(
         return
       }
       if (!widget) return
-      const patch = changedOptions(next, applied)
+      const keys = baselineOf(next)
+      const patch = changedOptions(next, keys, applied)
       if (!patch) return
-      applied = next
+      applied = keys
       widget.setOptions(patch)
     },
     detach(): void {

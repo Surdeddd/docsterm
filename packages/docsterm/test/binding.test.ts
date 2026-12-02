@@ -216,6 +216,25 @@ describe('createTerminalBinding', () => {
     expect(instances).toHaveLength(1)
   })
 
+  it('compares theme and page context with the key they had when applied, so a change made in place reaches the widget', () => {
+    const theme = { background: '#000000' }
+    const pageContext = { title: 'A' }
+    const binding = bind({ backend, theme, pageContext })
+    binding.attach(host)
+    theme.background = '#ffffff'
+    pageContext.title = 'B'
+    binding.update({ backend, theme, pageContext })
+    binding.update({ backend, theme, pageContext })
+    const copy = { background: '#ffffff' }
+    binding.update({ backend, theme: copy, pageContext: { title: 'B' } })
+    copy.background = '#123456'
+    binding.update({ backend, theme: copy, pageContext: { title: 'B' } })
+    expect(widget().calls).toStrictEqual([
+      ['setOptions', { theme: { background: '#ffffff' }, pageContext: { title: 'B' } }],
+      ['setOptions', { theme: { background: '#123456' } }],
+    ])
+  })
+
   it('passes a new onEvent listener live and measures changes of a remount against its own mount options', () => {
     const first = vi.fn()
     const second = vi.fn()
