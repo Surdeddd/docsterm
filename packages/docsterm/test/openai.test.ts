@@ -937,6 +937,11 @@ describe('createOpenAIProvider streaming', () => {
     expect(outcome(error)).toEqual({ code: 'http', status: 502, message: 'сервис AI сообщил об ошибке' })
   })
 
+  it('reports a content filter after streamed text as refused', async () => {
+    const { received, result } = await explain(sse(delta('Sure, here'), delta('', 'content_filter')))
+    expect([received, (result as { error: AIProviderError }).error.code]).toEqual([['Sure, here'], 'refused'])
+  })
+
   it('reports an answer cut off by the token limit after streaming it', async () => {
     const { received, result } = await explain(sse(delta('The flag'), delta(' is', 'length')))
     expect(received).toEqual(['The flag', ' is'])

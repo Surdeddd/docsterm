@@ -524,6 +524,26 @@ describe('createAnthropicProvider', () => {
     ])
   })
 
+  it('rejects with refused or truncated after part of a streamed explanation was shown', async () => {
+    const seen: Array<[string[], string]> = []
+    for (const stop of ['refusal', 'max_tokens']) {
+      const body = sse(
+        ...STREAM_START,
+        ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+        ['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 3 } }],
+        ['message_stop', { type: 'message_stop' }],
+      )
+      const { ai } = sdkProvider(() => new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+      const chunks: string[] = []
+      const error = await rejection(ai.explainError(explainInput, (chunk) => chunks.push(chunk)))
+      seen.push([chunks, error.code])
+    }
+    expect(seen).toEqual([
+      [['The flag '], 'refused'],
+      [['The flag '], 'truncated'],
+    ])
+  })
+
   it('uses the localized service error when the API sends no error message', async () => {
     const replies: Array<() => Response> = [
       () => new Response('', { status: 529 }),
