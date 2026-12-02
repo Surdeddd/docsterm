@@ -75,6 +75,7 @@ interface LimitsModule {
 interface SandboxModule {
   dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
   createDetachGuard(): (data: string) => string
+  dockerSandbox(term: unknown, id: string, name: string): { kind: string; name: string; write(data: string): void }
 }
 
 interface ConfigModule {
@@ -596,6 +597,27 @@ describe('websocket reference server: docker sandbox arguments', () => {
     const guard = sandbox.createDetachGuard()
     const written = ['a\u001e\u001fb', '\u001e', '\u001f\u001fc', '\u001e\u001e\u001f', '\u001e', '\u001f', 'x\u001f']
     expect(written.map(guard)).toEqual(['a\u001eb', '\u001e', 'c', '\u001e\u001e', '\u001e', '', 'x\u001f'])
+  })
+
+  it('sends every write of a Docker sandbox through the detach guard', () => {
+    const writes: string[] = []
+    const term = {
+      pid: 4242,
+      onData: () => undefined,
+      onExit: () => undefined,
+      write: (data: string) => writes.push(data),
+      resize: () => undefined,
+      pause: () => undefined,
+      resume: () => undefined,
+      kill: () => undefined,
+    }
+    const box = sandbox.dockerSandbox(term, 'abc123', 'docsterm-test')
+    for (const data of ['echo a\u001e', '\u001f\u001fb\r', '\u001e\u001fc']) box.write(data)
+    expect({ kind: box.kind, name: box.name, writes }).toEqual({
+      kind: 'docker',
+      name: 'docsterm-test',
+      writes: ['echo a\u001e', 'b\r', '\u001ec'],
+    })
   })
 })
 

@@ -295,6 +295,10 @@ async function createDockerSandbox(config, size) {
     await removeContainer(id)
     throw error
   }
+  return dockerSandbox(term, id, name)
+}
+
+export function dockerSandbox(term, id, name) {
   const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME })
   const guard = createDetachGuard()
   const write = sandbox.write
