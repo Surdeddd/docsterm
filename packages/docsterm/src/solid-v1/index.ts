@@ -50,7 +50,7 @@ export interface DocsTerminalProps
 
 const COMPARED_BY_VALUE = new Set<string>(['theme', 'pageContext'])
 
-const NOT_FOR_HOST: readonly string[] = [...OPTION_NAMES, 'onReady', 'onError', 'ref', 'aria-label']
+const NOT_FOR_HOST: readonly string[] = [...OPTION_NAMES, 'onReady', 'onError', 'aria-label']
 
 const OPTIONS_IN_PROPS = OPTION_NAMES.filter((name) => name !== 'onEvent')
 

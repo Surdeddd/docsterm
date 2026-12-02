@@ -204,6 +204,15 @@ describe('DocsTerminal solid component', () => {
     expect(warnings).toEqual([])
   })
 
+  it('hands the backend and the ai provider over without walking them', () => {
+    const cyclic = { ...backend, self: undefined as unknown }
+    cyclic.self = cyclic
+    const provider = { ...ai, owner: cyclic }
+    mountTerminal({ backend: cyclic, ai: provider })
+    expect(instances[0]?.options.backend).toBe(cyclic)
+    expect(instances[0]?.options.ai).toBe(provider)
+  })
+
   it('passes id, title, role, class, style, aria-* and data-* props to the host div', () => {
     const { host } = mountTerminal({
       backend,
