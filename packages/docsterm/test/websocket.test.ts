@@ -1439,6 +1439,23 @@ describe('createWebSocketBackend shell input and run metadata', () => {
     run.cancel?.()
   })
 
+  it('stops the v1 silence timer of the running command when a late ready brings pty', async () => {
+    vi.useFakeTimers()
+    const { socket, backend, host } = setup({ readyTimeoutMs: 50, timeoutMs: 1000 })
+    const init = backend.init(host)
+    socket().open()
+    await vi.advanceTimersByTimeAsync(50)
+    await init
+    const running = track(backend.run('read x', runContext().context))
+    socket().emit({ type: 'ready', protocol: 2, features: ['pty'] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(running.settled).toBe(false)
+    expect(socket().messages()).toEqual([{ type: 'run', id: 1, command: 'read x' }])
+    socket().emit({ type: 'exit', id: 1, code: 0 })
+    await flush()
+    expect(running.value).toEqual({ output: '', exitCode: 0 })
+  })
+
   it('runs a command the v1 way when the reconnected server never sends ready', async () => {
     vi.useFakeTimers()
     const { socket, backend } = await connectedV2(['ping'], {}, { readyTimeoutMs: 1000 })

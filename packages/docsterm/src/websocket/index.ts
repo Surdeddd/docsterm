@@ -97,7 +97,7 @@ type Interval = ReturnType<typeof setInterval>
 interface PendingRun {
   readonly id: number
   readonly context?: RunContext
-  readonly pty: boolean
+  pty: boolean
   buffered: string
   atLineStart: boolean
   timer: Timer | undefined
@@ -381,6 +381,10 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     features = new Set(message.features ?? [])
     protocol = message.protocol ?? 1
     serverPrompt = supports('prompt') && message.prompt !== undefined ? promptOf(message.prompt) : null
+    if (active?.context && supports('pty')) {
+      active.pty = true
+      clearTimeout(active.timer)
+    }
     if (supports('ping')) startHeartbeat()
     else stopHeartbeat()
   }
