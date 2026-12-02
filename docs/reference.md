@@ -352,7 +352,7 @@ On Windows and Linux, Ctrl+C with a selection copies, and Ctrl+F, Ctrl+P, Ctrl+S
 
 - **History** keeps 200 lines: typed, pasted and `run()` lines, every line of a multi-line command, and accepted one-line AI commands; blank lines, a line equal to the previous one and y/N answers are skipped. Edits to a recalled line are kept until Enter. The `history` builtin lists it.
 - **Builtins** on top of every backend: `help` (commands, keys and the backend's description), `clear`, `history`, `explain` (AI explanation of the last failed command) and `#<request>`. They match only when the whole line is the word: `help;` or `print(help)` reaches the backend, which is how you read a REPL variable named `help`. Like `#`, `explain` asks the AI only when typed; from a paste, `run()` or a Run button it goes to the backend.
-- **Pasting** uses bracketed paste: line endings are normalised, escape sequences and control characters dropped, tabs become four spaces, and every line runs in turn at its own prompt. A paste is one unit from its first start marker to its last end marker, so clipboard text containing a fake end-of-paste sequence cannot break out of it.
+- **Pasting** uses bracketed paste: line endings are normalised, escape sequences and control characters dropped, and tabs kept (shown as four spaces). A multi-line paste into an empty line runs the way the backend [splits](#writing-a-backend) it into commands, each command with its first line at the prompt and the rest at continuation prompts; a paste into a line the reader started, inside an unfinished command, or for a backend without `split` runs line by line, each line at its own prompt. The last line of a paste that does not end with a line break stays in the line for editing. A paste is one unit from its first start marker to its last end marker, so clipboard text containing a fake end-of-paste sequence cannot break out of it.
 - **Type-ahead**: keys typed while a command runs appear at the next prompt; keys typed before an interactive program takes over are delivered to it. Anything typed or pasted before a y/N question appears is discarded.
 - **Output while idle** (a late log line, a server notice) is printed above the prompt, and the line being typed is kept.
 - **Full-screen programs** get raw keys and may use the alternate screen. A paste reaches a program the way xterm sends it, wrapped in bracketed-paste markers only if the program turned bracketed paste on. After a program ends, the widget leaves the alternate screen if needed and resets terminal modes before the next prompt.
@@ -510,7 +510,7 @@ terminal.focus()
 
 **`run(text)`**
 
-- Multi-line text runs line by line, and continuation applies. One trailing newline is dropped. If the text leaves a multi-line command unfinished, one empty line is added, which ends a Python block: `'for i in range(3):\n    print(i)'` runs. If the command is still unfinished, nothing runs: the terminal prints `^C`, the promise resolves with exit 2, and an `error` event (phase `'run'`) says `incomplete command: it needs more lines, so it did not run`.
+- Multi-line text goes to the backend's [`split`](#writing-a-backend) when it has one, and each piece runs as one command, the way a multi-line paste does. Without `split`, or when `split` fails, the text runs line by line and continuation applies. One trailing newline is dropped. If the text, or its last piece, leaves a multi-line command unfinished, one empty line is added, which ends a Python block: `'for i in range(3):\n    print(i)'` runs. If the command is still unfinished, nothing runs: the terminal prints `^C`, the promise resolves with exit 2, and an `error` event (phase `'run'`) says `incomplete command: it needs more lines, so it did not run`.
 - Tabs are kept and shown as four spaces.
 - Before mount, while the backend starts, and while the terminal is busy, the lines wait in the input queue.
 - While a y/N question or a full-screen program is on screen, API input waits: it never answers the question or reaches the program. Keys the reader types keep flowing.
@@ -732,6 +732,17 @@ The contract (`Backend` and the related types are exported from `docsterm`):
 - **Continuation.** `isComplete(source)` receives all lines typed so far, joined with `\n`. The first line comes without its leading spaces. Its trailing spaces are kept when the line is incomplete, or when it is complete only with them (a final backslash and space stay an escaped space), and dropped otherwise. `false` asks for another line with `continuationPrompt` (default `'... '`); an empty line is appended too, which is how Python ends a block. Ctrl+C drops the pending lines.
 - **Description.** `describe()` returns plain text without escape sequences, at most about 600 characters: what runs and which commands or syntax exist. `help` prints it and the AI receives it.
 - **Completion.** `complete({ line, cursor })` returns `{ from, to, candidates }` or `null`; the range is replaced.
+- **Blocks.** `split(text)` (optional) cuts a multi-line block from `run()`, a Run button or a paste into commands. It receives the whole text, a last line without a line break included, and returns the pieces, or a promise of them, in the order of the text: together they cover every non-blank line, a comment stays with the statement that follows it, and a piece never starts or ends with a blank line. A syntax error should come back as one piece, so the error is reported once. Every piece but the last runs as one command without asking `isComplete`; the last goes through `isComplete`, so an unfinished last piece opens a continuation, or ends a `run()` with exit 2. A throw, a rejection or an answer that is not a list of strings runs the block line by line, as for a backend without `split`; an empty list runs nothing. Ctrl+C while the promise is pending drops the block.
+
+A `split` for a language where a line that starts with a space continues the command above it:
+
+```ts
+split: (text) =>
+  text
+    .split(/\n(?=\S)/)
+    .map((piece) => piece.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, ''))
+    .filter((piece) => piece.trim() !== ''),
+```
 
 ### Interactive programs
 

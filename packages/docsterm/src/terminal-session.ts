@@ -11,6 +11,7 @@ import type {
   InputSource,
   Locale,
   PageContext,
+  PieceBoundary,
   RunReport,
 } from './types.js'
 import { basicCodePointWidth, type CodePointWidth } from './width.js'
@@ -65,9 +66,17 @@ interface Feed {
   readonly source: 'paste' | 'api'
   readonly enter: boolean
   readonly ticket?: Ticket
+  readonly piece?: PieceBoundary
 }
 
-type Pending = string | Feed | { readonly kind: 'clear' }
+interface Block {
+  readonly kind: 'block'
+  readonly text: string
+  readonly source: 'paste' | 'api'
+  readonly ticket?: Ticket
+}
+
+type Pending = string | Feed | Block | { readonly kind: 'clear' }
 
 type Phase = 'booting' | 'running' | 'failed' | 'disposed'
 
@@ -152,11 +161,11 @@ export function splitKeys(data: string): string[] {
 
 function pasteText(key: string): string {
   const body = key.slice(PASTE_START.length)
-  return sanitizeProse(body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body).replace(/\t/g, TAB)
+  return sanitizeProse(body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body)
 }
 
-function expandPaste(key: string): Pending[] {
-  const lines = pasteText(key).split('\n')
+function pasteKeys(text: string): Pending[] {
+  const lines = text.split('\n')
   return lines.flatMap((line, index): Pending[] => [
     ...(line === '' ? [] : [{ kind: 'text', text: line, source: 'paste', enter: false } as const]),
     ...(index < lines.length - 1 ? ['\r'] : []),
@@ -167,6 +176,30 @@ function runLines(text: string): string[] {
   const clean = sanitizeProse(text)
   return (clean.endsWith('\n') ? clean.slice(0, -1) : clean).split('\n')
 }
+
+function lineFeeds(block: Block): Pending[] {
+  if (block.source === 'paste') return pasteKeys(block.text)
+  return runLines(block.text).map((text): Feed => ({ kind: 'text', text, source: 'api', enter: true, ticket: block.ticket }))
+}
+
+function pieceFeeds(pieces: readonly string[], block: Block): Feed[] {
+  const submitLast = block.source === 'api' || block.text.endsWith('\n')
+  return pieces.flatMap((piece, pieceIndex) => {
+    const lines = piece.split('\n')
+    return lines.map((text, lineIndex): Feed => {
+      const closing = lineIndex === lines.length - 1
+      const final = closing && pieceIndex === pieces.length - 1
+      const boundary: PieceBoundary | undefined = closing ? (final ? undefined : 'close') : 'open'
+      return { kind: 'text', text, source: block.source, enter: !final || submitLast, ticket: block.ticket, piece: boundary }
+    })
+  })
+}
+
+const isPieces = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((piece) => typeof piece === 'string')
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function'
 
 const isApi = (item: Pending): boolean => typeof item !== 'string' && (item.kind === 'clear' || item.source === 'api')
 
@@ -212,6 +245,8 @@ export class TerminalSession {
   private owed: boolean | null = null
   private readonly intro: IntroItem[] = []
   private pristine = true
+  private piece: PieceBoundary | undefined = undefined
+  private splitting: { readonly block: Block } | null = null
   private release: () => void = () => {}
   private readonly firstPrompt = new Promise<void>((resolve) => {
     this.release = resolve
@@ -320,7 +355,9 @@ export class TerminalSession {
     if (this.phase === 'disposed') return Promise.reject(abortError())
     if (this.phase === 'failed') return Promise.reject(this.failure)
     this.pristine = false
-    const lines = runLines(text)
+    const clean = sanitizeProse(text)
+    const whole = clean.includes('\n') && typeof this.options.backend.split === 'function'
+    const lines = whole ? [clean] : runLines(text)
     return new Promise<RunReport>((resolve, reject) => {
       const ticket: Ticket = {
         resolve,
@@ -333,7 +370,8 @@ export class TerminalSession {
         cut: false,
       }
       this.tickets.add(ticket)
-      for (const line of lines) this.queue.push({ kind: 'text', text: line, source: 'api', enter: true, ticket })
+      if (whole) this.queue.push({ kind: 'block', text: clean, source: 'api', ticket })
+      else for (const line of lines) this.queue.push({ kind: 'text', text: line, source: 'api', enter: true, ticket })
       this.kick()
     })
   }
@@ -400,6 +438,7 @@ export class TerminalSession {
     this.promptSeq += 1
     this.drawing = null
     this.owed = null
+    this.splitting = null
     this.controller.dispose()
     this.rejectAll(abortError())
     this.release()
@@ -477,10 +516,11 @@ export class TerminalSession {
         return
       }
       if (typeof item === 'string' && item.startsWith(PASTE_START)) {
-        this.queue.splice(index, 0, ...expandPaste(item))
+        this.queue.splice(index, 0, ...pasteKeys(pasteText(item)))
         step()
         return
       }
+      if (typeof item !== 'string' && item.kind === 'text' && item.enter) this.queue.splice(index, 0, '\r')
       this.controller.handleInteractiveKey(typeof item === 'string' ? item : item.kind === 'text' ? item.text : '')
       setTimeout(step, 0)
     }
@@ -488,7 +528,7 @@ export class TerminalSession {
   }
 
   private drain(): void {
-    while (this.accepting && this.queue.length > 0) {
+    while (this.accepting && this.splitting === null && this.queue.length > 0) {
       const index = this.controller.isConfirming ? this.queue.findIndex((item) => !isApi(item)) : 0
       const [item] = index === -1 ? [] : this.queue.splice(index, 1)
       if (item === undefined) return
@@ -499,7 +539,7 @@ export class TerminalSession {
   private feed(item: Pending, index: number): void {
     if (typeof item === 'string') {
       if (item === INTERRUPT) this.interrupt()
-      else if (item.startsWith(PASTE_START)) this.queue.splice(index, 0, ...expandPaste(item))
+      else if (item.startsWith(PASTE_START)) this.paste(pasteText(item), index)
       else this.editor.handleKey(item)
       return
     }
@@ -521,10 +561,61 @@ export class TerminalSession {
         return
       }
     }
+    if (item.kind === 'block') {
+      this.expand(item, index)
+      return
+    }
     this.editor.insert(item.text, item.source)
     if (!item.enter) return
     this.submitting = ticket ?? null
+    this.piece = item.piece
     this.editor.handleKey('\r')
+  }
+
+  private paste(text: string, index: number): void {
+    const whole =
+      text.includes('\n') &&
+      typeof this.options.backend.split === 'function' &&
+      this.editor.value === '' &&
+      !this.controller.isContinuing &&
+      !this.controller.isConfirming
+    if (whole) this.expand({ kind: 'block', text, source: 'paste' }, index)
+    else this.queue.splice(index, 0, ...pasteKeys(text))
+  }
+
+  private expand(block: Block, index: number): void {
+    let result: unknown
+    try {
+      result = this.options.backend.split?.(block.text)
+    } catch {
+      result = null
+    }
+    if (!isThenable(result)) {
+      this.place(block, result, index)
+      return
+    }
+    const waiting = { block }
+    this.splitting = waiting
+    const settle = (pieces: unknown) => {
+      if (this.splitting !== waiting) return
+      this.splitting = null
+      this.place(block, pieces, 0)
+      this.drain()
+    }
+    void Promise.resolve(result).then(settle, () => settle(null))
+  }
+
+  private place(block: Block, pieces: unknown, index: number): void {
+    const ticket = block.ticket
+    const feeds: Pending[] = !isPieces(pieces)
+      ? lineFeeds(block)
+      : pieces.length > 0
+        ? pieceFeeds(pieces, block)
+        : ticket
+          ? [{ kind: 'text', text: '', source: 'api', enter: true, ticket }]
+          : []
+    if (ticket) ticket.lines = feeds.filter((feed) => typeof feed !== 'string' && feed.kind === 'text' && feed.enter).length
+    this.queue.splice(index, 0, ...feeds)
   }
 
   private interrupt(): void {
@@ -546,10 +637,11 @@ export class TerminalSession {
   }
 
   private dropQueue(): void {
-    const dropped = this.queue
+    const dropped = this.splitting ? [this.splitting.block, ...this.queue] : this.queue
     this.queue = []
+    this.splitting = null
     for (const item of dropped) {
-      if (typeof item === 'string' || item.kind !== 'text' || !item.ticket) continue
+      if (typeof item === 'string' || item.kind === 'clear' || !item.ticket) continue
       const ticket = item.ticket
       ticket.cut = true
       ticket.lines -= 1
@@ -559,12 +651,14 @@ export class TerminalSession {
 
   private submit(line: string, source: InputSource): void {
     const confirming = this.controller.isConfirming
+    const piece = this.piece
+    this.piece = undefined
     this.active = this.submitting
     this.submitting = null
     this.programPaste = null
     this.leave(line)
     if (!confirming) this.editor.pushHistory(line)
-    void this.controller.submit(line, source)
+    void this.controller.submit(line, source, piece)
   }
 
   private finishSubmission(): void {

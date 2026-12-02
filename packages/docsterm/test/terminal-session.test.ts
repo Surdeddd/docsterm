@@ -879,7 +879,7 @@ describe('TerminalSession input pipeline', () => {
     expect(screen(harness.term)).toEqual([...BANNER, '$ echo one', 'one', '$ echo two', 'two', '$ '])
   })
 
-  it('keeps pasted tabs as spaces and drops pasted escape sequences', async () => {
+  it('keeps pasted tabs and drops pasted escape sequences', async () => {
     const commands: string[] = []
     const harness = createHarness(
       backend({
@@ -891,11 +891,13 @@ describe('TerminalSession input pipeline', () => {
     )
     await settle(harness)
     harness.session.input('\x1b[200~echo a\tb\x1b[201~')
+    await flush(harness.term)
+    expect(screen(harness.term)).toEqual([...BANNER, '$ echo a    b'])
     harness.session.input('\r')
     await settle(harness)
     harness.session.input('\x1b[200~ls \x1b[31mred\x1b[0m\x1b[201~\r')
     await settle(harness)
-    expect(commands).toEqual(['echo a    b', 'ls red'])
+    expect(commands).toEqual(['echo a\tb', 'ls red'])
   })
 
   it('replays keys typed while a slow command runs', async () => {
