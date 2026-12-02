@@ -664,7 +664,7 @@ const track = (event: DocsTerminalEvent) => {
 npm install docsterm @xterm/xterm vue
 ```
 
-`DocsTerminal` is a Vue 3 component written with `defineComponent` and a render function, not a single-file component, so your build needs nothing extra. `vue` is an optional peer dependency, `^3.5.2`.
+`DocsTerminal` is a Vue 3 component written with `defineComponent` and a render function, not a single-file component, so your build needs nothing extra. `vue` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the Vue version you have. The component is supported from Vue 3.3: on 2026-12-03 it was run on Vue 3.3.0, 3.4.38, 3.5.1, 3.5.2 and 3.5.46 (a server render, the real terminal in jsdom, and `vue-tsc` on a correct and on a wrong template).
 
 | Prop | Type | A change |
 | --- | --- | --- |
@@ -693,7 +693,7 @@ npm install docsterm @xterm/xterm vue
 | `element` | The terminal's own element, else the host `div`; `null` after unmount (read-only) |
 
 - The props are the [widget options](#widget-options) except `onEvent`, which is the `event` notification. A prop that is removed or set to `undefined` goes to the terminal as `undefined`, which restores its default.
-- Types: `DocsTerminalProps` lists the props and `DocsTerminalHandle` the handle; `InstanceType<typeof DocsTerminal>` is exactly the handle (plus Vue's own `$props` and the like), so `useTemplateRef` and `ref<InstanceType<typeof DocsTerminal>>()` are typed. `vue-tsc` checks each prop and each notification payload in a template.
+- Types: `DocsTerminalProps` lists the props, `DocsTerminalHandle` the handle and `DocsTerminalComponent` is the type of the component, written by hand so it reads the same on every supported Vue; `InstanceType<typeof DocsTerminal>` is exactly the handle (plus Vue's own `$props` and the like), so `useTemplateRef` and `ref<InstanceType<typeof DocsTerminal>>()` are typed. `vue-tsc` checks each prop and each notification payload in a template.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: a `const` in `<script setup>` or module scope. A backend created inline in the template remounts on every render. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
 - `backend`, `ai`, `theme` and `pageContext` reach the terminal unwrapped with `toRaw`, even when you pass a `ref()` or `reactive()` proxy. A `reactive` `theme` or `pageContext` changed in place is noticed. Keep your own reference to a backend in a `shallowRef` or mark it with `markRaw`: a deep `ref` hands your code a proxy, and a backend with `#private` state throws a `TypeError` when called through it.
 - `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners go to the host `div`. `aria-label` labels the terminal instead; with both `aria-label` and `ariaLabel` written, `ariaLabel` wins in either order, as in the React component.
