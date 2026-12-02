@@ -12,6 +12,11 @@ Everything beyond installing and a first terminal: backends, the AI layer, the c
 - [Control API](#control-api)
 - [Run buttons](#run-buttons)
 - [React](#react)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [The `<docs-terminal>` element](#the-docs-terminal-element)
 - [Widget options](#widget-options)
 - [Writing a backend](#writing-a-backend)
@@ -621,6 +626,26 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 - The ref handle has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the container `div`). Calls made before the terminal exists, for example in a parent's layout effect or while `backend` is `undefined`, wait for it, as on `DocsTerminal` and the element; after unmount `run()` rejects with an `AbortError`.
 - StrictMode's mount, unmount, mount sequence leaves exactly one working terminal.
 - The module starts with `'use client'`. In the Next.js App Router, create the backend inside a client component; see [the recipe](./embedding.md#nextjs-app-router).
+
+## Vue
+
+`docsterm/vue` exports a Vue 3 component with the options as props, the `ready`, `error` and `event` events, and a handle through a template ref.
+
+## Svelte
+
+`docsterm/svelte` exports the `docsTerminal` action and a `DocsTerminal.svelte` component around it.
+
+## Solid
+
+`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+
+## Preact
+
+`docsterm/preact` exports a Preact component with the same props and handle as the React component.
+
+## Angular
+
+`docsterm/angular` exports the standalone `DocsTerminalComponent` with inputs for the options, outputs for the notifications, and the handle as public methods.
 
 ## The `<docs-terminal>` element
 

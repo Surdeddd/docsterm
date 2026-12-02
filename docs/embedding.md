@@ -11,6 +11,11 @@ Recipes for putting a terminal into a documentation site. The API itself is desc
 - [React](#react)
 - [Next.js App Router](#nextjs-app-router)
 - [Docusaurus](#docusaurus)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [The `<docs-terminal>` element](#the-docs-terminal-element)
 - [Vue and VitePress](#vue-and-vitepress)
 - [Astro and Starlight](#astro-and-starlight)
@@ -170,6 +175,26 @@ Project initialized.`}</code></pre>
 - The effect attaches Run buttons after the terminal is ready and returns the cleanup, so leaving the page removes them and the next page attaches its own.
 - Ordinary fenced code blocks get buttons too with `selector: 'pre.prism-code code'`: their `.token-line` rows are read line by line, and `$` prompts pick out the commands. That selector matches every code block, and a block without prompts runs whole, so keep `data-docsterm-run` on pages that mix languages.
 - The widget reads the page title, description and headings for the AI. Pass `pageContext` when they do not describe the content.
+
+## Vue
+
+`docsterm/vue` exports a Vue 3 component with the options as props, the `ready`, `error` and `event` events, and a handle through a template ref.
+
+## Svelte
+
+`docsterm/svelte` exports the `docsTerminal` action and a `DocsTerminal.svelte` component around it.
+
+## Solid
+
+`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+
+## Preact
+
+`docsterm/preact` exports a Preact component with the same props and handle as the React component.
+
+## Angular
+
+`docsterm/angular` exports the standalone `DocsTerminalComponent` with inputs for the options, outputs for the notifications, and the handle as public methods.
 
 ## The `<docs-terminal>` element
 

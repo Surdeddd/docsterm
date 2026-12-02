@@ -11,6 +11,11 @@ English version: [embedding.md](./embedding.md)
 - [React](#react)
 - [Next.js App Router](#nextjs-app-router)
 - [Docusaurus](#docusaurus)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [Элемент `<docs-terminal>`](#элемент-docs-terminal)
 - [Vue и VitePress](#vue-и-vitepress)
 - [Astro и Starlight](#astro-и-starlight)
@@ -170,6 +175,26 @@ Project initialized.`}</code></pre>
 - Эффект подключает кнопки, когда терминал готов, и возвращает функцию очистки: при уходе со страницы кнопки исчезают, а следующая страница подключает свои.
 - Обычные блоки кода в тройных обратных кавычках тоже получат кнопки с `selector: 'pre.prism-code code'`: их строки `.token-line` читаются по одной, а приглашения `$` выделяют команды. Этот селектор находит все блоки кода, а блок без приглашений выполняется целиком, так что на страницах с несколькими языками оставайтесь на `data-docsterm-run`.
 - Виджет берёт для AI заголовок, описание и подзаголовки страницы. Передайте `pageContext`, если они не описывают содержимое.
+
+## Vue
+
+`docsterm/vue` экспортирует компонент для Vue 3: опции как пропсы, события `ready`, `error` и `event` и хэндл через template ref.
+
+## Svelte
+
+`docsterm/svelte` экспортирует action `docsTerminal` и компонент `DocsTerminal.svelte` поверх него.
+
+## Solid
+
+`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+
+## Preact
+
+`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+
+## Angular
+
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent`: входы для опций, выходы для уведомлений и хэндл в виде публичных методов.
 
 ## Элемент `<docs-terminal>`
 

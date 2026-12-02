@@ -12,6 +12,11 @@ English version: [reference.md](./reference.md) · Назад к [README](../REA
 - [Управляющий API](#управляющий-api)
 - [Кнопки запуска](#кнопки-запуска)
 - [React](#react)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [Элемент `<docs-terminal>`](#элемент-docs-terminal)
 - [Опции виджета](#опции-виджета)
 - [Свой бэкенд](#свой-бэкенд)
@@ -621,6 +626,26 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 - У ref-хэндла есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — `div`-контейнер). Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его, как у `DocsTerminal` и элемента; после размонтирования `run()` отклоняется с `AbortError`.
 - Последовательность StrictMode «смонтировать, размонтировать, смонтировать» оставляет ровно один рабочий терминал.
 - Модуль начинается с `'use client'`. В Next.js App Router создавайте бэкенд в клиентском компоненте; см. [рецепт](./embedding.ru.md#nextjs-app-router).
+
+## Vue
+
+`docsterm/vue` экспортирует компонент для Vue 3: опции как пропсы, события `ready`, `error` и `event` и хэндл через template ref.
+
+## Svelte
+
+`docsterm/svelte` экспортирует action `docsTerminal` и компонент `DocsTerminal.svelte` поверх него.
+
+## Solid
+
+`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+
+## Preact
+
+`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+
+## Angular
+
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent`: входы для опций, выходы для уведомлений и хэндл в виде публичных методов.
 
 ## Элемент `<docs-terminal>`
 
