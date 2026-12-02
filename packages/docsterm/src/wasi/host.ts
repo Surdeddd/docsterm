@@ -63,8 +63,6 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   let stdinOffset = 0
   let emitted = 0
   let truncated = false
-  let lastFd = 0
-  let lineOpen = false
   let exited = false
 
   const check = () => {
@@ -79,9 +77,9 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   const bytes = () => new Uint8Array(buffer())
   const isStdio = (fd: number) => fd === 0 || fd === 1 || fd === 2
 
-  const emit = (fd: number, text: string) => {
+  const emit = (text: string) => {
     if (text === '' || truncated) return
-    let chunk = lineOpen && lastFd !== fd ? `\n${text}` : text
+    let chunk = text
     if (emitted + chunk.length > limit) {
       chunk = chunk.slice(0, Math.max(0, limit - emitted))
       if (/[\ud800-\udbff]$/.test(chunk)) chunk = chunk.slice(0, -1)
@@ -89,8 +87,6 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     }
     if (chunk !== '') {
       emitted += chunk.length
-      lastFd = fd
-      lineOpen = !chunk.endsWith('\n')
       options.write(chunk)
     }
     if (truncated && options.truncated) options.truncated()
@@ -166,7 +162,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
         if (!truncated) text += decoder.decode(memoryBytes.subarray(base, base + length), { stream: true })
         written += length
       }
-      emit(fd, text)
+      emit(text)
       data.setUint32(writtenPtr, written, true)
       return SUCCESS
     },
@@ -354,8 +350,8 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
 
   const finish = (thrown: unknown, failed: boolean): WasiExit => {
     if (!truncated) {
-      emit(1, stdoutDecoder.decode())
-      emit(2, stderrDecoder.decode())
+      emit(stdoutDecoder.decode())
+      emit(stderrDecoder.decode())
     }
     if (exited) return { code: exitSignal.code }
     if (!failed) return { code: 0 }

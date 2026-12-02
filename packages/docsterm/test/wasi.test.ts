@@ -646,7 +646,7 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
   it('keeps stdout and stderr in the order they were written', async () => {
     const backend = await load('interleave')
     await expect(backend.run('interleave')).resolves.toEqual({
-      output: 'step 1\nwarning: low disk\nstep 2\nprogress 50%\nerror: crashed',
+      output: 'step 1\nwarning: low disk\nstep 2\nprogress 50%error: crashed',
       exitCode: 1,
     })
   })
@@ -655,7 +655,7 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
     const backend = await load('interleave')
     const { chunks, context } = runContext()
     await expect(backend.run('interleave', context)).resolves.toEqual({ output: '', exitCode: 1 })
-    expect(chunks.join('')).toBe('step 1\nwarning: low disk\nstep 2\nprogress 50%\nerror: crashed\n')
+    expect(chunks.join('')).toBe('step 1\nwarning: low disk\nstep 2\nprogress 50%error: crashed\n')
   })
 
   it('hands the configured environment to the program', async () => {
