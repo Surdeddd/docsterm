@@ -982,7 +982,10 @@ describe('pyodide backend REPL', () => {
       text: "(True, 'SystemExit', 3)\n",
       exitCode: 0,
     })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(await capture(backend, "del t\nimport gc\ngc.collect()\nprint('collected')")).toEqual({
+      text: 'collected\n',
+      exitCode: 0,
+    })
     expect([host.writes.slice(seen), probe.errors, probe.unhandled]).toEqual([[], [], []])
   }, RUN_TIMEOUT)
 
@@ -1287,7 +1290,8 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
       'bg = asyncio.ensure_future(spin())',
     ].join('\n')
     expect(await capture(backend, spinner)).toEqual({ text: '', exitCode: 0 })
-    expect(await abortEach('await asyncio.sleep(5)', [400])).toEqual([{ text: '', exitCode: 130 }])
+    const awaiting = "asyncio.get_running_loop().call_soon(print, 'waiting')\nawait asyncio.sleep(5)"
+    expect(await abortWhen(backend, awaiting, 'waiting')).toEqual({ text: 'waiting\n', exitCode: 130 })
     expect(await capture(backend, 'before = spins\nawait asyncio.sleep(0.3)\nbg.done(), spins > before')).toEqual({
       text: '(False, True)\n',
       exitCode: 0,
