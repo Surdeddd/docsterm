@@ -1,0 +1,43 @@
+.vue-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: clamp(2rem, 6vw, 4rem) var(--gutter);
+}
+
+.vue-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(2.2rem, 6vw, 4rem);
+  line-height: 1;
+}
+
+.vue-controls {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.vue-stats {
+  display: flex;
+  gap: 0.4rem 1.2rem;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.vue-page .terminal-frame {
+  margin: 0;
+}
+
+.vue-placeholder {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 0.8rem;
+}
