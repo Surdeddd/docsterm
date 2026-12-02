@@ -36,6 +36,50 @@ export interface PagerLayout {
 
 const isControl = (codePoint: number): boolean => codePoint < 0x20 || (codePoint >= 0x7f && codePoint < 0xa0)
 
+const SGR_OFF: Readonly<Record<string, readonly string[]>> = {
+  '22': ['1', '2'],
+  '23': ['3'],
+  '24': ['4'],
+  '25': ['5'],
+  '27': ['7'],
+  '28': ['8'],
+  '29': ['9'],
+  '39': ['38'],
+  '49': ['48'],
+  '55': ['53'],
+  '59': ['58'],
+}
+const SGR_SLOTS: Readonly<Record<string, string>> = { '21': '4', '6': '5' }
+const COLOR_LENGTHS: Readonly<Record<string, number>> = { '5': 2, '2': 4 }
+
+const colorSlot = (code: number): string | null => {
+  if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) return '38'
+  if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) return '48'
+  return null
+}
+
+const applySgr = (state: Map<string, string>, token: string): void => {
+  const params = token.slice(2, -1).split(';')
+  for (let index = 0; index < params.length; index += 1) {
+    const param = params[index] || '0'
+    const code = param.split(':')[0] as string
+    if (Number(code) === 0) {
+      state.clear()
+    } else if ((code === '38' || code === '48' || code === '58') && !param.includes(':')) {
+      const length = COLOR_LENGTHS[params[index + 1] ?? ''] ?? 0
+      state.set(code, params.slice(index, index + 1 + length).join(';'))
+      index += length
+    } else if (Object.hasOwn(SGR_OFF, code)) {
+      for (const slot of SGR_OFF[code] as readonly string[]) state.delete(slot)
+    } else {
+      state.set(colorSlot(Number(code)) ?? SGR_SLOTS[code] ?? code, param)
+    }
+  }
+}
+
+const sgrText = (state: ReadonlyMap<string, string>): string =>
+  state.size === 0 ? '' : `\x1b[${[...state.values()].join(';')}m`
+
 export function wrapRows(text: string, columns: number): PagerLayout {
   const width = Math.max(columns, 1)
   const logical = text.replace(/\n$/, '').split('\n')
@@ -44,21 +88,21 @@ export function wrapRows(text: string, columns: number): PagerLayout {
   logical.forEach((line, source) => {
     let row = ''
     let column = 0
-    let style = ''
+    const style = new Map<string, string>()
     const close = (): void => {
-      rows.push(style ? `${row}${RESET}` : row)
+      rows.push(style.size > 0 ? `${row}${RESET}` : row)
       sources.push(source)
     }
     const wrap = (): void => {
       close()
-      row = style
+      row = sgrText(style)
       column = 0
     }
     for (const [token] of line.matchAll(TOKEN)) {
       if (token.startsWith('\x1b')) {
         if (token.startsWith('\x1b[') && token.endsWith('m')) {
           row += token
-          style = /^\x1b\[[0;]*m$/.test(token) ? '' : `${style}${token}`
+          applySgr(style, token)
         }
         continue
       }
