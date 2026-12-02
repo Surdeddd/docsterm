@@ -823,6 +823,50 @@ describe('createOpenAIProvider errors', () => {
     }
   })
 
+  it('spends at most six requests and 40 seconds of waiting on one suggestion with the default options', async () => {
+    vi.useFakeTimers()
+    try {
+      const sent: Array<[number, boolean]> = []
+      const failing = () => {
+        const response = jsonResponse({ error: { message: 'overloaded' } }, 500)
+        response.headers.set('retry-after', '60')
+        return response
+      }
+      const replies = [
+        failing,
+        failing,
+        () => jsonResponse({ error: { message: 'response_format json_schema is not supported' } }, 400),
+        failing,
+        failing,
+        () => chatResponse('{"command":"orbit deploy","explanation":"ships it"}'),
+      ]
+      const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        sent.push([Date.now(), 'response_format' in body])
+        const reply = replies[sent.length - 1]
+        if (!reply) throw new Error('no reply configured')
+        return reply()
+      }) as typeof fetch
+      const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl })
+      const started = Date.now()
+      const answer = ai.suggestCommand(suggestInput)
+      await vi.advanceTimersByTimeAsync(39_999)
+      expect(sent).toHaveLength(5)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(answer).resolves.toEqual({ command: 'orbit deploy', explanation: 'ships it' })
+      expect(sent.map(([time, format]) => [time - started, format])).toEqual([
+        [0, true],
+        [10_000, true],
+        [20_000, true],
+        [20_000, false],
+        [30_000, false],
+        [40_000, false],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('treats a non-finite or negative maxRetries as no retries and floors a fraction', async () => {
     const counts: Array<[string, number]> = []
     for (const maxRetries of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0, 1.5, 2]) {

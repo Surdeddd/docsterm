@@ -450,7 +450,7 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `lmstudio` | `http://localhost:1234/v1` | `max_tokens` | schema, no key needed |
 | custom `baseURL` | — | `max_tokens` | object |
 
-If a suggestion request gets a 400 or 422 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
+If a suggestion request gets a 400 or 422 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. Both sends get their own retries, so with the default options one suggestion costs at most six requests and four waits of at most 10 s each. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
 
 ### Local models
 
