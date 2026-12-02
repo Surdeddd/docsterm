@@ -166,6 +166,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       dropped: false,
       started: false,
       recoveryStarted: false,
+      abortCode: null,
       held: request.input,
       reason: null,
       timeout: undefined,
@@ -234,12 +235,13 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }, config.cancelGraceMs)
   }
 
-  const onPrompt = () => {
+  const onPrompt = (event) => {
     if (shell === 'prompt-wait') {
       clearTimeout(promptTimer)
       shell = 'prompt'
       startQueued()
     } else if (shell === 'running' && active && (active.started || active.reason)) {
+      active.abortCode = event.status
       shell = 'recovering'
       sandbox.write(recoveryLine(active.seq))
     } else if (shell === 'recovering' && active?.recoveryStarted) {
@@ -261,7 +263,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!active || event.seq !== active.seq || (shell !== 'running' && shell !== 'recovering')) return
     pwd = event.pwd
     enterPromptWait()
-    finish(event.code)
+    finish(active.abortCode ?? event.code)
   }
 
   const holdIdleOutput = (text) => {
@@ -276,7 +278,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (event.kind === 'data') {
         if (shell !== 'running') holdIdleOutput(event.text)
         else if (active?.started) forward(event.text)
-      } else if (event.kind === 'prompt') onPrompt()
+      } else if (event.kind === 'prompt') onPrompt(event)
       else if (event.kind === 'start') onStart(event)
       else onBoundary(event)
     }

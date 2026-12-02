@@ -6,7 +6,8 @@ export const MAX_MARKER_LENGTH = 8192
 const FORBIDDEN_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/
 const BODY = /^X(\d{1,15});(\d{1,3});([\s\S]*)$/
 const START_BODY = /^S(r?)(\d{1,15})$/
-const PROMPT_MARKER = '${__dt_a}${__dt_n}P${__dt_n}${__dt_b}'
+const PROMPT_BODY = /^P(\d{1,3})?$/
+const PROMPT_MARKER = '${__dt_a}${__dt_n}P$?${__dt_n}${__dt_b}'
 
 export const createNonce = () => randomBytes(16).toString('hex')
 
@@ -64,7 +65,8 @@ const partialSuffix = (text, marker) => {
 }
 
 const parseBody = (body) => {
-  if (body === 'P') return { kind: 'prompt' }
+  const prompt = PROMPT_BODY.exec(body)
+  if (prompt) return { kind: 'prompt', status: prompt[1] === undefined ? null : Number(prompt[1]) }
   const started = START_BODY.exec(body)
   if (started) return { kind: 'start', seq: Number(started[2]), recovery: started[1] === 'r' }
   const match = BODY.exec(body)

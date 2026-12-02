@@ -392,7 +392,7 @@ describe('websocket reference server: boundary module', () => {
     expect(script).not.toContain(start)
     expect(script).not.toContain(end)
     expect(script).not.toMatch(/[\u001e\u001f]/)
-    expect(script).toContain("PS1='${__dt_a}${__dt_n}P${__dt_n}${__dt_b}'")
+    expect(script).toContain("PS1='${__dt_a}${__dt_n}P$?${__dt_n}${__dt_b}'")
   })
 
   it('formats notice units per locale and maps run locales to en or ru', () => {
@@ -415,7 +415,7 @@ describe('websocket reference server: boundary module', () => {
 
   it('strips a sentinel split at every position without touching the output around it', () => {
     const { start, end } = boundary.markersFor(nonce)
-    const stream = `out\r\nno newline${start}X7;3;/work/app${end}${start}P${end}after`
+    const stream = `out\r\nno newline${start}X7;3;/work/app${end}${start}P130${end}after`
     for (let cut = 0; cut <= stream.length; cut += 1) {
       const scanner = boundary.createBoundaryScanner(nonce)
       const events = [...scanner.push(stream.slice(0, cut)), ...scanner.push(stream.slice(cut))]
@@ -426,7 +426,7 @@ describe('websocket reference server: boundary module', () => {
       expect(data).toBe('out\r\nno newlineafter')
       expect(events.filter((event) => event.kind !== 'data')).toEqual([
         { kind: 'exit', seq: 7, code: 3, pwd: '/work/app' },
-        { kind: 'prompt' },
+        { kind: 'prompt', status: 130 },
       ])
       expect(scanner.flush()).toBe('')
     }
@@ -826,7 +826,7 @@ describe('websocket reference server: sessions', () => {
     expect(listed).toMatchObject({ code: 0, prompt: 'sandbox:/tmp$ ' })
     expect(listed.output).toContain('PS1=')
     expect(await client.run(3, 'echo "$PS1"; echo visible-after; sleep 0.3; echo end')).toMatchObject({
-      output: '${__dt_a}${__dt_n}P${__dt_n}${__dt_b}\r\nvisible-after\r\nend\r\n',
+      output: '${__dt_a}${__dt_n}P$?${__dt_n}${__dt_b}\r\nvisible-after\r\nend\r\n',
       code: 0,
     })
     const dumped = await client.run(
@@ -1123,6 +1123,32 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await rated.stop()
     }
   })
+})
+
+describe.skipIf(!existsSync('/bin/dash'))('websocket reference server: lines dash aborts', () => {
+  let server: TestServer
+
+  beforeAll(async () => {
+    server = await startServer({
+      LOCAL_SHELL: '/bin/dash',
+      READY_WAIT_MS: '1000',
+      MESSAGE_BURST: '100000',
+      MESSAGES_PER_SECOND: '100000',
+    })
+  })
+
+  afterAll(async () => {
+    await server?.stop()
+  })
+
+  it('reports the status of the aborted line, not of what ran at the prompt after it', async () => {
+    const client = await connectReady(server.url)
+    const run = client.start(1, 'readonly X=1; sleep 0.4; X=2')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    run.stdin('true\r')
+    expect(await run.done).toMatchObject({ code: 2 })
+    expect(await client.run(2, 'echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 20_000)
 })
 
 describe('websocket reference server: slow sandbox start', () => {
