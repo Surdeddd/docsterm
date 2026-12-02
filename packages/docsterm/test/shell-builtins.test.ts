@@ -2226,6 +2226,21 @@ describe('review round 2', () => {
   })
 })
 
+describe('review round 3', () => {
+  const inRemoved = async (line: string): Promise<unknown> => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    await shell.run('mkdir d; cd d; rm -r ../d')
+    return shell.run(line)
+  }
+
+  it('touch ./ and touch .// do nothing in a removed working directory [R2-c]', async () => {
+    expect(await inRemoved('touch ./ .// ./.; echo $?; ls /project')).toEqual({
+      output: '0\naccess.log  nums.txt  README.md  regions.csv  src',
+      exitCode: 0,
+    })
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({
