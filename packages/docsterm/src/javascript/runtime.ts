@@ -40,6 +40,7 @@ export interface WorkerEventLike {
   reason?: unknown
   preventDefault?: () => void
   stopImmediatePropagation?: () => void
+  isTrusted?: boolean
 }
 
 type Callable = (...args: unknown[]) => unknown
@@ -107,8 +108,8 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   }
 
   const post = (message: WorkerMessage): void => {
-    message.token = token
     try {
+      ObjectDefineProperty(message, 'token', { value: token, writable: true, enumerable: true, configurable: true })
       ReflectApply(send, scope, [message])
     } catch {
       return
@@ -535,6 +536,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     })
 
   scope.addEventListener('message', (event) => {
+    if (!event || event.isTrusted !== true) return
     try {
       ReflectApply(stopImmediate as () => void, event, [])
     } catch {

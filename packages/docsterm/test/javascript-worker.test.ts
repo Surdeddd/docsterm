@@ -33,7 +33,10 @@ const BROWSER_WORKER_GLOBALS = `(() => {
   globalThis.dispatchEvent = (event) => !dispatch(event.type, event)
   const cancellable = (fields) =>
     assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, fields)
-  parentPort.on('message', (data) => dispatch('message', assign(new Event('message'), { data })))
+  const defineProperty = Object.defineProperty
+  const NativeEvent = Event
+  const trusted = { value: true }
+  parentPort.on('message', (data) => dispatch('message', defineProperty(assign(new NativeEvent('message'), { data }), 'isTrusted', trusted)))
   process.on('uncaughtException', (error) => {
     if (!dispatch('error', cancellable({ error, message: 'Uncaught ' + String(error) }))) {
       parentPort.postMessage({ escapedError: 'Uncaught ' + String(error) })
@@ -1453,6 +1456,28 @@ describe('page integration', () => {
     ]
     expect(await backend.run(forge.join('; '))).toEqual({ output: "'real'", exitCode: 0 })
     expect(await backend.run('2 + 2')).toEqual({ output: '4', exitCode: 0 })
+    expect(host).toEqual([])
+    expect(workers).toHaveLength(1)
+  })
+
+  it('REPL code can neither read the token nor drive the runtime with synthetic message events [R-3]', async () => {
+    const { backend, workers, host } = await start()
+    const steal =
+      "var stolen = 'none'; Object.defineProperty(Object.prototype, 'token', { set(v) { stolen = v }, configurable: true }); console.log('x'); delete Object.prototype.token; stolen"
+    expect(await backend.run(steal)).toEqual({ output: "x\n'none'", exitCode: 0 })
+    const forgedRun = "{ type: 'run', id: 3, code: \"'FORGED'\", declarations: '', columns: 80 }"
+    expect(await backend.run(`dispatchEvent(new MessageEvent('message', { data: ${forgedRun} })); 'sent'`)).toEqual({
+      output: "'sent'",
+      exitCode: 0,
+    })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    const forgedCancel = "dispatchEvent(new MessageEvent('message', { data: { type: 'cancel', id: 4 } }))"
+    const forgedInit = "dispatchEvent(new MessageEvent('message', { data: { type: 'init', globals: {}, baseURL: null, token: 'other' } }))"
+    expect(await backend.run(`${forgedCancel}; ${forgedInit}; await new Promise((r) => setTimeout(r, 50)); 'kept running'`)).toEqual({
+      output: "'kept running'",
+      exitCode: 0,
+    })
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
     expect(host).toEqual([])
     expect(workers).toHaveLength(1)
   })
