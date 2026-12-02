@@ -1184,6 +1184,24 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
 
+  it('lets a CancelledError handler of an awaiting command await its cleanup after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      'try:',
+      '    await asyncio.sleep(30)',
+      'except asyncio.CancelledError:',
+      "    print('cancel handler')",
+      '    await asyncio.sleep(0.3)',
+      '    total = sum(i for i in range(300000))',
+      "    print('cleanup done')",
+      '    raise',
+    ].join('\n')
+    expect(await abortEach(code, [100])).toEqual([{ text: '', exitCode: 130 }])
+    expect(host.writes.slice(seen)).toEqual(['cancel handler\n', 'cleanup done\n'])
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
   it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
     const seen = host.writes.length
     expect(await abortEach(AWAITING_HANDLER, [300])).toEqual([{ text: '', exitCode: 0 }])

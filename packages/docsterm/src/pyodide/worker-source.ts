@@ -656,7 +656,7 @@ const interrupt = (id) => {
     cancelled = true
     notifyInterrupt()
     if (delivered === id) return
-    if (buffer) buffer[0] = 0
+    if (buffer) buffer.set([0, 1])
     driver.cancel()
   } else if (queued.has(id)) {
     interrupted.add(id)
