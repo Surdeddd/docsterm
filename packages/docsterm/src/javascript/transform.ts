@@ -213,6 +213,15 @@ function rewrite(program: Program, source: string): TransformResult {
         if (head) {
           for (const declarator of declaration.declarations) collectNames(declarator.id, names)
           edits.push({ start: declaration.start, end: declaration.start + 3, text: '' })
+          const initialized = declaration.declarations[0]
+          if (parent.type === 'ForInStatement' && initialized?.init) {
+            const right = parent.right as AnyNode
+            const name = source.slice(initialized.id.start, initialized.id.end)
+            const init = source.slice(initialized.init.start, initialized.init.end)
+            edits.push({ start: initialized.id.end, end: initialized.init.end, text: '' })
+            edits.push({ start: right.start, end: right.start, text: `(${name} = ${init}, ` })
+            edits.push({ start: right.end, end: right.end, text: ')' })
+          }
         } else {
           declarationEdits(declaration, source, edits, names)
         }

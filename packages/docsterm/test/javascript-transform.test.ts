@@ -292,6 +292,15 @@ describe('transformed code', () => {
     expect(await run('m + n')).toBe(3)
   })
 
+  it('Annex B for-in initializer keeps working [JS-17]', async () => {
+    const run = await repl()
+    expect(await run('for (var fi = 0 in {a: 1}) {}; fi')).toBe('a')
+    expect(await run('for (var empty = 0 in {}) {}; empty')).toBe(0)
+    expect(await run('for (var named = function () {} in {}) {}; named.name')).toBe('named')
+    expect(await run('await null; for (var later = 1 in {}) {}; later')).toBe(1)
+    expect(await transformSource('for (var fi = 0 in o) {}')).toMatchObject({ code: 'for ( fi in (fi = 0, o)) {}' })
+  })
+
   it('keeps loop-scoped and nested declarations local [js-15]', async () => {
     const run = await repl()
     const loop = ['const fns = []', 'for (let i = 0; i < 3; i++) {', '  fns.push(() => i)', '}', 'fns.map((f) => f())']
