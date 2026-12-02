@@ -1573,17 +1573,20 @@ describe('page integration', () => {
     expect(workers).toHaveLength(1)
   })
 
-  it('names untrusted message events as the cause when a shim delivers plain objects to WORKER_SOURCE [N-4]', async () => {
+  it.each([
+    ['plain objects', "dispatch('message', { data })"],
+    ['events with isTrusted on the prototype [N-C]', "dispatch('message', new (class extends MessageEvent { get isTrusted() { return true } })('message', { data }))"],
+  ])('names what is missing when a shim delivers %s to WORKER_SOURCE [N-4]', async (_shape, delivery) => {
     const trustedDispatch =
       "parentPort.on('message', (data) => dispatch('message', defineProperty(new MessageEvent('message', { data }), 'isTrusted', trusted)))"
     expect(BROWSER_WORKER_GLOBALS.includes(trustedDispatch)).toBe(true)
-    const plainEvents = BROWSER_WORKER_GLOBALS.replace(trustedDispatch, "parentPort.on('message', (data) => dispatch('message', { data }))")
+    const shim = BROWSER_WORKER_GLOBALS.replace(trustedDispatch, `parentPort.on('message', (data) => ${delivery})`)
     const reason = {
-      en: 'the JavaScript worker ignored its start message because the event was not trusted: run WORKER_SOURCE in a real Worker, or make the shim deliver message events whose isTrusted is true',
-      ru: 'JavaScript-воркер не принял стартовое сообщение, потому что событие не доверенное: запусти WORKER_SOURCE в настоящем Worker или сделай так, чтобы обёртка отправляла события message с isTrusted, равным true',
+      en: 'the JavaScript worker ignored its start message because the event was not trusted: run WORKER_SOURCE in a real Worker, or make the shim give each message event an own isTrusted property set to true',
+      ru: 'JavaScript-воркер не принял стартовое сообщение, потому что событие не доверенное: запусти WORKER_SOURCE в настоящем Worker или сделай так, чтобы обёртка давала каждому событию message собственное свойство isTrusted, равное true',
     }
     for (const initTimeoutMs of [10_000, 0]) {
-      const { backend } = create({ source: `${plainEvents}\n${WORKER_SOURCE}`, initTimeoutMs })
+      const { backend } = create({ source: `${shim}\n${WORKER_SOURCE}`, initTimeoutMs })
       await expect(backend.init({ write: () => {} })).rejects.toThrow(new Error(reason.en))
       expect(await backend.run('1 + 1', session().context)).toEqual({ output: reason.en, exitCode: 1 })
       expect(await backend.run('1 + 1', { ...session().context, locale: 'ru' })).toEqual({ output: reason.ru, exitCode: 1 })
