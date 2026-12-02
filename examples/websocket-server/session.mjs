@@ -23,6 +23,7 @@ const EXIT_UNAVAILABLE = 125
 const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
 const SIGNAL_KEY = /[\u0003\u001a\u001c]/
+const ID_FIELD = /"id"\s*:\s*(\d{1,15})/
 const HOLD_MS = 150
 const RELEASE_RETRY_MS = 1000
 const INIT_FALLBACK_MS = 3000
@@ -36,6 +37,11 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const isId = (value) => Number.isSafeInteger(value) && value >= 0
 const isDimension = (value) => Number.isInteger(value) && value >= 1 && value <= SIZE_LIMIT
+
+const idOf = (text) => {
+  const match = ID_FIELD.exec(text)
+  return match ? Number(match[1]) : null
+}
 
 const encodedLength = (text) => Buffer.byteLength(JSON.stringify(text)) - 2
 
@@ -161,8 +167,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const dropInput = (id) => {
-    if (queued && (id === undefined || queued.id === id)) queued.overflow = true
-    else if (active && (id === undefined || active.id === id)) overflowed(active)
+    if (queued && queued.id === id) queued.overflow = true
+    else if (active && active.id === id) overflowed(active)
   }
 
   const answer = (request, key, params, code) => {
@@ -649,7 +655,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
-      dropInput(undefined)
+      if (!isBinary && data.length <= config.maxMessageBytes) dropInput(idOf(data.toString()))
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {

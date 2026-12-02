@@ -1253,6 +1253,28 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 30_000)
 
+  it('charges a message dropped by the message limit to the command its id names', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(rated.url)
+      const first = client.start(1, "(trap '' INT; stty -echo; echo started; cat)", {}, 20_000)
+      await first.waitFor('started')
+      first.cancel()
+      const second = client.start(2, 'stty -echo; cat', {}, 20_000)
+      for (let index = 0; index < 20; index += 1) first.stdin(`one${index}\r`)
+      const cancelled = await first.done
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      second.stdin('\u0004')
+      const notice = 'docsterm-server: too much input at once; some of it was dropped'
+      expect({ notices: cancelled.output.split(notice).length - 1, second: (await second.done).output }).toEqual({
+        notices: 1,
+        second: '',
+      })
+    } finally {
+      await rated.stop()
+    }
+  }, 30_000)
+
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
     try {
