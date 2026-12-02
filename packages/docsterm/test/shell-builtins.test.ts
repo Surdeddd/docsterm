@@ -1487,6 +1487,11 @@ describe('printf', () => {
     expect(await sb.sh("printf '%%|\\n'")).toEqual(ok('%|\n'))
   })
 
+  it('printf width counts code points like precision [SB-45]', async () => {
+    expect(await sb.sh("printf '%5s|%-4s|%.1s|%3c|\\n' 😀 😀 😀😀 😀")).toEqual(ok('    😀|😀   |😀|  😀|\n'))
+    expect(await sb.sh('uniq -i', { stdin: 'İ\ni̇\nЁлка\nёлка\nABC\nabc\n' })).toEqual(ok('İ\ni̇\nЁлка\nABC\n'))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))

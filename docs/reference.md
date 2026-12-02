@@ -107,7 +107,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - Not supported: subshells `( )`, command groups `{ }`, functions, loops, `if`/`case`, here-documents and here-strings, background jobs `&`, `time`, arithmetic `$(( ))`, process substitution and `$'…'`. Such a line prints `docsterm: unsupported syntax: …`, exits 2 and runs nothing.
 - `IFS` is fixed and the positional parameters are empty.
 - Sorting (`ls`, globs, `sort`) uses ICU collation: punctuation and dotfiles sort before letters.
-- `head -c`, `tail -c` and `printf '\xHH'` work on characters, not bytes.
+- `head -c`, `tail -c`, `printf '\xHH'` and `printf` field widths work on characters, not bytes. `uniq -i` folds the case of every letter that has a one-character lowercase form, where GNU folds only ASCII.
 - `ls missing` exits 1, as on BSD; GNU exits 2.
 - Brace expansion stops at 10 000 words and 256 nesting levels.
 - A `printf` field width or precision above 1 000 000 fails with `Numerical result out of range`. `printf` reads numbers as doubles, while GNU reads long doubles, so the last digits of `%.20f` can differ.

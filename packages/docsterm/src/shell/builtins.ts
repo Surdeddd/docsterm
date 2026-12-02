@@ -907,8 +907,10 @@ const formatFloat = (value: number, conversion: string, precision: number, alter
   return alternate ? text : stripZeros(text)
 }
 
-const pad = (text: string, width: number | undefined, left: boolean): string =>
-  width === undefined ? text : left ? text.padEnd(width) : text.padStart(width)
+const pad = (text: string, width: number | undefined, left: boolean): string => {
+  const fill = ' '.repeat(Math.max((width ?? 0) - [...text].length, 0))
+  return left ? `${text}${fill}` : `${fill}${text}`
+}
 
 const padNumber = (sign: string, prefix: string, body: string, flags: string, width: number | undefined, zeroAllowed: boolean): string => {
   const left = flags.includes('-')
@@ -2110,6 +2112,14 @@ const UNIQ_SPEC: OptionSpec = {
   long: { count: 'c', 'ignore-case': 'i', repeated: 'd', unique: 'u' },
 }
 
+const simpleFold = (line: string): string =>
+  [...line]
+    .map((char) => {
+      const lower = char.toLowerCase()
+      return [...lower].length === 1 ? lower : char
+    })
+    .join('')
+
 const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
   const [inputName = '-', outputName, extra] = options.operands
@@ -2122,7 +2132,7 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     io.err(`uniq: ${inputName}: ${input.error}\n`)
     return io.result()
   }
-  const key = (line: string): string => (has('i') ? line.toLowerCase() : line)
+  const key = (line: string): string => (has('i') ? simpleFold(line) : line)
   const groups: Array<{ line: string; count: number }> = []
   for (const line of lines(input.text)) {
     const last = groups[groups.length - 1]
