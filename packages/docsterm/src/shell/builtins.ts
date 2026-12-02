@@ -1636,7 +1636,8 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       ? false
       : operands.length > 1 || (recursive && (operands.length === 0 || isDirOperand(ctx, operands[0] as string)))
   const invert = has('v')
-  const printing = !has('c') && !has('l') && !has('L') && !has('q')
+  const listing = lastOf(options, ['l', 'L'])
+  const printing = !has('c') && listing === undefined && !has('q')
   const contextual = printing && !has('o') && (context.before > 0 || context.after > 0)
   const selects = (line: string): boolean => {
     matcher.lastIndex = 0
@@ -1703,11 +1704,14 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       printedGroup = true
     }
     if (has('q') && count > 0) return io.result(0)
-    if (has('c')) io.out(`${withNames ? `${target.name}:` : ''}${count}\n`)
-    else if (has('l') && count > 0) io.out(`${target.name}\n`)
-    else if (has('L') && count === 0) io.out(`${target.name}\n`)
-    else io.out(joinLines(output))
-    if (has('L') ? count === 0 : count > 0) succeeded = true
+    if (listing !== undefined) {
+      if ((listing === 'l') === count > 0) io.out(`${target.name}\n`)
+    } else if (has('c')) {
+      io.out(`${withNames ? `${target.name}:` : ''}${count}\n`)
+    } else {
+      io.out(joinLines(output))
+    }
+    if (listing === 'L' ? count === 0 : count > 0) succeeded = true
   }
   return io.result(errored ? 2 : succeeded ? 0 : 1)
 })

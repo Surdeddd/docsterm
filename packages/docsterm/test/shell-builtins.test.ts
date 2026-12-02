@@ -1526,6 +1526,13 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh("grep -E -e '(a)\\1' -e '(b)\\1'", { stdin })).toEqual(ok('aa\nbb\n'))
     expect(await sb.sh("grep -e x -e '\\(a\\)\\1'", { stdin })).toEqual(ok('aa\n'))
   })
+
+  it('-l and -L take precedence over -c [SB-9]', async () => {
+    expect(await sb.sh('grep -l -c 200 access.log regions.csv')).toEqual(ok('access.log\n'))
+    expect(await sb.sh('grep -c -L 200 access.log regions.csv')).toEqual(ok('regions.csv\n'))
+    expect(await sb.sh('grep -L -l 200 access.log regions.csv')).toEqual(ok('access.log\n'))
+  })
+
 })
 
 describe('standard stream paths as operands [SB-6]', () => {
