@@ -402,6 +402,7 @@ interface WalkEntry {
   path: string
   display: string
   depth: number
+  gone?: boolean
 }
 
 const walk = (
@@ -2319,14 +2320,17 @@ const displayBase = (display: string): string => {
 
 const findTest = (ctx: CommandContext, token: string, value: string): FindTest | string => {
   if (token === '-empty') {
-    return (entry) =>
-      ctx.fs.isDir(entry.path)
+    return (entry) => {
+      if (entry.gone) return true
+      return ctx.fs.isDir(entry.path)
         ? (ctx.fs.list(entry.path) ?? []).length === 0
         : !ctx.fs.isDevice(entry.path) && ctx.fs.read(entry.path) === ''
+    }
   }
   if (token === '-type') {
     if (!FIND_TYPES.has(value)) return `find: Unknown argument to -type: ${value}`
     return (entry) => {
+      if (entry.gone) return value === 'd'
       if (value === 'd') return ctx.fs.isDir(entry.path)
       if (value === 'c') return ctx.fs.isDevice(entry.path)
       return value === 'f' && ctx.fs.isFile(entry.path) && !ctx.fs.isDevice(entry.path)
@@ -2454,7 +2458,11 @@ const find: ShellCommand = (ctx) => {
       continue
     }
     const { path } = located
-    if (!ctx.fs.exists(path) && !removedCwd(ctx, root)) {
+    if (removedCwd(ctx, root)) {
+      if (plan.minDepth === 0) evaluate({ path, display: root, depth: 0, gone: true })
+      continue
+    }
+    if (!ctx.fs.exists(path)) {
       io.err(`find: '${root}': ${missingReason(ctx, path)}\n`)
       continue
     }
