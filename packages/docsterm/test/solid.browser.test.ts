@@ -177,6 +177,7 @@ afterEach(async () => {
   root.remove()
   process.off('unhandledRejection', onUnhandled)
   vi.restoreAllMocks()
+  expect(warnings).toEqual([])
 })
 
 describe('DocsTerminal solid component', () => {
@@ -203,6 +204,7 @@ describe('DocsTerminal solid component', () => {
       welcome: 'hello',
       ariaLabel: 'Python terminal',
     })
+    expect(instances[0]?.options.backend).toBe(backend)
     expect(instances[0]?.calls).toEqual([])
     expect(warnings).toEqual([])
   })
@@ -397,6 +399,7 @@ describe('DocsTerminal solid component', () => {
     setReader(undefined)
     flush()
     expect(instances).toHaveLength(1)
+    expect((widget?.calls[2]?.[1] as LiveOptions).ai).toBe(ai)
     expect(widget?.calls).toStrictEqual([
       ['setOptions', { theme: 'dark' }],
       ['setOptions', { locale: 'ru' }],
