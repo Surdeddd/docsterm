@@ -36,6 +36,7 @@ test.describe('vue page', () => {
     await expect(page.locator('#vue-last')).toHaveText(
       /^last notification: event: orbit status · api · exit 0 · \d+ ms$/,
     )
+    await expect(page.locator('#vue-report')).toHaveText('run() resolved: exit 0, "status: RUNNING"')
   })
 
   test('applies a theme changed through the prop without a remount, scrollback included', async ({ page }) => {
@@ -100,5 +101,7 @@ test.describe('vue page', () => {
     await expect(page.locator('#vue-handle')).toHaveText('хэндл: clear, element, focus, insert, run')
     const screen = await waitForPrompt(page, SLOT, SHELL)
     expect(screen.rows.join(' ')).toContain('docsterm готов')
+    await page.locator('#vue-run').click()
+    await expect(page.locator('#vue-report')).toHaveText('run() вернул: код 0, «status: RUNNING»')
   })
 })

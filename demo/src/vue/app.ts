@@ -29,6 +29,7 @@ export const App = defineComponent({
     const shown = ref(true)
     const notifications = ref({ count: 0, last: '' })
     const members = ref('')
+    const report = ref('')
     const terminal = shallowRef<InstanceType<typeof DocsTerminal> | null>(null)
 
     const notify = (text: string) => {
@@ -44,12 +45,20 @@ export const App = defineComponent({
 
     const toggleTerminal = () => {
       shown.value = !shown.value
-      if (!shown.value) members.value = ''
+      if (!shown.value) {
+        members.value = ''
+        report.value = ''
+      }
     }
 
     const runStatus = () => {
       terminal.value?.focus()
-      terminal.value?.run('orbit status').catch(() => undefined)
+      terminal.value?.run('orbit status').then(
+        ({ exitCode, output }) => {
+          report.value = fill(strings.report, { exitCode, line: output.split('\n')[0] ?? '' })
+        },
+        () => undefined,
+      )
     }
 
     return () =>
@@ -81,6 +90,7 @@ export const App = defineComponent({
             { id: 'vue-notifications', 'data-count': notifications.value.count },
             fill(strings.notifications, { count: notifications.value.count }),
           ),
+          report.value ? h('span', { id: 'vue-report' }, report.value) : null,
           members.value ? h('span', { id: 'vue-handle' }, fill(strings.handleMembers, { members: members.value })) : null,
           notifications.value.last
             ? h('span', { id: 'vue-last' }, fill(strings.lastNotification, { text: notifications.value.last }))

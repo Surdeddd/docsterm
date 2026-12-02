@@ -12,6 +12,7 @@ export interface VueStrings {
   mountedState: string
   unmountedState: string
   handleMembers: string
+  report: string
   notifications: string
   lastNotification: string
   notifyReady: string
@@ -33,6 +34,7 @@ const en: VueStrings = {
   mountedState: 'terminal: mounted',
   unmountedState: 'terminal: unmounted',
   handleMembers: 'handle: {members}',
+  report: 'run() resolved: exit {exitCode}, "{line}"',
   notifications: 'notifications: {count}',
   lastNotification: 'last notification: {text}',
   notifyReady: 'ready',
@@ -54,6 +56,7 @@ const ru: VueStrings = {
   mountedState: 'терминал: смонтирован',
   unmountedState: 'терминал: убран',
   handleMembers: 'хэндл: {members}',
+  report: 'run() вернул: код {exitCode}, «{line}»',
   notifications: 'уведомлений: {count}',
   lastNotification: 'последнее уведомление: {text}',
   notifyReady: 'ready',
