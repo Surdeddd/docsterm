@@ -19,6 +19,7 @@ const ran = {
   sameTerminal: true,
   keptScrollback: true,
   attributedLabels: { first: 'attr one', terminal: 'Terminal', second: 'attr two', third: null, terminalAfter: 'Terminal' },
+  boundLabels: { host: null, terminal: 'bound label' },
   terminalsAfterDestroy: 0,
 }
 

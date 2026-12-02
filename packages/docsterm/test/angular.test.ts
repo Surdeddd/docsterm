@@ -471,6 +471,7 @@ describe('DocsTerminalComponent handle', () => {
       Omit<TerminalHandle, 'element'>
     >()
     expectTypeOf<DocsTerminalComponent['element']>().toEqualTypeOf<TerminalHandle['element']>()
+    expectTypeOf<'ariaLabelAttribute'>().not.toExtend<keyof DocsTerminalComponent>()
   })
 
   it('is reachable through a template reference variable', async () => {

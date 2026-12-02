@@ -46,6 +46,12 @@ async function exercise(code) {
   await sleep(50)
   attributedLabels.third = attributed.getAttribute('aria-label')
   attributedLabels.terminalAfter = terminalLabel()
+  const bound = document.querySelector('#bound')
+  await until(() => bound.querySelector('.xterm'), 'the third terminal')
+  const boundLabels = {
+    host: bound.getAttribute('aria-label'),
+    terminal: bound.querySelector('[role="region"]')?.getAttribute('aria-label') ?? null,
+  }
   const result = {
     partialDeclarations: /ɵɵngDeclare/.test(code),
     terminals: host.querySelectorAll('.xterm').length,
@@ -56,6 +62,7 @@ async function exercise(code) {
     sameTerminal,
     keptScrollback,
     attributedLabels,
+    boundLabels,
   }
   destroy()
   await sleep(20)
