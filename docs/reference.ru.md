@@ -629,7 +629,78 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Vue
 
-`docsterm/vue` экспортирует компонент для Vue 3: опции как пропсы, события `ready`, `error` и `event` и хэндл через template ref.
+```vue
+<script setup lang="ts">
+import '@xterm/xterm/css/xterm.css'
+import { useTemplateRef } from 'vue'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal } from 'docsterm/vue'
+import { createShellBackend } from 'docsterm/shell'
+
+defineProps<{ dark: boolean }>()
+
+const backend = createShellBackend({ cwd: '/project' })
+const terminal = useTemplateRef('shell')
+const listFiles = () => void terminal.value?.run('ls -la')
+const track = (event: DocsTerminalEvent) => {
+  if (event.type === 'error') console.warn(event.message)
+}
+</script>
+
+<template>
+  <button type="button" @click="listFiles">list files</button>
+  <DocsTerminal
+    ref="shell"
+    :backend="backend"
+    :theme="dark ? 'dark' : 'light'"
+    aria-label="Project shell"
+    style="height: 320px"
+    @event="track"
+  />
+</template>
+```
+
+```sh
+npm install docsterm @xterm/xterm vue
+```
+
+`DocsTerminal` — компонент для Vue 3, написанный через `defineComponent` и render-функцию, а не однофайловый компонент, так что вашей сборке ничего дополнительного не нужно. `vue` — необязательная peer-зависимость, `^3.5.2`.
+
+| Проп | Тип | Изменение |
+| --- | --- | --- |
+| `backend` | `Backend` | Другой объект перемонтирует терминал и стирает сеанс; `undefined` убирает его, пока бэкенд не вернётся |
+| `ai` | `AIProvider` | Применяется на лету |
+| `locale` | `'en'` или `'ru'` | Применяется на лету |
+| `theme` | `'light'`, `'dark'`, `'auto'` или `TerminalTheme` | Применяется на лету; сравнивается по значению |
+| `font-family`, `font-size` | строка, число | Применяются на лету |
+| `page-context` | `Partial<PageContext>` | Применяется на лету; сравнивается по значению |
+| `aria-label` | строка | Применяется на лету. Проп называется `ariaLabel`; атрибут `aria-label` — тот же проп |
+| `screen-reader-mode` | логический | Применяется на лету |
+| `welcome` | строка | Читается только при монтировании |
+
+| Уведомление | Данные | Когда |
+| --- | --- | --- |
+| `@ready` | виджет `DocsTerminal` | Показано первое приглашение |
+| `@error` | причина (`unknown`) | Монтирование не удалось. Без слушателя в лог ничего не пишется; причину печатает сам терминал |
+| `@event` | [`DocsTerminalEvent`](#управляющий-api) | Каждое событие. `@event` и `onEvent` во Vue — один и тот же слушатель, он вызывается один раз на событие |
+
+| Член хэндла | Что делает |
+| --- | --- |
+| `run(text)` | Выполняет `text`, как будто его набрали и нажали Enter; завершается `RunReport` |
+| `insert(text)` | Набирает `text` у курсора без Enter |
+| `focus()` | Фокусирует терминал |
+| `clear()` | Очищает экран |
+| `element` | Собственный элемент терминала, а без него — `div`-хост; `null` после размонтирования (только чтение) |
+
+- Пропсы — это [опции виджета](#опции-виджета), кроме `onEvent`: он стал уведомлением `event`. Проп, который убрали или задали как `undefined`, уходит в терминал как `undefined`, и значение возвращается к умолчанию.
+- Типы: `DocsTerminalProps` перечисляет пропсы, `DocsTerminalHandle` — хэндл; `InstanceType<typeof DocsTerminal>` — это ровно хэндл (плюс собственные `$props` и подобное из Vue), так что `useTemplateRef` и `ref<InstanceType<typeof DocsTerminal>>()` типизированы. `vue-tsc` проверяет в шаблоне каждый проп и данные каждого уведомления.
+- Новый объект `backend` перемонтирует терминал и стирает сеанс, поэтому создавайте его один раз: `const` в `<script setup>` или уровень модуля. Бэкенд, созданный прямо в шаблоне, перемонтируется при каждой перерисовке. Ошибка, брошенная из `dispose()` бэкенда, пишется в `console.error` и никогда не размонтирует вашу страницу.
+- `backend`, `ai`, `theme` и `pageContext` доходят до терминала «сырыми» (через `toRaw`), даже если вы передали прокси из `ref()` или `reactive()`. `reactive`-объекты `theme` и `pageContext`, изменённые на месте, замечаются. Свою ссылку на бэкенд держите в `shallowRef` или помечайте `markRaw`: глубокий `ref` отдаёт вашему коду прокси, и бэкенд с `#private`-состоянием бросает `TypeError`, если вызвать его через прокси.
+- `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` и нативные слушатели достаются `div`-хосту. `aria-label` подписывает вместо этого сам терминал; если записаны и `aria-label`, и `ariaLabel`, побеждает последний.
+- Хэндл берётся из template ref. Вызовы до появления терминала, например из `onMounted` соседнего компонента или пока `backend` равен `undefined`, ждут его и выполняются по порядку, как у `DocsTerminal` и элемента; после размонтирования `run()` отклоняется с `AbortError`.
+- Терминал монтируется в `onMounted` и освобождается в `onBeforeUnmount`. Внутри `<KeepAlive>` деактивированный терминал остаётся смонтированным с историей экрана и сеансом, а Vue очищает template ref родителя, пока он скрыт. С асинхронным родителем в `<Suspense>` он монтируется, когда Suspense разрешится.
+- Серверный рендеринг даёт пустой `div`-хост с его атрибутами; ни DOM, ни бэкенд не затрагиваются, а терминал монтируется после гидратации без предупреждения о гидратации. `import 'docsterm/vue'` в Node не имеет побочных эффектов.
+- VitePress и Nuxt не требуют `<ClientOnly>`: см. [рецепты](./embedding.ru.md#vue-и-vitepress).
 
 ## Svelte
 
