@@ -19,6 +19,7 @@ import {
   prepackProblems,
   typeCheckSource,
   usageFiles,
+  usageImports,
   usageSummary,
 } from './pack-probe.mjs'
 
@@ -239,6 +240,36 @@ test('pack-probe: the usage files are the .ts files of the usage folder in name 
   mkdirSync(join(dir, 'nested.ts'))
   assert.deepEqual(usageFiles(dir), ['shims.d.ts', 'svelte.ts', 'vue.ts'])
   assert.deepEqual(usageFiles(join(dir, 'missing')), [])
+})
+
+test('pack-probe: the names a usage file imports from an entry are the value names, not the types', () => {
+  const source = [
+    "import { createShellBackend } from 'docsterm/shell'",
+    "import { DocsTerminal, docsTerminal, type DocsTerminalHandle, type Props as P } from 'docsterm/svelte'",
+    "import type { Backend, RunReport } from 'docsterm'",
+    "import { DocsTerminal as Widget, type DocsTerminalEvent } from 'docsterm'",
+    'import {',
+    '  type A,',
+    '  alpha,',
+    '  beta as gamma,',
+    "} from 'docsterm/vue'",
+    "import { useState } from 'react'",
+    "import Default from 'docsterm/solid'",
+    "import * as everything from 'docsterm/preact'",
+    "import 'docsterm/element'",
+  ].join('\n')
+  assert.deepEqual(usageImports(source), [
+    { specifier: 'docsterm/shell', names: ['createShellBackend'] },
+    { specifier: 'docsterm/svelte', names: ['DocsTerminal', 'docsTerminal'] },
+    { specifier: 'docsterm', names: ['DocsTerminal'] },
+    { specifier: 'docsterm/vue', names: ['alpha', 'beta'] },
+  ])
+  assert.deepEqual(usageImports(''), [])
+})
+
+test('pack-probe: a usage file that imports only types asks nothing of the shipped module', () => {
+  assert.deepEqual(usageImports("import { type A, type B } from 'docsterm/svelte'"), [])
+  assert.deepEqual(usageImports("import type { A } from 'docsterm/svelte'"), [])
 })
 
 const isAlive = (pid) => {
