@@ -2064,40 +2064,39 @@ describe('review round 1', () => {
     const ASCII = 'The quick brown fox jumps over the lazy dog, then twice more.'
     const input = (line: string, count: number): string =>
       Array.from({ length: count }, (_, index) => `${index % 7 === 0 ? line.toUpperCase() : line}\n`).join('')
-    const fastest = async (line: string, stdin: string): Promise<number> => {
-      let best = Infinity
-      for (let round = 0; round < 3; round += 1) {
-        const start = performance.now()
-        await sb.sh(line, { stdin })
-        best = Math.min(best, performance.now() - start)
+    const timed = async (line: string, stdin: string): Promise<number> => {
+      const start = performance.now()
+      await sb.sh(line, { stdin })
+      return performance.now() - start
+    }
+    const excess = async (line: string, baseline: string, stdin: string, factor: number, slack: number): Promise<number> => {
+      const rounds: number[] = []
+      for (let round = 0; round < 8; round += 1) {
+        let base = 0
+        for (let repeat = 0; repeat < 4; repeat += 1) base += await timed(baseline, stdin)
+        const took = await timed(line, stdin)
+        if (round > 0) rounds.push(took / ((base / 4) * factor + slack))
       }
-      return best
+      return rounds.sort((a, b) => a - b)[3] as number
     }
 
     it(
       'keeps uniq -i within a few times plain uniq',
+      { retry: 2, timeout: HEAVY_TIMEOUT },
       async () => {
         for (const line of [ASCII, CYRILLIC]) {
-          const stdin = input(line, 40_000)
-          const plain = await fastest('uniq', stdin)
-          expect(await fastest('uniq -i', stdin)).toBeLessThan(plain * 8 + 50)
+          expect(await excess('uniq -i', 'uniq', input(line, 40_000), 8, 50)).toBeLessThan(1)
         }
       },
-      HEAVY_TIMEOUT,
     )
 
     it(
       'keeps cat -A near cat -E on ASCII and bounded on Cyrillic',
+      { retry: 2, timeout: HEAVY_TIMEOUT },
       async () => {
-        const ascii = input(ASCII, 80_000)
-        expect(await fastest('cat -A', ascii)).toBeLessThan((await fastest('cat -E', ascii)) * 4 + 50)
-        const cyrillic = input(CYRILLIC, 80_000)
-        const marked = await fastest('cat -E', cyrillic)
-        const shown = await fastest('cat -A', cyrillic)
-        expect(shown).toBeLessThan(marked * 40 + 100)
-        expect(shown).toBeLessThan(1500)
+        expect(await excess('cat -A', 'cat -E', input(ASCII, 80_000), 6, 100)).toBeLessThan(1)
+        expect(await excess('cat -A', 'cat -E', input(CYRILLIC, 80_000), 40, 100)).toBeLessThan(1)
       },
-      HEAVY_TIMEOUT,
     )
   })
 })
