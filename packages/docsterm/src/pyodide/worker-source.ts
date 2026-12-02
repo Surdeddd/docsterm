@@ -26,11 +26,14 @@ import pyodide
 
 _compiler = codeop.CommandCompiler()
 _compiler.compiler.flags |= ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
-_state = {'inputs': 0, 'task': None, 'input_message': '', 'armed': False, 'interrupted': False}
+_state = {'inputs': 0, 'task': None, 'input_message': '', 'pip_ignored': '', 'armed': False, 'interrupted': False}
 _command = contextvars.ContextVar('docsterm_command', default=None)
-_PIP_COMMANDS = ('pip', '%pip', '!pip')
+_PIP_COMMANDS = ('pip', '%pip', '!pip', 'pip3', '!pip3')
+_PIP_ACTIONS = ('install', 'list', 'show', 'uninstall')
 _PIP_QUIET = ('-q', '--quiet')
 _PIP_UPGRADE = ('-U', '--upgrade')
+_PIP_IGNORED = ('--user', '--no-cache-dir', '--disable-pip-version-check')
+_PIP_YES = ('-y', '--yes')
 _USER_FILE = '<python-input-'
 _MACHINERY = tuple(f'{os.path.dirname(module.__file__)}/' for module in (asyncio, pyodide, _pyodide))
 _SLEEP_SLICE = 0.05
@@ -265,11 +268,11 @@ def _pip_words(source):
     if '\n' in text:
         return None
     try:
-        words = shlex.split(text)
+        words = shlex.split(text, comments=True)
     except ValueError:
         return None
-    if len(words) >= 2 and words[0] in _PIP_COMMANDS and words[1] == 'install':
-        return words[2:]
+    if len(words) >= 2 and words[0] in _PIP_COMMANDS and words[1] in _PIP_ACTIONS:
+        return words[1:]
     return None
 
 
@@ -297,6 +300,8 @@ async def _pip_install(words, run_id):
             options['pre'] = True
         elif word in _PIP_UPGRADE:
             continue
+        elif word in _PIP_IGNORED:
+            print(_state['pip_ignored'].replace('{option}', word), file=sys.stderr)
         elif word.startswith('-'):
             print(f'ERROR: no such option: {word}', file=sys.stderr)
             return 2
@@ -316,12 +321,55 @@ async def _pip_install(words, run_id):
     return 0
 
 
+def _pip_list(micropip):
+    table = [('Package', 'Version'), *sorted((name, package.version) for name, package in micropip.list().items())]
+    widths = [max(len(row[column]) for row in table) for column in (0, 1)]
+    table.insert(1, tuple('-' * width for width in widths))
+    for name, version in table:
+        print(f'{name.ljust(widths[0])} {version}')
+    return 0
+
+
+def _pip_show(micropip, names):
+    installed = micropip.list()
+    missing = [name for name in names if name not in installed]
+    if missing:
+        print(f'WARNING: Package(s) not found: {", ".join(missing)}', file=sys.stderr)
+    found = [installed[name] for name in names if name in installed]
+    if found:
+        print('\n---\n'.join(f'Name: {package.name}\nVersion: {package.version}' for package in found))
+    return 0 if found else 1
+
+
+def _pip_uninstall(micropip, words):
+    try:
+        micropip.uninstall([word for word in words if word not in _PIP_YES], verbose=True)
+    except Exception as error:
+        print(f'ERROR: {str(error).strip()}', file=sys.stderr)
+        return 1
+    return 0
+
+
+async def _pip(words, run_id):
+    action, *arguments = words
+    if action == 'install':
+        return await _pip_install(arguments, run_id)
+    micropip = await _micropip(run_id)
+    if micropip is None:
+        return 1
+    if action == 'list':
+        return _pip_list(micropip)
+    if action == 'show':
+        return _pip_show(micropip, arguments)
+    return _pip_uninstall(micropip, arguments)
+
+
 async def _run(source, filename, run_id):
     _command.set(run_id)
     try:
         words = _pip_words(source)
         if words is not None:
-            return await _pip_install(words, run_id)
+            return await _pip(words, run_id)
         with warnings.catch_warnings(action='ignore'):
             loading = load_imports(source, run_id)
         await loading
@@ -346,10 +394,11 @@ async def _run(source, filename, run_id):
         sys.stderr.flush()
 
 
-def start(source, input_message, run_id):
+def start(source, input_message, pip_ignored, run_id):
     filename = f'{_USER_FILE}{_state["inputs"]}>'
     _state['inputs'] += 1
     _state['input_message'] = input_message
+    _state['pip_ignored'] = pip_ignored
     _state['interrupted'] = False
     task = asyncio.ensure_future(_run(source, filename, run_id))
     _state['task'] = task
@@ -543,7 +592,7 @@ const run = async (request) => {
   let exitCode = 1
   let task = null
   try {
-    task = driver.start(request.code, request.inputMessage, request.id)
+    task = driver.start(request.code, request.inputMessage, request.pipIgnored, request.id)
     exitCode = await task
   } catch (error) {
     if (cancelled) exitCode = 130

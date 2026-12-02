@@ -42,6 +42,7 @@ interface RunSlot {
 
 export interface RunRequest {
   inputMessage: string
+  pipIgnored: string
   outputLimit: number
   limitNote: string
 }
@@ -179,7 +180,14 @@ export class WorkerSession {
       }
       signal?.addEventListener('abort', onAbort)
       if (this.buffer) this.buffer[0] = 0
-      this.post({ type: 'run', id, code, inputMessage: request.inputMessage, outputLimit: request.outputLimit })
+      this.post({
+        type: 'run',
+        id,
+        code,
+        inputMessage: request.inputMessage,
+        pipIgnored: request.pipIgnored,
+        outputLimit: request.outputLimit,
+      })
     })
   }
 

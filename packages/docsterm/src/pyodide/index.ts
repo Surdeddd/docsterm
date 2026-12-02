@@ -169,8 +169,13 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
     crashes = 0
     if (!current || born !== generation || context?.signal.aborted) return { output: '', exitCode: 130 }
     lastLocale = localeOf(context)
-    const limitNote = formatMessage(messages.wasiOutputLimit, { limit: outputLimit })
-    return current.run(command, { inputMessage: messages.inputUnsupported, outputLimit, limitNote }, context)
+    const request = {
+      inputMessage: messages.inputUnsupported,
+      pipIgnored: messages.pyodidePipIgnored,
+      outputLimit,
+      limitNote: formatMessage(messages.wasiOutputLimit, { limit: outputLimit }),
+    }
+    return current.run(command, request, context)
   }
 
   const judge = async (source: string, born: number): Promise<boolean> => {

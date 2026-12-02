@@ -634,12 +634,51 @@ describe('pyodide backend REPL', () => {
       'async def install(requirements, **options):',
       "    print('install', requirements, sorted(options.items()))",
       'fake.install = install',
+      "fake.list = lambda: {'six': types.SimpleNamespace(name='six', version='1.17.0'), 'attrs': types.SimpleNamespace(name='attrs', version='25.4.0')}",
+      "fake.uninstall = lambda packages, **options: print('uninstall', packages, sorted(options.items()))",
       "sys.modules['micropip'] = fake",
       '',
     ].join('\n')
     expect(await capture(backend, fake)).toEqual({ text: '', exitCode: 0 })
     expect(await capture(backend, 'pip install six')).toEqual({
       text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n",
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip install six  # the six package')).toEqual({
+      text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n",
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip3 install --user --no-cache-dir six', { locale: 'ru' })).toEqual({
+      text: [
+        'pip: --user в браузере ни на что не влияет, пропущен',
+        'pip: --no-cache-dir в браузере ни на что не влияет, пропущен',
+        "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]",
+        '',
+      ].join('\n'),
+      exitCode: 0,
+    })
+    expect(await capture(backend, '!pip3 install --disable-pip-version-check six')).toEqual({
+      text: [
+        'pip: --disable-pip-version-check has no effect in the browser, ignored',
+        "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]",
+        '',
+      ].join('\n'),
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip list')).toEqual({
+      text: 'Package Version\n------- -------\nattrs   25.4.0\nsix     1.17.0\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip show six attrs')).toEqual({
+      text: 'Name: six\nVersion: 1.17.0\n---\nName: attrs\nVersion: 25.4.0\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip show nope')).toEqual({
+      text: 'WARNING: Package(s) not found: nope\n',
+      exitCode: 1,
+    })
+    expect(await capture(backend, 'pip uninstall -y six')).toEqual({
+      text: "uninstall ['six'] [('verbose', True)]\n",
       exitCode: 0,
     })
     expect(await capture(backend, '%pip install -q --pre --no-deps -U a "b>=1"')).toEqual({

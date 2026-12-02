@@ -101,6 +101,7 @@ export interface Messages {
   pyodideRuntimeUnknown: string
   pyodideDescription: string
   pyodideCrashed: string
+  pyodidePipIgnored: string
 }
 
 const en: Messages = {
@@ -212,6 +213,7 @@ const en: Messages = {
   pyodideDescription:
     "{runtime}: CPython compiled to WebAssembly, running in a web worker. Type Python statements; expression results print with repr(). Blocks continue on '... ' lines and end with an empty line. Top-level await works. Imports of Pyodide packages load automatically; pip install <package> (or %pip install) installs pure-Python wheels through micropip. input() and shell commands are not available; files live in an in-memory filesystem.",
   pyodideCrashed: 'Python runtime crashed: {reason}',
+  pyodidePipIgnored: 'pip: {option} has no effect in the browser, ignored',
 }
 
 const ru: Messages = {
@@ -323,6 +325,7 @@ const ru: Messages = {
   pyodideDescription:
     "{runtime}: CPython, скомпилированный в WebAssembly, работает в Web Worker. Вводи инструкции Python; результаты выражений печатаются через repr(). Блоки продолжаются на строках '... ' и заканчиваются пустой строкой. await работает на верхнем уровне. Пакеты Pyodide загружаются автоматически при импорте; pip install <пакет> (или %pip install) ставит wheel-пакеты на чистом Python через micropip. input() и команды оболочки недоступны; файлы хранятся в файловой системе в памяти.",
   pyodideCrashed: 'среда Python аварийно завершилась: {reason}',
+  pyodidePipIgnored: 'pip: {option} в браузере ни на что не влияет, пропущен',
 }
 
 const catalogs: Record<Locale, Messages> = { en, ru }
