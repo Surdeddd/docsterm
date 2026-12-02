@@ -72,6 +72,8 @@ interface PendingRun {
   budget: Budget
   timer: ReturnType<typeof setTimeout> | null
   cancelling: Cancel | null
+  waiting: boolean
+  behind: number
   detach(): void
   settle(result: BackendRunResult): void
 }
@@ -152,7 +154,7 @@ const withoutToken: Reason = (locale) => getMessages(locale).jsWorkerWithoutToke
 
 const untrustedEvents: Reason = (locale) => getMessages(locale).jsWorkerUntrusted
 
-const WORKER_MESSAGE_TYPES: readonly unknown[] = ['ready', 'log', 'result', 'closing']
+const WORKER_MESSAGE_TYPES: readonly unknown[] = ['ready', 'log', 'result', 'closing', 'waiting']
 
 function cloneGlobals(source: Record<string, unknown> | undefined): { globals: Record<string, unknown> } | { failed: Reason } {
   const globals: Record<string, unknown> = {}
@@ -334,6 +336,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       settleStarting()
     } else if (message.type === 'log' && typeof message.text === 'string') {
       routeLog(typeof message.id === 'number' ? message.id : null, message.text)
+    } else if (message.type === 'waiting') {
+      if (active !== null && active.id === message.id) active.waiting = true
     } else if (message.type === 'closing') {
       closed()
     } else if (message.type === 'result' && typeof message.id === 'number') {
@@ -424,17 +428,20 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     run.timer = null
     if (active !== run) return
     active = null
-    const queued = queue.splice(0)
+    const queued = queue.filter((entry) => entry.id <= run.behind)
+    queue.splice(0, queue.length, ...queue.filter((entry) => entry.id > run.behind))
     const notice = restart() ?? restarted
     if (run.cancelling === 'timeout') {
       const locale = localeOf(run.context)
       finish(run, { output: run.logs.concat(timedOutText(locale), notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
       interruptQueued(queued, notice)
+      if (run.context?.signal.aborted === true) announce(notice(localeOf()), pump)
+      else pump()
       return
     }
     finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
     interruptQueued(queued, notice)
-    announce(notice(localeOf()))
+    announce(notice(localeOf()), pump)
   }
 
   const closed = (): void => {
@@ -450,7 +457,13 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   const cancel = (run: PendingRun, reason: Cancel): void => {
     if (run.cancelling !== null) return
     run.cancelling = reason
+    run.behind = counter
     if (run.timer !== null) clearTimeout(run.timer)
+    run.timer = null
+    if (!run.waiting) {
+      giveUp(run)
+      return
+    }
     run.timer = setTimeout(() => giveUp(run), CANCEL_GRACE_MS)
     slot?.worker.postMessage({ type: 'cancel', id: run.id } satisfies HostMessage)
   }
@@ -481,11 +494,13 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     slot.worker.postMessage(message)
   }
 
-  const announce = (text: string): void => {
+  const announce = (text: string, then?: () => void): void => {
     const target = host
     const ticket = lifetime
     setTimeout(() => {
-      if (target !== null && host === target && lifetime === ticket) target.write(`${text}\n`)
+      if (lifetime !== ticket) return
+      if (target !== null && host === target) target.write(`${text}\n`)
+      then?.()
     }, 0)
   }
 
@@ -571,6 +586,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
           budget: { used: 0, full: false },
           timer: null,
           cancelling: null,
+          waiting: false,
+          behind: 0,
           detach: () => {},
           settle: resolve,
         }

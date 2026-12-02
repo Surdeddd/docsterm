@@ -32,6 +32,7 @@ export type WorkerMessage = (
   | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
   | { type: 'closing' }
   | { type: 'untrusted' }
+  | { type: 'waiting'; id: number }
 ) & { token?: string }
 
 export interface WorkerEventLike {
@@ -540,9 +541,13 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         bind(message.consts, true, redeclared)
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
         const completion = ReflectApply(evaluate, scope, [message.code])
-        if (message.async === true && subscribe(completion, unboxed, failed)) return
+        if (message.async === true && subscribe(completion, unboxed, failed)) {
+          post({ type: 'waiting', id })
+          return
+        }
         finished()
         settle(completion)
+        if (!replied) post({ type: 'waiting', id })
       } catch (error) {
         failed(error)
       }
