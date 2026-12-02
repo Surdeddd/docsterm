@@ -294,6 +294,20 @@ describe('<docs-terminal> live options', () => {
     expect(termOf(element).textarea?.getAttribute('aria-label')).toBe('Shell')
   })
 
+  it('screen-reader-mode attribute reaches the terminal, at mount and live', async () => {
+    const element = create({ 'screen-reader-mode': '' })
+    element.backend = backend()
+    host.append(element)
+    await prompt(element)
+    expect(termOf(element).options.screenReaderMode).toBe(true)
+    const setOptions = vi.spyOn(DocsTerminal.prototype, 'setOptions')
+    element.removeAttribute('screen-reader-mode')
+    const off = termOf(element).options.screenReaderMode
+    element.setAttribute('screen-reader-mode', '')
+    expect(setOptions.mock.calls).toEqual([[{ screenReaderMode: false }], [{ screenReaderMode: true }]])
+    expect([off, termOf(element).options.screenReaderMode]).toEqual([false, true])
+  })
+
   it('takes the font family from an attribute, at mount and live', async () => {
     const element = create({ 'font-family': 'Fira Code' })
     element.backend = backend()

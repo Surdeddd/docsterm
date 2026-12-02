@@ -205,6 +205,7 @@ if (element) {
 | `font-size` | Font size in pixels |
 | `font-family` | Font family |
 | `aria-label` | Accessible name of the terminal |
+| `screen-reader-mode` | Boolean: when present, xterm's screen reader mode is on |
 | `welcome` | Welcome line, read at mount |
 
 | Property | Meaning |
@@ -217,7 +218,7 @@ if (element) {
 | `terminal` | The mounted `DocsTerminal`, or `null` (read-only) |
 | `error` | Why no terminal could be created (a load failure below), or `null` (read-only) |
 
-Methods: `run(text)`, `insert(text)`, `clear()` and `focus()`, as on [`DocsTerminal`](./reference.md#control-api). `run()`, `insert()` and `clear()` called before a backend exists wait for it. Options without an attribute, such as `screenReaderMode`, go through `element.terminal.setOptions()` once `docsterm-ready` has fired.
+Methods: `run(text)`, `insert(text)`, `clear()` and `focus()`, as on [`DocsTerminal`](./reference.md#control-api). `run()`, `insert()` and `clear()` called before a backend exists wait for it. Options without an attribute or property go through `element.terminal.setOptions()` once `docsterm-ready` has fired.
 
 Events: `docsterm-event` for every event, plus `docsterm-ready` and `docsterm-error`. They are `CustomEvent`s with the event as `detail`, bubble, and cross shadow roots. `docsterm-error` fires for the `init`, `run` and `ai` phases, so check `detail.phase === 'init'` for start-up failures. A wrong `backend` name or a websocket without `url` is reported as a `docsterm-error` with phase `init`, in the language of the `locale` attribute or else the browser.
 

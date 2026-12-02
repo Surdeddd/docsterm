@@ -205,6 +205,7 @@ if (element) {
 | `font-size` | Размер шрифта в пикселях |
 | `font-family` | Семейство шрифтов |
 | `aria-label` | Доступное имя терминала |
+| `screen-reader-mode` | Логический: если он есть, режим экранного диктора xterm включён |
 | `welcome` | Приветствие, читается при монтировании |
 
 | Свойство | Значение |
@@ -217,7 +218,7 @@ if (element) {
 | `terminal` | Смонтированный `DocsTerminal` или `null` (только чтение) |
 | `error` | Почему терминал создать не удалось (сбой загрузки, см. ниже), или `null` (только чтение) |
 
-Методы: `run(text)`, `insert(text)`, `clear()` и `focus()`, как у [`DocsTerminal`](./reference.ru.md#управляющий-api). `run()`, `insert()` и `clear()`, вызванные до появления бэкенда, ждут его. Опции без атрибута, например `screenReaderMode`, задаются через `element.terminal.setOptions()` после события `docsterm-ready`.
+Методы: `run(text)`, `insert(text)`, `clear()` и `focus()`, как у [`DocsTerminal`](./reference.ru.md#управляющий-api). `run()`, `insert()` и `clear()`, вызванные до появления бэкенда, ждут его. Опции без атрибута и свойства задаются через `element.terminal.setOptions()` после события `docsterm-ready`.
 
 События: `docsterm-event` для каждого события, а также `docsterm-ready` и `docsterm-error`. Это `CustomEvent` с событием в `detail`; они всплывают и проходят сквозь теневые корни. `docsterm-error` приходит для фаз `init`, `run` и `ai`, так что сбои запуска отбирайте по `detail.phase === 'init'`. Неверное имя в `backend` или websocket без `url` приходят как `docsterm-error` с фазой `init` на языке атрибута `locale`, а без него — на языке браузера.
 

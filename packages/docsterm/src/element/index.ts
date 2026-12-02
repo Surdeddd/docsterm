@@ -80,7 +80,17 @@ const MARK = 'docsterm-element'
 
 const NOTICE_CLASS = 'docsterm-error'
 
-const ATTRIBUTES = ['backend', 'url', 'locale', 'theme', 'font-size', 'font-family', 'aria-label', 'welcome']
+const ATTRIBUTES = [
+  'backend',
+  'url',
+  'locale',
+  'theme',
+  'font-size',
+  'font-family',
+  'aria-label',
+  'screen-reader-mode',
+  'welcome',
+]
 
 const PROPERTIES = ['backend', 'ai', 'pageContext', 'onEvent', 'theme'] as const
 
@@ -210,6 +220,7 @@ function createElementClass(): CustomElementConstructor {
       } else if (name === 'font-size') widget?.setOptions({ fontSize: this.#fontSize() })
       else if (name === 'font-family') widget?.setOptions({ fontFamily: this.#fontFamily() })
       else if (name === 'aria-label') widget?.setOptions({ ariaLabel: next ?? undefined })
+      else if (name === 'screen-reader-mode') widget?.setOptions({ screenReaderMode: next !== null })
     }
 
     run(text: string): Promise<RunReport> {
@@ -302,6 +313,7 @@ function createElementClass(): CustomElementConstructor {
         fontSize: this.#fontSize(),
         fontFamily: this.#fontFamily(),
         ariaLabel: this.getAttribute('aria-label') ?? undefined,
+        screenReaderMode: this.hasAttribute('screen-reader-mode'),
         welcome: this.getAttribute('welcome') ?? undefined,
         onEvent: (event) => {
           if (this.#widget === widget) this.#emit(event)
