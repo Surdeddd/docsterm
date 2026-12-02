@@ -714,6 +714,7 @@ The handle, as public methods of the component:
 
 - Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; after the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. A `dispose()` that throws in a backend is logged with `console.error` and never breaks the page.
 - The terminal mounts inside the `<docsterm-terminal>` element, so host attributes (`id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*`) stay where you write them. The element is `display: block` unless your CSS says otherwise. An `aria-label` attribute or `[aria-label]` binding sets `ariaLabel` unless that input is set, and the host element does not keep the attribute (as in the React component); `[attr.aria-label]` is not read.
+- A `theme` or `pageContext` object changed in place is sent when the parent view is next checked: after an event, a signal change or `markForCheck()`, as for any change made in place.
 - The terminal is created, called and disposed outside the Angular zone; the outputs are emitted inside it. The component works with `provideZonelessChangeDetection()` and with zone.js.
 - On the server the component renders the empty host element and touches no DOM; the terminal mounts after the first render in the browser.
 - `import 'docsterm/angular'` in plain Node, without Angular's linker, throws until `@angular/compiler` is loaded: `import '@angular/compiler'` first. A build with the Angular CLI or another bundler that runs the linker needs nothing.
