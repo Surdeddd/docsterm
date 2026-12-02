@@ -21,7 +21,7 @@ export function initScript(nonce) {
     'set -o ignoreeof 2>/dev/null',
     `__dt_a=$(printf '\\036'); __dt_b=$(printf '\\037'); PS1='${PROMPT_MARKER}'`,
     `__dt_s() { printf '%s%sS%s%s%s' "$__dt_a" "$__dt_n" "$1" "$__dt_n" "$__dt_b"; }`,
-    `__dt_end() { trap '' INT QUIT TSTP; __dt_c=$1; stty -echo -isig 2>/dev/null; printf '%s%sX%s;%s;%s%s%s' "$__dt_a" "$__dt_n" "$2" "$__dt_c" "$PWD" "$__dt_n" "$__dt_b"; stty -icanon min 1 time 0 2>/dev/null; while IFS= read -r __dt_l; do case $__dt_l in *"$__dt_n"*) break ;; esac; done; stty icanon isig iexten icrnl opost onlcr 2>/dev/null; trap - INT QUIT TSTP; PS1='${PROMPT_MARKER}'; printf '%s%sP%s%s' "$__dt_a" "$__dt_n" "$__dt_n" "$__dt_b"; }`,
+    `__dt_end() { trap '' INT QUIT TSTP; __dt_c=$1; stty -echo -isig 2>/dev/null; printf '%s%sX%s;%s;%s%s%s' "$__dt_a" "$__dt_n" "$2" "$__dt_c" "$PWD" "$__dt_n" "$__dt_b"; stty -icanon min 0 time 30 2>/dev/null; while IFS= read -r __dt_l; do case $__dt_l in *"$__dt_n"*) break ;; esac; done; stty icanon isig iexten icrnl opost onlcr min 1 time 0 2>/dev/null; trap - INT QUIT TSTP; PS1='${PROMPT_MARKER}'; printf '%s%sP%s%s' "$__dt_a" "$__dt_n" "$__dt_n" "$__dt_b"; }`,
     '__dt_end 0 0',
     '',
   ].join('\n')
@@ -54,7 +54,7 @@ export function runLine({ command, seq, columns, rows }) {
 
 export const recoveryLine = (seq) => `__dt_r=$?; __dt_s r${seq}; __dt_end $__dt_r ${seq}\n`
 
-export const releaseLine = (nonce) => `${nonce}\n`
+export const releaseLine = (nonce) => `: ${nonce}\n`
 
 const partialSuffix = (text, marker) => {
   for (let length = Math.min(text.length, marker.length - 1); length > 0; length -= 1) {

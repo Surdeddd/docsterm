@@ -1056,6 +1056,20 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
+  it('recovers on its own when a program in the shell takes the line that ends the discard', async () => {
+    const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(strict.url)
+      const setup = 'echo keep > notes.txt; stty() { command stty "$@"; case "$*" in *-icanon*) head -n 1 >/dev/null ;; esac; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      expect(await client.run(2, 'echo hi')).toMatchObject({ output: 'hi\r\n', code: 0 })
+      expect(await client.run(3, 'cat notes.txt')).toMatchObject({ output: 'keep\r\n', code: 0 })
+      expect(strict.logs()).not.toContain(' sandbox-restart ')
+    } finally {
+      await strict.stop()
+    }
+  }, 40_000)
+
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
     try {
