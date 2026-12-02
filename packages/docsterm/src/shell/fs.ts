@@ -24,7 +24,6 @@ export class FsError extends Error {
   }
 }
 
-export const DEV_NULL = '/dev/null'
 const DEV = '/dev'
 const DEVICES: readonly string[] = ['null', 'stderr', 'stdin', 'stdout']
 
