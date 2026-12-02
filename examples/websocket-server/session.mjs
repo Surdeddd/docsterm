@@ -615,12 +615,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     flushResize()
     if (!active.reason) armTimeout(active)
     if (!active.holding) writeKeys(active, data)
-    else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
-    else if (active.started) {
-      active.held += data
-      clearTimeout(active.holdTimer)
-      releaseKeys(active)
-    } else overflowed(active)
+    else if (active.started || active.held.length + data.length <= config.maxStdinLength) active.held += data
+    else overflowed(active)
   }
 
   const onResize = ({ columns, rows }) => {

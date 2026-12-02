@@ -838,7 +838,7 @@ describe('websocket reference server: sessions', () => {
     expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
   }, 30_000)
 
-  it('writes held input at once instead of dropping it when it would go over MAX_STDIN_LENGTH', async () => {
+  it('keeps held input beyond MAX_STDIN_LENGTH and writes all of it when the hold ends', async () => {
     const client = await connectReady(server.url)
     const block = (char: string) => `${char.repeat(199)}\r`.repeat(100)
     const counts: string[] = []
@@ -1326,6 +1326,23 @@ describe.skipIf(!existsSync('/bin/dash'))('websocket reference server: lines das
     }
     expect(codes).toEqual([2, 2, 2, 2, 2])
     expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
+
+  it('drops a paste over MAX_STDIN_LENGTH that arrives within the hold after a Ctrl+C that ends the program', async () => {
+    const client = await connectReady(server.url)
+    const block = (part: string) => {
+      let text = ''
+      for (let index = 0; text.length < 19_990; index += 1) text += `:>Q${part}${String(index).padStart(5, '0')}\r`
+      return text
+    }
+    const dying = "perl -e '$SIG{INT}=sub{select(undef,undef,undef,0.05); $SIG{INT}=\"DEFAULT\"; kill \"INT\", $$}; sleep 5'"
+    const run = client.start(1, dying, {}, 20_000)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    run.stdin('\u0003')
+    run.stdin(block('a'))
+    run.stdin(block('b'))
+    expect((await run.done).code).toBe(130)
+    expect(await client.run(2, 'ls | wc -l | tr -d " "')).toMatchObject({ output: '0\r\n', code: 0 })
   }, 30_000)
 
   it('starts holding typed-ahead keys right before the command is parsed, however slow the line is before it', async () => {
