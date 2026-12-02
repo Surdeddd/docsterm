@@ -406,22 +406,61 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     enumerable: false,
   })
 
+  const define = (name: string, locked: boolean, value: unknown): void => {
+    ObjectDefineProperty(scope, name, locked ? constant(value) : { value, writable: true, configurable: true, enumerable: false })
+  }
+
   const uninitialized = (name: string, locked: boolean): PropertyDescriptor => ({
     get: () => {
       throw new NativeReferenceError("Cannot access '" + name + "' before initialization")
     },
-    set: (value: unknown) => {
-      ObjectDefineProperty(scope, name, locked ? constant(value) : { value, writable: true, configurable: true, enumerable: false })
-    },
+    set: (value: unknown) => define(name, locked, value),
     configurable: true,
     enumerable: false,
   })
 
-  const bind = (names: readonly string[] | undefined, locked: boolean): void => {
+  interface Redeclared {
+    name: string
+    previous: PropertyDescriptor
+    read: () => unknown
+    done: boolean
+  }
+
+  const bind = (names: readonly string[] | undefined, locked: boolean, redeclared: Redeclared[]): void => {
     if (!ArrayIsArray(names)) return
     for (let index = 0; index < names.length; index += 1) {
       const name = names[index] as string
-      ObjectDefineProperty(scope, name, uninitialized(name, locked))
+      const previous = ObjectGetOwnPropertyDescriptor(scope, name)
+      if (previous === undefined) {
+        ObjectDefineProperty(scope, name, uninitialized(name, locked))
+        continue
+      }
+      const getter = previous.get
+      const record: Redeclared = {
+        name,
+        previous,
+        read: () => (getter === undefined ? previous.value : ReflectApply(getter, scope, [])),
+        done: false,
+      }
+      redeclared[redeclared.length] = record
+      ObjectDefineProperty(scope, name, {
+        get: record.read,
+        set: (value: unknown) => {
+          record.done = true
+          define(name, locked, value)
+        },
+        configurable: true,
+        enumerable: false,
+      })
+    }
+  }
+
+  const restore = (redeclared: readonly Redeclared[]): void => {
+    for (let index = 0; index < redeclared.length; index += 1) {
+      const record = redeclared[index] as Redeclared
+      if (record.done) continue
+      const now = ObjectGetOwnPropertyDescriptor(scope, record.name)
+      if (now !== undefined && now.get === record.read) ObjectDefineProperty(scope, record.name, record.previous)
     }
   }
 
@@ -465,6 +504,16 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         id,
         cancel: () => reply(awaitingValue ? { type: 'result', id, value: 'Promise { <pending> }' } : { type: 'result', id, cancelled: true }),
       }
+      const redeclared: Redeclared[] = []
+      const finished = (): void => restore(redeclared)
+      const unboxed = (box: unknown): void => {
+        finished()
+        unbox(box)
+      }
+      const failed = (error: unknown): void => {
+        finished()
+        fail(error)
+      }
       try {
         current = id
         sent = 0
@@ -472,13 +521,15 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         budget = typeof message.outputLimit === 'number' && message.outputLimit > 0 ? message.outputLimit : Infinity
         breakLength = MathMin(80, MathMax(40, message.columns > 0 ? message.columns : 80))
         ReflectConstruct(NativeFunction, [message.code], NativeFunction)
+        bind(message.lets, false, redeclared)
+        bind(message.consts, true, redeclared)
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
-        bind(message.lets, false)
-        bind(message.consts, true)
         const completion = ReflectApply(evaluate, scope, [message.code])
-        if (message.async !== true || !subscribe(completion, unbox, fail)) settle(completion)
+        if (message.async === true && subscribe(completion, unboxed, failed)) return
+        finished()
+        settle(completion)
       } catch (error) {
-        fail(error)
+        failed(error)
       }
     })
 

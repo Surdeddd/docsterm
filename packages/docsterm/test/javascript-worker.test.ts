@@ -956,6 +956,37 @@ describe('evaluation', () => {
     })
   })
 
+  it('a re-declaration whose initializer throws or rejects keeps the earlier value [R-1]', async () => {
+    const { backend } = await start()
+    await backend.run("let user = 'ada'; const data = 1; class Shape {}")
+    const boom = "(() => { throw new Error('boom') })()"
+    expect(await backend.run(`${boom}; let user = 'bob'`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(await backend.run("const data = await Promise.reject(new Error('net'))")).toEqual({ output: 'Uncaught Error: net', exitCode: 1 })
+    expect(await backend.run(`${boom}; class Shape { area() {} }`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(await backend.run('[user, data, typeof Shape, typeof Shape.prototype.area]')).toEqual({
+      output: "[ 'ada', 1, 'function', 'undefined' ]",
+      exitCode: 0,
+    })
+    expect(await backend.run('data = 2')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
+    expect(await backend.run("user = 'carol'; user")).toEqual({ output: "'carol'", exitCode: 0 })
+    const { controller, context } = session()
+    const slow = backend.run('const data = await new Promise(() => {})', context)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    controller.abort()
+    expect(await slow).toEqual({ output: '', exitCode: 130 })
+    expect(await backend.run('data')).toEqual({ output: '1', exitCode: 0 })
+  })
+
+  it('x; let x = 2 after let x = 1 prints 1, and the new value stays [R-1]', async () => {
+    const { backend } = await start()
+    await backend.run('let x = 1')
+    expect(await backend.run('x; let x = 2')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('x')).toEqual({ output: '2', exitCode: 0 })
+    await backend.run('const c = 1')
+    expect(await backend.run('[c]; const c = 3; c')).toEqual({ output: '3', exitCode: 0 })
+    expect(await backend.run('c = 4')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
+  })
+
   it('keeps lexical declarations out of the enumerable globals and rejects let undefined [JS-12]', async () => {
     const { backend } = await start()
     await backend.run('var v = 1; let ll = 1; const cc = 2; class Kk {}')
