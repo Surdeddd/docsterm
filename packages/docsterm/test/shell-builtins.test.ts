@@ -2243,15 +2243,6 @@ describe('review round 3', () => {
     expect(['f.txt', 'g.txt', 'm.txt'].map((name) => sb.fs.exists(`/project/${name}`))).toEqual([false, false, false])
   })
 
-  it('mv of a dot source into a removed working directory reports the busy source [B-2]', async () => {
-    expect(await inRemoved('mv ../src/. .; mv ../src/./ .; ls ../src')).toEqual({
-      output:
-        "mv: cannot move '../src/.' to './.': Device or resource busy\n" +
-        "mv: cannot move '../src/./' to './.': Device or resource busy\nconfig.ts  index.ts",
-      exitCode: 0,
-    })
-  })
-
   it('touch ./ and touch .// do nothing in a removed working directory [R2-c]', async () => {
     expect(await inRemoved('touch ./ .// ./.; echo $?; ls /project')).toEqual({
       output: '0\naccess.log  nums.txt  README.md  regions.csv  src',

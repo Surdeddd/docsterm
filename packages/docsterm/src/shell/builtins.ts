@@ -1453,12 +1453,12 @@ const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
     io.err(`mv: cannot stat '${source}': ${missing}\n`)
     return
   }
-  if (isDotOperand(source)) {
-    io.err(`mv: cannot move '${source}' to '${target}': ${EBUSY}\n`)
-    return
-  }
   if (transfer.targetError !== undefined) {
     io.err(`mv: cannot move '${source}' to '${target}': ${transfer.targetError}\n`)
+    return
+  }
+  if (isDotOperand(source)) {
+    io.err(`mv: cannot move '${source}' to '${target}': ${EBUSY}\n`)
     return
   }
   const sourceIsDir = ctx.fs.isDir(sourcePath)
