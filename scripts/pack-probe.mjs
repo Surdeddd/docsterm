@@ -19,7 +19,7 @@ import { displayPath, renderPackageReadme } from './sync-readme.mjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
 const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
-const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte', 'solid-js', 'preact']
+export const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte', 'solid-js', '@solidjs/web', 'preact']
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
 const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact'])
 const STUB_MODULE = 'export {};'

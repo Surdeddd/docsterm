@@ -12,6 +12,7 @@ import {
   footprint,
   importVerdict,
   orphanFiles,
+  PEERS,
   prepackProblems,
   typeCheckSource,
   usageFiles,
@@ -94,6 +95,17 @@ test('pack-probe: the prepack script and every script it runs point at existing 
     ],
   )
   assert.deepEqual(prepackProblems({ scripts: {} }, PACKAGE_DIR), ['no prepack script'])
+})
+
+test('pack-probe: consumer B installs every peer dependency of the manifest, @solidjs/web included', () => {
+  const manifest = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
+  assert.deepEqual(
+    Object.keys(manifest.peerDependencies).filter((name) => !PEERS.includes(name)),
+    [],
+  )
+  assert.equal(manifest.peerDependencies['@solidjs/web'], '*')
+  assert.deepEqual(manifest.peerDependenciesMeta['@solidjs/web'], { optional: true })
+  assert.ok(PEERS.includes('@solidjs/web'))
 })
 
 test('pack-probe: a docsterm-only install may hold @xterm/* and acorn and nothing else', () => {
