@@ -625,6 +625,18 @@ describe('a removed working directory', () => {
       [['mkdir d; cd d; echo a $(rm -r ../d) b 2>&1 | cat', `a b\n${MOVED}`]],
     ],
     [
+      'the notice of a pipeline member does not go through its 2>&1 into the pipe [P-4]',
+      [['mkdir d; cd d; rm -rv ../d 2>&1 | cat -A', `removed directory '../d'$\n${MOVED}`]],
+    ],
+    [
+      'a redirect on a pipeline member does not hide the notice [P-1]',
+      [['mkdir d; cd d; rm -r ../d 2>/dev/null | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'later pipeline members keep the removed path and the notice follows the pipeline [P-4]',
+      [['mkdir d; cd d; rm -r ../d | pwd | cat', `/project/d\n${MOVED}`]],
+    ],
+    [
       'a page command that moves to a missing path [P-3]',
       [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
     ],
