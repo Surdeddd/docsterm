@@ -272,6 +272,19 @@ describe('inspect: built-in objects', () => {
     expect(inspect(new RangeError())).toBe('RangeError')
   })
 
+  it('an error subclass that sets this.name prints only the header [JS-9]', () => {
+    class ValidationError extends Error {
+      constructor(message: string) {
+        super(message)
+        this.name = 'ValidationError'
+      }
+    }
+    expect(inspect(new ValidationError('bad input'))).toBe('ValidationError: bad input')
+    expect(inspect(Object.assign(new Error('shown'), { message: 'shown' }))).toBe('Error: shown')
+    expect(inspect(Object.assign(new Error('x'), { name: 'Other', detail: 1 }))).toBe('Other: x { detail: 1 }')
+    expect(inspect(Object.assign(new Error('x'), { message: 'changed', extra: true }))).toBe('Error: changed { extra: true }')
+  })
+
   it('an error shows its cause and an AggregateError its errors [JS-8]', () => {
     expect(inspect(new Error('request failed', { cause: new TypeError('Failed to fetch') }))).toBe(
       'Error: request failed { [cause]: [TypeError: Failed to fetch] }',

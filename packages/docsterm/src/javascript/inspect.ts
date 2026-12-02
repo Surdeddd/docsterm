@@ -693,6 +693,11 @@ export function createInspector(): Inspector {
         if (keys.length === 0) return base
       } else if (isError(value, chain)) {
         base = errorText(ctx, value, constructor, label, recurseTimes > 0)
+        keys = keys.filter((key) => {
+          if (key !== 'name' && key !== 'message') return true
+          const shown = attempt(() => (value as Bag)[key], undefined)
+          return typeof shown === 'string' && base.indexOf(shown) === -1
+        })
         for (const hidden of ['cause', 'errors']) {
           const own = hasOwn(value, hidden) && !isEnumerable(value, hidden)
           if (own && (hidden === 'cause' || attempt(() => ArrayIsArray((value as Bag)[hidden]), false))) keys.push(hidden)
