@@ -27,6 +27,8 @@ export interface InteractiveRun {
 
 export type RunOutcome = BackendRunResult | InteractiveRun
 
+export type PieceBoundary = 'open' | 'close'
+
 export interface CompletionRequest {
   line: string
   cursor: number
@@ -46,6 +48,7 @@ export interface Backend {
   run(command: string, context?: RunContext): Promise<RunOutcome>
   complete?(request: CompletionRequest): CompletionReply | Promise<CompletionReply | null> | null
   isComplete?(source: string): boolean | Promise<boolean>
+  split?(text: string): string[] | Promise<string[]>
   describe?(): string
   dispose(): void
 }
