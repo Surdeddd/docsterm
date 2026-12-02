@@ -1507,6 +1507,34 @@ describe('websocket reference server: connection limits and startup', () => {
     }
   })
 
+  it('shuts down and removes its sandboxes when its output pipes are closed', async () => {
+    const child = spawn(process.execPath, [serverPath], { env: baseEnv({}), stdio: ['ignore', 'pipe', 'pipe'] })
+    const pid = child.pid ?? 0
+    const ended = exited(child)
+    try {
+      const port = await new Promise<number>((resolve) => {
+        createInterface({ input: child.stdout! }).on('line', (line) => {
+          const match = /"port":(\d+)/.exec(line)
+          if (match) resolve(Number(match[1]))
+        })
+      })
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`)
+      socket.addEventListener('error', () => undefined)
+      const outcome = await Promise.race([
+        ended,
+        new Promise((resolve) => setTimeout(() => resolve('still running'), 5000)),
+      ])
+      expect(outcome).toBe(1)
+      expect(sandboxDirsOf(pid)).toEqual([])
+    } finally {
+      if (isRunning(pid)) child.kill('SIGKILL')
+      await ended
+      removeSandboxDirsOf(pid)
+    }
+  }, 20_000)
+
   it('removes its sandboxes and exits with 1 on an unhandled rejection', async () => {
     const rejectOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{Promise.reject(new Error('injected rejection'))})"
     const crashing = await startServer({}, ['--import', rejectOnSignal])

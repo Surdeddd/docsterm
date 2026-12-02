@@ -23,7 +23,10 @@ const PARENT_POLL_MS = 1000
 
 const clean = (value) => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
 
+let outputClosed = false
+
 const log = (event, fields = {}) => {
+  if (outputClosed) return
   const details = Object.entries(fields)
     .map(([key, value]) => `${key}=${clean(value)}`)
     .join(' ')
@@ -246,10 +249,18 @@ const crash = (error) => {
   void shutdown('crash', 1)
 }
 
+const outputFailed = () => {
+  if (outputClosed) return
+  outputClosed = true
+  void shutdown('output-closed', 1)
+}
+
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
 process.on('SIGHUP', () => shutdown('SIGHUP'))
 process.on('uncaughtException', crash)
+process.stdout.on('error', outputFailed)
+process.stderr.on('error', outputFailed)
 
 server.on('error', (error) => {
   process.stderr.write(`docsterm-server: cannot listen: ${error.code ?? error.message}\n`)
