@@ -79,6 +79,17 @@ describe('isShellComplete', () => {
     expect(verdicts(rows)).toEqual(rows)
   })
 
+  it('waits for the body of a function defined with name() on a line of its own', () => {
+    const rows: Array<[string, boolean]> = [
+      ['greet()', false],
+      ['f ( )', false],
+      ['greet()\n{', false],
+      ['greet()\n{\n  echo hi\n}', true],
+      ['greet() # a comment', false],
+    ]
+    expect(verdicts(rows)).toEqual(rows)
+  })
+
   it('reads case statements without mistaking patterns for subshells or keywords', () => {
     const rows: Array<[string, boolean]> = [
       ['case "$1" in', false],

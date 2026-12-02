@@ -225,6 +225,7 @@ export function isShellComplete(source: string): boolean {
         if (text[after] === ')') {
           index = after + 1
           position = 'command'
+          dangling = true
         } else unsure = true
       }
       return
