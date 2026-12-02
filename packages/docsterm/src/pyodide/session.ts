@@ -1,5 +1,6 @@
 import type { BackendRunResult, RunContext } from '../types.js'
 import type { WorkerLike } from '../worker-like.js'
+import { looksComplete } from './looks-complete.js'
 import { PYODIDE_WORKER_SOURCE } from './worker-source.js'
 
 export type PyodideWorker = WorkerLike
@@ -192,7 +193,7 @@ export class WorkerSession {
         this.checks.delete(id)
         resolve(complete)
       }
-      if (this.runs.size === 0) timer = setTimeout(() => settle(true), CHECK_TIMEOUT_MS)
+      if (this.runs.size === 0) timer = setTimeout(() => settle(looksComplete(source)), CHECK_TIMEOUT_MS)
       this.checks.set(id, settle)
       this.post({ type: 'check', id, source })
     })

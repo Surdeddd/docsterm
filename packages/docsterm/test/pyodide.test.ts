@@ -1630,12 +1630,34 @@ describe('pyodide backend defaults and failures', () => {
     }
   })
 
-  it('answers isComplete with true when an idle runtime does not reply within a second', async () => {
+  it('judges a block by its text, as codeop does, when an idle runtime does not reply within a second', async () => {
     const backend = createPyodideBackend({ createWorker: () => new FakeWorker(answersReady) })
     await backend.init(recordingHost())
+    const cases: Array<[string, boolean]> = [
+      ['def f():', false],
+      ['def f():\n    return 1', false],
+      ['def f():\n    return 1\n', true],
+      ['for i in range(3): print(i)', false],
+      ['for i in range(3): print(i)\n', true],
+      ['@property', false],
+      ['if x:\n    pass\nelse:', false],
+      ['class A: pass', false],
+      ['x = (1,', false],
+      ['s = """doc', false],
+      ['x = 1 + \\', false],
+      ['x = 1 \\\n  + 2', true],
+      ["d = {'a:': 1}  # a comment:", true],
+      ["s = 'abc", true],
+      ['iffy = 1', true],
+      ['match = 1', true],
+      ['x = 1', true],
+      ['1 +', true],
+      ['pip install six', true],
+    ]
     const started = performance.now()
-    expect(await backend.isComplete?.('def f():')).toBe(true)
+    const verdicts = await Promise.all(cases.map(([source]) => backend.isComplete?.(source)))
     expect(performance.now() - started).toBeGreaterThan(900)
+    expect(cases.map(([source], index) => [source, verdicts[index]])).toEqual(cases)
     backend.dispose()
   })
 
