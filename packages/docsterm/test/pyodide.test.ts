@@ -933,6 +933,29 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
     expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[], 0])
   }, RUN_TIMEOUT)
 
+  it('shows what a finally block prints when Ctrl+C cancels an awaiting command, and nothing printed before', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      "print('before')",
+      'try:',
+      '    await asyncio.sleep(30)',
+      'finally:',
+      "    print('cleaned up')",
+    ].join('\n')
+    const controller = new AbortController()
+    const chunks: string[] = []
+    const pending = backend.run(code, {
+      write: (text) => void chunks.push(text),
+      signal: controller.signal,
+      columns: 80,
+      rows: 24,
+    })
+    setTimeout(() => controller.abort(), 100)
+    expect([await pending, chunks]).toEqual([{ output: '', exitCode: 130 }, ['before\n']])
+    expect(await hostWritesAfter(host, seen)).toEqual(['cleaned up\n'])
+  }, RUN_TIMEOUT)
+
   it('restarts a busy runtime on Ctrl+C while the page stays responsive', async () => {
     const [seen, workers, terminated] = [host.writes.length, probe.workers, probe.terminated]
     expect(await capture(backend, 'restart_marker = 1')).toEqual({ text: '', exitCode: 0 })
@@ -1119,6 +1142,23 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     ].join('\n')
     expect(await capture(backend, code)).toEqual({ text: "['deferred', 'deferred', 'raised', 'raised']\n", exitCode: 0 })
   }, RUN_TIMEOUT)
+
+  it("shows what a KeyboardInterrupt handler prints after Ctrl+C and reports the program's own status", async () => {
+    const seen = host.writes.length
+    const code = [
+      'import time',
+      'try:',
+      '    while True:',
+      '        time.sleep(0.01)',
+      'except KeyboardInterrupt:',
+      "    print('stopped by the reader')",
+      '    handled = True',
+    ].join('\n')
+    expect(await abortEach(code, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(await hostWritesAfter(host, seen)).toEqual(['stopped by the reader\n'])
+    expect(await capture(backend, 'handled, state')).toEqual({ text: '(True, 41)\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
 })
 
 it.runIf(JSPI_REQUIRED)('finds WebAssembly.Suspending on Node 24 and later, so the stack switching suite always runs there', () => {
@@ -1145,7 +1185,7 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
 
   it('interrupts time.sleep in place with a KeyboardInterrupt the code can catch', async () => {
     const code = ['import time', 'try:', '    time.sleep(30)', 'except KeyboardInterrupt:', '    caught = True'].join('\n')
-    expect(await abortAfter(backend, code, 150)).toEqual({ text: '', exitCode: 130 })
+    expect(await abortAfter(backend, code, 150)).toEqual({ text: '', exitCode: 0 })
     expect(await capture(backend, 'state, caught')).toEqual({ text: '(41, True)\n', exitCode: 0 })
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
   }, RUN_TIMEOUT)

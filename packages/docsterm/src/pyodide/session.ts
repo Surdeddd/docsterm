@@ -33,10 +33,12 @@ type WorkerReply =
   | { type: 'pieces'; id: number; pieces: string[] }
   | { type: 'fatal'; status: number | null; reason: string }
   | { type: 'truncated'; id: number }
+  | { type: 'interrupted'; id: number }
 
 interface RunSlot {
   write(text: string): void
   note(): void
+  interrupted(): void
   finish(exitCode: number): void
 }
 
@@ -89,7 +91,8 @@ const parseReply = (data: unknown): WorkerReply | null => {
         ? { type: 'fatal', status: reply.status, reason: reply.reason }
         : null
     case 'truncated':
-      return isId(reply.id) ? { type: 'truncated', id: reply.id } : null
+    case 'interrupted':
+      return isId(reply.id) ? { type: reply.type, id: reply.id } : null
     default:
       return null
   }
@@ -122,7 +125,7 @@ export class WorkerSession {
 
   constructor(settings: SessionSettings) {
     this.settings = settings
-    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(1)) : null
+    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(2)) : null
     this.ready = new Promise<RuntimeInfo>((resolve, reject) => {
       this.resolveBoot = resolve
       this.rejectBoot = reject
@@ -142,6 +145,7 @@ export class WorkerSession {
       let output = ''
       let lineOpen = false
       let aborted = false
+      let stopping = false
       let timer: ReturnType<typeof setTimeout> | undefined
       let repeat: ReturnType<typeof setInterval> | undefined
       const onAbort = () => {
@@ -158,7 +162,10 @@ export class WorkerSession {
         )
       }
       const write = (text: string) => {
-        if (aborted) return
+        if (aborted) {
+          if (stopping) this.settings.onOutput(text)
+          return
+        }
         if (context) context.write(text)
         else output += text
         lineOpen = !text.endsWith('\n')
@@ -166,12 +173,15 @@ export class WorkerSession {
       this.runs.set(id, {
         write,
         note: () => write(`${lineOpen ? '\n' : ''}${request.limitNote}\n`),
+        interrupted: () => {
+          stopping = true
+        },
         finish: (exitCode) => {
           this.runs.delete(id)
           clearTimeout(timer)
           clearInterval(repeat)
           signal?.removeEventListener('abort', onAbort)
-          resolve({ output: context ? '' : output.replace(/\n$/, ''), exitCode: aborted ? 130 : exitCode })
+          resolve({ output: context ? '' : output.replace(/\n$/, ''), exitCode })
         },
       })
       if (this.closed) {
@@ -179,7 +189,7 @@ export class WorkerSession {
         return
       }
       signal?.addEventListener('abort', onAbort)
-      if (this.buffer) this.buffer[0] = 0
+      this.buffer?.fill(0)
       this.post({
         type: 'run',
         id,
@@ -281,6 +291,8 @@ export class WorkerSession {
       this.settings.onFatal(this, reply.reason, reply.status)
     } else if (reply.type === 'truncated') {
       this.runs.get(reply.id)?.note()
+    } else if (reply.type === 'interrupted') {
+      this.runs.get(reply.id)?.interrupted()
     }
   }
 
@@ -309,7 +321,7 @@ export class WorkerSession {
   }
 
   private signalInterrupt(): void {
-    if (this.buffer) this.buffer[0] = SIGINT
+    if (this.buffer && this.buffer[1] === 0) this.buffer[0] = SIGINT
   }
 
   private post(message: unknown): void {

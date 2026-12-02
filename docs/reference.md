@@ -167,7 +167,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 - `exit()`, `quit()` and `sys.exit(n)` end the command with status `n & 0xFF` (`True` is 1; a non-integer code is printed and gives 1).
 - When the runtime itself dies, the command ends and the runtime restarts: `os._exit(n)` ends with status `n & 0xFF`, and a fatal error such as a JavaScript stack overflow inside Python prints `Python runtime crashed: RangeError: Maximum call stack size exceeded` and ends with 1.
 - Files live in Pyodide's in-memory file system and disappear on reload or restart.
-- After Ctrl+C the terminal shows only `^C`, as with the other backends.
+- After Ctrl+C the terminal shows `^C`, as with the other backends, and no `KeyboardInterrupt` traceback. What the program prints while it stops, in an `except KeyboardInterrupt:` handler or a `finally:` block, still appears above the prompt, and a program that handles the interrupt ends with its own exit code, as in CPython.
 - For production, self-host the runtime with `indexURL`: from the CDN the files load without an integrity check.
 
 What Ctrl+C does depends on cross-origin isolation, that is, whether the page is served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (every cross-origin resource the page loads then needs CORS or `Cross-Origin-Resource-Policy`):

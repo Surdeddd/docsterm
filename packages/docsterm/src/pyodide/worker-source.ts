@@ -27,7 +27,15 @@ import pyodide
 
 _compiler = codeop.CommandCompiler()
 _compiler.compiler.flags |= ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
-_state = {'inputs': 0, 'task': None, 'input_message': '', 'pip_ignored': '', 'armed': False, 'interrupted': False}
+_state = {
+    'inputs': 0,
+    'task': None,
+    'input_message': '',
+    'pip_ignored': '',
+    'armed': False,
+    'interrupted': False,
+    'signalled': False,
+}
 _command = contextvars.ContextVar('docsterm_command', default=None)
 _PIP_COMMANDS = ('pip', '%pip', '!pip', 'pip3', '!pip3')
 _PIP_ACTIONS = ('install', 'list', 'show', 'uninstall')
@@ -54,6 +62,12 @@ def _boundary(frame):
     return None
 
 
+def _signalled():
+    _state['signalled'] = True
+    notify_interrupt(True)
+    return KeyboardInterrupt()
+
+
 def _on_interrupt(signum, frame):
     task = _state['task']
     if task is None or task.done():
@@ -68,12 +82,14 @@ def _on_interrupt(signum, frame):
     if current is not None and current.get_context().get(_command) != task.get_context().get(_command):
         return
     if boundary.startswith(_USER_FILE):
-        raise KeyboardInterrupt
+        raise _signalled()
     if current is not None and (current is not task or _state['armed']):
-        raise KeyboardInterrupt
+        raise _signalled()
 
 
 signal.signal(signal.SIGINT, _on_interrupt)
+
+
 def _loop_error(loop, context):
     if not isinstance(context.get('exception'), SystemExit):
         loop.default_exception_handler(context)
@@ -253,11 +269,6 @@ def _exit_code(error):
     return 1
 
 
-def _interrupted():
-    print('KeyboardInterrupt', file=sys.stderr)
-    return 130
-
-
 async def _armed(awaitable):
     _state['armed'] = True
     try:
@@ -393,17 +404,21 @@ async def _run(source, filename, run_id):
     except SystemExit as error:
         return _exit_code(error)
     except KeyboardInterrupt as error:
-        _show_error(error)
+        if not (_state['signalled'] or _state['interrupted']):
+            _show_error(error)
         return 130
     except asyncio.CancelledError as error:
         if _state['interrupted']:
-            return _interrupted()
+            return 130
         _show_error(error)
         return 1
     except BaseException as error:
         _show_error(error)
         return 1
     finally:
+        task = asyncio.current_task()
+        while task.cancelling():
+            task.uncancel()
         sys.stdout.flush()
         sys.stderr.flush()
 
@@ -414,6 +429,7 @@ def start(source, input_message, pip_ignored, run_id):
     _state['input_message'] = input_message
     _state['pip_ignored'] = pip_ignored
     _state['interrupted'] = False
+    _state['signalled'] = False
     task = asyncio.ensure_future(_run(source, filename, run_id))
     _state['task'] = task
     return task
@@ -508,11 +524,21 @@ const fatal = (error) => {
 
 const errorName = (error) => (error instanceof Error ? error.name + ': ' + error.message : String(error))
 
+let notified = null
+
+const notifyInterrupt = (signalled) => {
+  if (signalled === true && buffer) buffer[1] = 1
+  if (current === null || notified === current) return
+  notified = current
+  post({ type: 'interrupted', id: current })
+}
+
 const uncaught = (error) => {
   if (error && error.pyodide_fatal_error === true) {
     fatal(error)
     return
   }
+  if (error instanceof Error && error.type === 'KeyboardInterrupt' && current !== null && notified === current) return
   const text = error instanceof Error && typeof error.type === 'string' ? error.message : String(error)
   emit(text.endsWith('\n') ? text : text + '\n', current)
 }
@@ -562,6 +588,7 @@ const startDriver = () => {
   const scope = pyodide.globals.get('dict')()
   scope.set('load_imports', loadImports)
   scope.set('load_package', loadPackage)
+  scope.set('notify_interrupt', notifyInterrupt)
   pyodide.runPython(DRIVER, { globals: scope, filename: DRIVER_FILENAME })
   driver = {
     start: scope.get('start'),
@@ -622,6 +649,7 @@ const run = async (request) => {
 const interrupt = (id) => {
   if (id === current) {
     cancelled = true
+    notifyInterrupt()
     if (buffer) buffer[0] = 0
     driver.cancel()
   } else if (queued.has(id)) {
