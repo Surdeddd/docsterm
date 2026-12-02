@@ -76,7 +76,7 @@ Options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory; a key may hold `/` (`'src/index.ts'`), and a path given as both a file and a directory throws an `EEXIST` error |
+| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory; a key may hold `/` (`'src/index.ts'`), and a path given as both a file and a directory throws an `EEXIST` error; an entry at `dev/null`, `dev/stdin`, `dev/stdout` or `dev/stderr`, or inside one of them, is ignored and the device stays |
 | `cwd` | `/` | Start directory, created if missing |
 | `env` | `HOME=/`, `SHELL=docsterm` | Environment variables (`PWD` follows `cd`) |
 | `commands` | `{}` | Your commands, by name; they win over builtins with the same name |
