@@ -249,6 +249,26 @@ describe('DocsTerminal svelte component under Svelte 4', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('logs a failed mount when nothing handles it, and not when a listener cancels the error event', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('cannot connect to wss://sandbox.example/shell')
+    create({ backend })
+    widget(0).failMount(failure)
+    await settle()
+    expect(consoleError.mock.calls).toEqual([[failure]])
+    consoleError.mockClear()
+    const instance = create({ backend })
+    const cancelable: boolean[] = []
+    instance.$on('error', (event) => {
+      cancelable.push(event.cancelable)
+      event.preventDefault()
+    })
+    widget(1).failMount(failure)
+    await settle()
+    expect(cancelable).toEqual([true])
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
   it('exposes run, insert, focus, clear and the host element on the instance', async () => {
     const instance = create({ backend })
     expect(instance.element).toBe(target.firstElementChild)

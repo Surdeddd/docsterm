@@ -28,9 +28,9 @@
     if (onReady) onReady(terminal)
   }
   const failed = (error) => {
-    dispatch('error', error)
+    const proceed = dispatch('error', error, { cancelable: true })
     if (onError) onError(error)
-    else console.error(error)
+    else if (proceed) console.error(error)
   }
   const heard = (event) => {
     dispatch('event', event)

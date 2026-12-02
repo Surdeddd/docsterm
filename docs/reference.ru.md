@@ -674,7 +674,7 @@ npm install docsterm @xterm/xterm
 | Уведомление | Колбэк-проп | Событие | Данные |
 | --- | --- | --- | --- |
 | ready | `onReady(terminal)` | `ready` | `DocsTerminal`, когда показано первое приглашение; у события он в `event.detail` |
-| error | `onError(error)` | `error` | причина, по которой не удалось смонтировать (`event.detail`); без `onError` пишется в `console.error` |
+| error | `onError(error)` | `error` | причина, по которой не удалось смонтировать (`event.detail`); без `onError` пишется в `console.error`, если слушатель не вызовет `event.preventDefault()` (событие отменяемое) |
 | event | `onEvent(event)` | `event` | каждый `DocsTerminalEvent` (`event.detail`) |
 
 Колбэк-пропсы — основной способ в Svelte 5; события (`on:ready`, `on:error`, `on:event`) — основной способ в Svelte 4 и работают в 5 тоже.

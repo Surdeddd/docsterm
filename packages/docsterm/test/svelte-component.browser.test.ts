@@ -588,6 +588,50 @@ describe('DocsTerminal svelte component notifications', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('does not log a failed mount when a listener of the error event cancels it', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const seen: Array<[boolean, boolean]> = []
+    render(
+      DocsTerminal,
+      { backend },
+      {
+        events: {
+          error: (event) => {
+            seen.push([event.cancelable, event.defaultPrevented])
+            event.preventDefault()
+          },
+        },
+      },
+    )
+    widget().failMount(new Error('cannot connect to wss://sandbox.example/shell'))
+    await settle()
+    expect(seen).toEqual([[true, false]])
+    expect(consoleError).not.toHaveBeenCalled()
+    expect(unhandled).toEqual([])
+  })
+
+  it('logs a failed mount when the listener of the error event leaves it alone', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const error = vi.fn()
+    render(DocsTerminal, { backend }, { events: { error } })
+    const failure = new Error('cannot connect to wss://sandbox.example/shell')
+    widget().failMount(failure)
+    await settle()
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(consoleError.mock.calls).toEqual([[failure]])
+  })
+
+  it('does not log a failed mount when onError is given, and still dispatches the event', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onError = vi.fn()
+    const error = vi.fn()
+    render(DocsTerminal, { backend, onError }, { events: { error } })
+    const failure = new Error('cannot connect to wss://sandbox.example/shell')
+    widget().failMount(failure)
+    await settle()
+    expect([onError.mock.calls, error.mock.calls.length, consoleError.mock.calls]).toEqual([[[failure]], 1, []])
+  })
+
   it('does not report a mount that settles after the component was destroyed', async () => {
     const onReady = vi.fn()
     const onError = vi.fn()

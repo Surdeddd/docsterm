@@ -674,7 +674,7 @@ npm install docsterm @xterm/xterm
 | Notification | Callback prop | Event | Payload |
 | --- | --- | --- | --- |
 | ready | `onReady(terminal)` | `ready` | the `DocsTerminal`, once the first prompt is shown; the event has it in `event.detail` |
-| error | `onError(error)` | `error` | the reason a mount failed (`event.detail`); without `onError` it is logged with `console.error` |
+| error | `onError(error)` | `error` | the reason a mount failed (`event.detail`); without `onError` it is logged with `console.error` unless a listener calls `event.preventDefault()` (the event is cancelable) |
 | event | `onEvent(event)` | `event` | each `DocsTerminalEvent` (`event.detail`) |
 
 The callback props are the main way in Svelte 5; the events (`on:ready`, `on:error`, `on:event`) are the main way in Svelte 4 and work in 5 too.
