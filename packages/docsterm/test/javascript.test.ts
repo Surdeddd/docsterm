@@ -30,6 +30,7 @@ class FakeWorker implements WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null
   terminated = false
   received: HostMessage[] = []
+  token: string | undefined
 
   constructor(
     private readonly respond: Respond = () => {},
@@ -38,12 +39,13 @@ class FakeWorker implements WorkerLike {
 
   postMessage(message: HostMessage): void {
     this.received.push(message)
+    if (message.type === 'init') this.token = message.token
     if (message.type === 'init' && this.ready) queueMicrotask(() => this.emit({ type: 'ready', evalBlocked: false }))
     if (message.type === 'run') this.respond(message, this)
   }
 
   emit(data: WorkerMessage): void {
-    if (!this.terminated) this.onmessage?.(new MessageEvent('message', { data }))
+    if (!this.terminated) this.onmessage?.(new MessageEvent('message', { data: { ...data, token: this.token } }))
   }
 
   terminate(): void {
@@ -139,7 +141,7 @@ describe('createJavaScriptBackend protocol', () => {
     const { context } = session()
     await expect(backend.run('1 + 2', context)).resolves.toEqual({ output: '3', exitCode: 0 })
     await backend.run('4')
-    expect(worker.received[0]).toEqual({ type: 'init', globals: { apiKeyHint: 'demo' }, baseURL: 'https://docs.example/guide/' })
+    expect(worker.received[0]).toEqual({ type: 'init', globals: { apiKeyHint: 'demo' }, baseURL: 'https://docs.example/guide/', token: expect.stringMatching(/^[0-9a-f]{32}$/) })
     expect(worker.received.slice(1).map((message) => Object.keys(message as object).sort())).toEqual([
       ['async', 'code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
       ['async', 'code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
@@ -820,7 +822,7 @@ describe('default worker factory', () => {
     const blob = blobs[0]
     expect([blobs.length, blob instanceof Blob ? blob.type : null]).toEqual([1, 'text/javascript'])
     await expect((blob as Blob).text()).resolves.toBe(WORKER_SOURCE)
-    expect(instances[0]?.received[0]).toEqual({ type: 'init', globals: {}, baseURL: 'https://docs.example/guide/' })
+    expect(instances[0]?.received[0]).toEqual({ type: 'init', globals: {}, baseURL: 'https://docs.example/guide/', token: expect.stringMatching(/^[0-9a-f]{32}$/) })
     await backend.run('while (true) {}')
     expect(created).toEqual(['blob:docsterm-test', 'blob:docsterm-test'])
     expect(createObjectURL).toHaveBeenCalledTimes(1)

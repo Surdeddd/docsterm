@@ -4,6 +4,7 @@ export interface InitMessage {
   type: 'init'
   globals: Record<string, unknown>
   baseURL: string | null
+  token?: string
 }
 
 export interface RunMessage {
@@ -25,10 +26,11 @@ export interface CancelMessage {
 
 export type HostMessage = InitMessage | RunMessage | CancelMessage
 
-export type WorkerMessage =
+export type WorkerMessage = (
   | { type: 'ready'; evalBlocked: boolean }
   | { type: 'log'; id: number | null; text: string }
   | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
+) & { token?: string }
 
 export interface WorkerEventLike {
   data?: unknown
@@ -36,6 +38,7 @@ export interface WorkerEventLike {
   message?: unknown
   reason?: unknown
   preventDefault?: () => void
+  stopImmediatePropagation?: () => void
 }
 
 type Callable = (...args: unknown[]) => unknown
@@ -80,11 +83,13 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const clockNow = clockOwner === null ? null : clockOwner.now
   const send = scope.postMessage
   const evaluate = scope.eval
+  const stopImmediate = typeof Event === 'function' ? Event.prototype.stopImmediatePropagation : undefined
   const inspector = createInspector()
   const counts: Record<string, number> = Object.create(null) as Record<string, number>
   const timers: Record<string, number> = Object.create(null) as Record<string, number>
   const resolved: Promise<void> = NativePromise.resolve()
   let current: number | null = null
+  let token: string | undefined
   let running: { id: number; cancel(): void } | null = null
   let breakLength = 80
   let indent = ''
@@ -100,6 +105,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   }
 
   const post = (message: WorkerMessage): void => {
+    message.token = token
     try {
       ReflectApply(send, scope, [message])
     } catch {
@@ -348,6 +354,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   }
 
   const initialize = (message: InitMessage): void => {
+    token = typeof message.token === 'string' ? message.token : undefined
     const globals = message.globals !== null && typeof message.globals === 'object' ? message.globals : {}
     const names = ObjectKeys(globals)
     for (let index = 0; index < names.length; index += 1) {
@@ -449,6 +456,11 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     })
 
   scope.addEventListener('message', (event) => {
+    try {
+      ReflectApply(stopImmediate as () => void, event, [])
+    } catch {
+      if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+    }
     const message = event ? (event.data as HostMessage | undefined) : undefined
     if (!message || typeof message !== 'object') return
     if (message.type === 'init') initialize(message)

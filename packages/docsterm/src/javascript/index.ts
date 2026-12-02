@@ -77,6 +77,7 @@ interface PendingRun {
 
 interface Slot {
   worker: WorkerLike
+  token: string
   replied: boolean
 }
 
@@ -99,6 +100,13 @@ function normalizeLimit(value: number | undefined): number | null {
 
 function formatSeconds(ms: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(ms / 1000)
+}
+
+function createToken(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes)
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function pageBaseURL(): string | null {
@@ -290,6 +298,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   const receive = (current: Slot, data: unknown): void => {
     if (typeof data !== 'object' || data === null) return
     const message = data as Record<string, unknown>
+    if (message.token !== current.token) return
     current.replied = true
     if (message.type === 'ready') {
       if (message.evalBlocked === true) {
@@ -348,7 +357,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   }
 
   const spawn = (globals: Record<string, unknown>): void => {
-    const current: Slot = { worker: createWorker(), replied: false }
+    const current: Slot = { worker: createWorker(), token: createToken(), replied: false }
     slot = current
     current.worker.onmessage = (event) => {
       if (slot === current) receive(current, event.data)
@@ -356,7 +365,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     current.worker.onerror = (event) => {
       if (slot === current) crash(current, event)
     }
-    const init: HostMessage = { type: 'init', globals, baseURL: options.baseURL ?? pageBaseURL() }
+    const init: HostMessage = { type: 'init', globals, baseURL: options.baseURL ?? pageBaseURL(), token: current.token }
     current.worker.postMessage(init)
   }
 

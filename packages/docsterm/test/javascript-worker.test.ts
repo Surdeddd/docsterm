@@ -22,14 +22,17 @@ const BROWSER_WORKER_GLOBALS = `(() => {
     globalThis.importedScripts = (globalThis.importedScripts || []).concat(urls.map((url) => NativeString(url)))
   }
   const dispatch = (type, event) => {
-    listeners[type].forEach((listener) => listener(event))
+    for (const listener of listeners[type]) {
+      listener(event)
+      if (event.cancelBubble === true) return event.defaultPrevented === true
+    }
     if (type === 'message' && typeof globalThis.onmessage === 'function') globalThis.onmessage(event)
     return event.defaultPrevented === true
   }
   globalThis.dispatchEvent = (event) => !dispatch(event.type, event)
   const cancellable = (fields) =>
     assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, fields)
-  parentPort.on('message', (data) => dispatch('message', { data }))
+  parentPort.on('message', (data) => dispatch('message', assign(new Event('message'), { data })))
   process.on('uncaughtException', (error) => {
     if (!dispatch('error', cancellable({ error, message: 'Uncaught ' + String(error) }))) {
       parentPort.postMessage({ escapedError: 'Uncaught ' + String(error) })
@@ -1283,6 +1286,27 @@ describe('page integration', () => {
       output: '[ [Function: open], 2 ]',
       exitCode: 0,
     })
+  })
+
+  it('reader postMessage and onmessage do not affect the protocol [JS-14]', async () => {
+    const { backend, workers, host } = await start()
+    const { writes, context } = session()
+    const listen = "onmessage = (e) => console.log('got', e.data.type); addEventListener('message', () => console.log('listener')); 'set'"
+    expect(await backend.run(listen, context)).toEqual({ output: "'set'", exitCode: 0 })
+    expect(await backend.run('1 + 1', context)).toEqual({ output: '2', exitCode: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect([writes, host]).toEqual([[], []])
+    const forge = [
+      "postMessage({ type: 'ready', evalBlocked: true })",
+      "postMessage({ type: 'result', id: 3, value: 'forged' })",
+      "postMessage({ type: 'log', id: null, text: 'forged log' })",
+      'await new Promise((resolve) => setTimeout(resolve, 50))',
+      "'real'",
+    ]
+    expect(await backend.run(forge.join('; '))).toEqual({ output: "'real'", exitCode: 0 })
+    expect(await backend.run('2 + 2')).toEqual({ output: '4', exitCode: 0 })
+    expect(host).toEqual([])
+    expect(workers).toHaveLength(1)
   })
 
   it('reports a worker that dies before its first reply as blocked by CSP [js-16]', async () => {
