@@ -272,16 +272,22 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   const timedOutText = (locale: Locale): string =>
     formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
 
-  const limited = (run: PendingRun, text: string | undefined): string[] => {
+  const limited = (run: PendingRun, text: string | undefined, failed: boolean): string[] => {
     if (text === undefined || outputLimit === null) return text === undefined ? [] : [text]
-    if (run.budget.full) return []
     const room = outputLimit - run.budget.used
-    if (text.length < room) return [text]
+    if (!run.budget.full && text.length <= room) return [text]
+    const note = run.budget.full ? [] : [formatMessage(getMessages(localeOf(run.context)).wasiOutputLimit, { limit: outputLimit })]
+    if (failed) {
+      const end = text.indexOf('\n')
+      if (end === -1) return [text]
+      run.budget.full = true
+      return [text.slice(0, end)].concat(note)
+    }
+    if (run.budget.full) return []
     run.budget.full = true
     let kept = text.slice(0, room)
     if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
-    const note = formatMessage(getMessages(localeOf(run.context)).wasiOutputLimit, { limit: outputLimit })
-    return kept === '' ? [note] : [kept, note]
+    return kept === '' ? note : [kept].concat(note)
   }
 
   const complete = (id: number, value: string | undefined, error: string | undefined, cancelled: boolean): void => {
@@ -294,7 +300,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     } else if (cancelled) {
       finish(run, { output: stopped.join('\n'), exitCode: EXIT_INTERRUPTED })
     } else {
-      const shown = limited(run, error ?? value)
+      const shown = limited(run, error ?? value, error !== undefined)
       finish(run, { output: run.logs.concat(shown).join('\n'), exitCode: error === undefined ? 0 : 1 })
     }
     pump()

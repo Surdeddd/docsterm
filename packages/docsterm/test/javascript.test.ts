@@ -563,9 +563,28 @@ describe('output limit', () => {
     const { writes, context } = session()
     await expect(backend.run('big()', context)).resolves.toEqual({ output: `vvvvvvv\n${LIMIT_NOTE(12)}`, exitCode: 0 })
     expect(writes).toEqual(['abcd\n'])
-    await expect(backend.run('fail()')).resolves.toEqual({ output: `abcd\nError: \n${LIMIT_NOTE(12)}`, exitCode: 1 })
+    await expect(backend.run('fail()')).resolves.toEqual({ output: `abcd\nError: ${'e'.repeat(20)}`, exitCode: 1 })
     await expect(backend.run('small()')).resolves.toEqual({ output: 'abcd\n1', exitCode: 0 })
     await expect(backend.run('flood()')).resolves.toEqual({ output: `${'x'.repeat(12)}\n${LIMIT_NOTE(12)}`, exitCode: 0 })
+  })
+
+  it('notes the limit only when something was dropped, and always shows the first line of the error [R-9]', async () => {
+    const replies: Record<string, (id: number) => WorkerMessage> = {
+      'fits()': (id) => ({ type: 'result', id, value: "'vvvvv'" }),
+      'long()': (id) => ({ type: 'result', id, error: "Uncaught Error: boom {\n  code: 'E_BOOM'\n}" }),
+      'flood()': (id) => ({ type: 'result', id, error: 'Uncaught Error: boom' }),
+    }
+    const worker = new FakeWorker((message, self) => {
+      self.emit({ type: 'log', id: message.id, text: message.code === 'flood()' ? 'x'.repeat(50) : 'abcd' })
+      queueMicrotask(() => self.emit((replies[message.code] as (id: number) => WorkerMessage)(message.id)))
+    })
+    const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
+    await backend.init(host())
+    await expect(backend.run('fits()')).resolves.toEqual({ output: "abcd\n'vvvvv'", exitCode: 0 })
+    await expect(backend.run('long()')).resolves.toEqual({ output: `abcd\nUncaught Error: boom {\n${LIMIT_NOTE(12)}`, exitCode: 1 })
+    const { writes, context } = session()
+    await expect(backend.run('flood()', context)).resolves.toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(writes).toEqual(['x'.repeat(12), `\n${LIMIT_NOTE(12)}\n`])
   })
 
   it('caps output that arrives between commands as well [review: output cap]', async () => {
