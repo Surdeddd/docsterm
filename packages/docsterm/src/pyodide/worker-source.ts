@@ -467,6 +467,7 @@ let cancelled = false
 let chain = Promise.resolve()
 let budget = Infinity
 let used = 0
+let full = false
 const queued = new Set()
 const interrupted = new Set()
 const decoders = [new TextDecoder(), new TextDecoder()]
@@ -481,7 +482,7 @@ const emit = (text, owner) => {
     post({ type: 'output', id, text })
     return
   }
-  if (used >= budget) return
+  if (full) return
   if (used + text.length <= budget) {
     used += text.length
     post({ type: 'output', id, text })
@@ -489,7 +490,7 @@ const emit = (text, owner) => {
   }
   let kept = text.slice(0, budget - used)
   if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
-  used = budget
+  full = true
   if (kept) post({ type: 'output', id, text: kept })
   post({ type: 'truncated', id })
 }
@@ -634,6 +635,7 @@ const run = async (request) => {
   cancelled = false
   budget = request.outputLimit > 0 ? request.outputLimit : Infinity
   used = 0
+  full = false
   let exitCode = 1
   let task = null
   try {

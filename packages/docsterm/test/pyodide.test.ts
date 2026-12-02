@@ -1268,6 +1268,14 @@ describe('pyodide backend output ownership', () => {
         exitCode: 0,
       })
       expect(await small.run("print('1234567')")).toEqual({ output: '1234567', exitCode: 0 })
+      expect(await small.run("print('1234567'); print('more')")).toEqual({
+        output: '1234567\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 0,
+      })
+      expect(await small.run("print('1234567'); 1/0")).toEqual({
+        output: '1234567\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 1,
+      })
       expect(await small.run("print('a' + '😀' * 5)")).toEqual({
         output: 'a😀😀😀\noutput limit reached (8 characters), the rest is dropped',
         exitCode: 0,
