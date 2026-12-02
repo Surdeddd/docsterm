@@ -502,7 +502,12 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const onStdin = ({ id, data }) => {
-    if (!isId(id) || typeof data !== 'string' || data.length > config.maxStdinLength || !data) return
+    if (!isId(id) || typeof data !== 'string' || !data) return
+    if (data.length > config.maxStdinLength) {
+      limitedLog('stdin-dropped', { id })
+      if (active?.id === id) inputDropped()
+      return
+    }
     if (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data))) {
       limitedLog('stdin-dropped', { id })
       inputDropped()

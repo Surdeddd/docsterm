@@ -1056,6 +1056,22 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
+  it('tells the reader when a stdin message is longer than MAX_STDIN_LENGTH', async () => {
+    const capped = await startServer({ MAX_STDIN_LENGTH: '1000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(capped.url)
+      const run = client.start(1, 'stty -echo; printf ready; sleep 1; echo end')
+      await run.waitFor('ready')
+      run.stdin('x'.repeat(1500))
+      expect(await run.done).toMatchObject({
+        output: 'ready\r\ndocsterm-server: too much input at once; some of it was dropped\r\nend\r\n',
+        code: 0,
+      })
+    } finally {
+      await capped.stop()
+    }
+  })
+
   it('recovers on its own when a program in the shell takes the line that ends the discard', async () => {
     const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
     try {
