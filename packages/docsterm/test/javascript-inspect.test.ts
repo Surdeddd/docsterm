@@ -273,6 +273,29 @@ describe('inspect: built-in objects', () => {
     expect(inspect(new RangeError())).toBe('RangeError')
   })
 
+  it('SharedArrayBuffer, DataView and arguments [JS-25]', () => {
+    const args = (function (..._items: unknown[]) {
+      return arguments
+    })(1, 2)
+    const none = (function () {
+      return arguments
+    })()
+    expect([
+      inspect(new SharedArrayBuffer(4)),
+      inspect(new DataView(new ArrayBuffer(2), 1)),
+      inspect({ v: new DataView(new ArrayBuffer(1)) }),
+      inspect(args),
+      inspect(none),
+    ]).toEqual([
+      nodeInspect(new SharedArrayBuffer(4)),
+      'DataView {\n  [byteLength]: 1,\n  [byteOffset]: 1,\n  [buffer]: ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }\n}',
+      '{\n  v: DataView {\n    [byteLength]: 1,\n    [byteOffset]: 0,\n    [buffer]: ArrayBuffer { [Uint8Contents]: <00>, [byteLength]: 1 }\n  }\n}',
+      "[Arguments] { '0': 1, '1': 2 }",
+      '[Arguments] {}',
+    ])
+    expect(nodeInspect(new SharedArrayBuffer(4))).toBe('SharedArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 }')
+  })
+
   it('an error subclass that sets this.name prints only the header [JS-9]', () => {
     class ValidationError extends Error {
       constructor(message: string) {

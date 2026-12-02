@@ -108,6 +108,10 @@ export function createInspector(): Inspector {
   const mapSize = getter(Map.prototype, 'size')
   const regExpSource = getter(RegExp.prototype, 'source')
   const bufferLength = getter(ArrayBuffer.prototype, 'byteLength')
+  const sharedLength = typeof SharedArrayBuffer === 'function' ? getter(SharedArrayBuffer.prototype, 'byteLength') : undefined
+  const viewLength = getter(DataView.prototype, 'byteLength')
+  const viewOffset = getter(DataView.prototype, 'byteOffset')
+  const viewBuffer = getter(DataView.prototype, 'buffer')
 
   const BUILT_INS: string[] = Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z][a-zA-Z0-9]+$/.test(name))
 
@@ -700,6 +704,7 @@ export function createInspector(): Inspector {
         if (keys.length === 0) return base
       } else if (constructor === 'Object') {
         if (label !== '') braces[0] = prefixFor(constructor, label, 'Object') + '{'
+        if (attempt(() => objectToString(value) === '[object Arguments]', false)) braces[0] = '[Arguments] {'
         if (keys.length === 0) return braces[0] + '}'
       } else if (regExpSource !== undefined && value !== RegExpPrototype && passes(() => regExpSource(value))) {
         base = regExpToString(value)
@@ -727,6 +732,16 @@ export function createInspector(): Inspector {
       } else if (bufferLength !== undefined && passes(() => bufferLength(value))) {
         braces[0] = prefixFor(constructor, label, 'ArrayBuffer') + '{'
         formatter = () => formatArrayBuffer(ctx, value as ArrayBuffer)
+      } else if (sharedLength !== undefined && passes(() => sharedLength(value))) {
+        braces[0] = prefixFor(constructor, label, 'SharedArrayBuffer') + '{'
+        formatter = () => formatArrayBuffer(ctx, value as ArrayBuffer)
+      } else if (viewLength !== undefined && viewOffset !== undefined && viewBuffer !== undefined && passes(() => viewLength(value))) {
+        braces[0] = prefixFor(constructor, label, 'DataView') + '{'
+        formatter = (depth) => [
+          '[byteLength]: ' + formatNumber(viewLength(value) as number),
+          '[byteOffset]: ' + formatNumber(viewOffset(value) as number),
+          '[buffer]: ' + nested(ctx, viewBuffer(value), depth),
+        ]
       } else if (passes(() => weakMapHas(value, {}))) {
         braces[0] = prefixFor(constructor, label, 'WeakMap') + '{'
         formatter = () => ['<items unknown>']
