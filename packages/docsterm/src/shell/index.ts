@@ -533,6 +533,8 @@ const openTarget = (fd: number, mode: 'read' | 'write' | 'append', target: strin
   const fail = (message: string): number => complain(io.fds.get(2) ?? NULL_SINK, message)
   const { fs } = scope.rt
   if (target === '') return fail(`: ${new FsError('ENOENT', target).message}`)
+  const detached = fs.detached(scope.state.cwd, target)
+  if (detached) return fail(`${target}: ${new FsError(detached === 'self' ? 'EISDIR' : 'ENOENT', target).message}`)
   const path = fs.resolve(scope.state.cwd, target)
   const stream = standardStream(path)
   if (mode === 'read') {
