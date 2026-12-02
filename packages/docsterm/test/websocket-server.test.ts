@@ -1013,6 +1013,26 @@ describe('websocket reference server: sessions', () => {
       }
     }, 30_000)
 
+    it('prints nothing but its own log lines when the shell exits with input it did not read', async () => {
+      const exiting = await startServer({ READY_WAIT_MS: '1000' })
+      try {
+        const client = await connectReady(exiting.url)
+        const run = client.start(1, 'stty raw -echo; printf started; sleep 1; exit 7')
+        await run.waitFor('started')
+        for (let index = 0; index < 8; index += 1) run.stdin(`${index}${'x'.repeat(3999)}`)
+        expect((await run.done).code).toBe(7)
+        expect(await client.run(2, 'echo after')).toMatchObject({ output: 'after\r\n', code: 0 })
+        expect(
+          exiting
+            .logs()
+            .split('\n')
+            .filter((line) => line !== '' && !line.startsWith('docsterm-server')),
+        ).toEqual([])
+      } finally {
+        await exiting.stop()
+      }
+    }, 30_000)
+
     it('delivers the same input whole to a program that reads it', async () => {
       const reading = await startServer({ ...fast, STDIN_BURST_BYTES: '65536' })
       try {
