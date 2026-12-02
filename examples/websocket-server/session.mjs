@@ -306,7 +306,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     try {
       await boot()
     } catch {
-      if (!disposed) close(1011, 'sandbox unavailable')
+      if (!disposed) abandonSession()
     }
   }
 
@@ -504,7 +504,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
         active = null
         send({ type: 'exit', id: run.id, code, prompt: currentPrompt() })
       }
-      close(1011, 'sandbox unavailable')
+      abandonSession()
       return
     }
     if (disposed || active !== run) return

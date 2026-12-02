@@ -1253,6 +1253,55 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
+  it('answers the waiting command when the sandbox that replaces a lost one cannot start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-slow-shell-'))
+    const env = join(dir, 'env.sh')
+    const marker = join(dir, 'started')
+    const shell = join(dir, 'sh')
+    writeFileSync(env, 'stty() { sleep 0.8; command stty "$@"; }\n')
+    writeFileSync(shell, `#!/bin/sh\n[ -e '${marker}' ] && exit 1\n: > '${marker}'\nENV=${env} exec /bin/sh "$@"\n`, {
+      mode: 0o755,
+    })
+    const slow = await startServer({ LOCAL_SHELL: shell, BOUNDARY_TIMEOUT_MS: '1500', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connect(slow.url)
+      await client.ready()
+      const first = client.start(1, 'echo first', {}, 40_000)
+      expect(await first.done).toMatchObject({
+        output: 'docsterm-server: the sandbox could not be restarted\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+    } finally {
+      await slow.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('answers the queued command when the sandbox that replaces an exited one cannot start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-once-shell-'))
+    const marker = join(dir, 'started')
+    const shell = join(dir, 'sh')
+    writeFileSync(shell, `#!/bin/sh\n[ -e '${marker}' ] && exit 1\n: > '${marker}'\nexec /bin/sh "$@"\n`, { mode: 0o755 })
+    const once = await startServer({ LOCAL_SHELL: shell, READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(once.url)
+      const first = client.start(1, "(trap '' INT; printf started; sleep 1); exit 3")
+      await first.waitFor('started')
+      first.cancel()
+      const second = client.start(2, 'echo second')
+      expect((await first.done).output).toBe('started^Cexit\r\ndocsterm-server: the sandbox could not be restarted\r\n')
+      expect(await second.done).toMatchObject({
+        output: 'docsterm-server: the sandbox could not be restarted\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+    } finally {
+      await once.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('writes the release line again before a BOUNDARY_TIMEOUT_MS of 1000 runs out', async () => {
     const strict = await startServer({ BOUNDARY_TIMEOUT_MS: '1000', READY_WAIT_MS: '1000' })
     try {
