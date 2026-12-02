@@ -39,7 +39,7 @@ Each connection creates a container and then attaches to it through node-pty:
 
 ```text
 docker create --rm -i -t --pull never --network none --log-driver none --memory 256m --memory-swap 256m
-  --cpus 0.5 --pids-limit 128 --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
+  --cpus 0.5 --pids-limit 128 --ulimit nofile=1024:1024 --shm-size 8m --read-only --tmpfs /work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700
   --tmpfs /tmp:rw,size=16m,uid=65534,gid=65534,mode=1777 -w /work --user 65534:65534
   --cap-drop ALL --security-opt no-new-privileges -e HOME=/work -e TERM=xterm-256color
   --label docsterm.sandbox=1 --label docsterm.owner=<host>/<server pid> --name docsterm-<random> <IMAGE> sh
@@ -51,6 +51,7 @@ docker start --attach --interactive --detach-keys ctrl-^,ctrl-_ <container id>
 - `--log-driver none`: Docker keeps no log of the container's output, so a program that prints without end cannot fill the host disk. The server reads the output from the pty and never needs `docker logs`.
 - `/work` is the home directory and the only large writable place, owned by the sandbox user. It allows `exec` so that tutorials can run `./script.sh`; Docker mounts tmpfs `noexec` by default.
 - `/tmp` is a small writable tmpfs, because many tools expect it.
+- `--ulimit nofile=1024:1024` limits open files per process (Docker's default is over a million), and `--shm-size 8m` shrinks `/dev/shm` from 64 MB.
 - `--detach-keys` moves Docker's detach sequence away from Ctrl+P, which `vi`, `less` and shells use. The server also drops every `Ctrl+_` that directly follows a `Ctrl+^` in what it writes to the container, so no key sequence a reader types can detach the CLI and tear the sandbox down; the price is that a program such as nano or Emacs never sees `Ctrl+_` right after `Ctrl+^`.
 - Creating the container separately means the server always knows its id, so it can remove it even when the reader disconnects during the start. The container is removed (`docker rm -f`, which kills it first; retried a few times) when the reader disconnects, after the idle or session limit, after `exit` (a fresh one is started) and when the server receives SIGINT, SIGTERM or SIGHUP (exit code 0). An uncaught error is logged as `crash`, the server removes its sandboxes the same way and exits with 1. A connection slot is freed only once its container is gone, so the number of containers never exceeds `MAX_CONNECTIONS`.
 - At startup and every five minutes the server removes labelled containers that are not running and older than a minute, and containers whose owning server on this host is no longer running (left behind by a SIGKILL). To clean up by hand: `docker ps -aq --filter label=docsterm.sandbox=1 | xargs docker rm -f`.
