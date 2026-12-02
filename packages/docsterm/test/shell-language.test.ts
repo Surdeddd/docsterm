@@ -344,6 +344,7 @@ const golden: Array<[string, Step[]]> = [
       ['echo "${V#}" "${V#*}" "[${V##*}]" "${V%*}" "[${V%%*}]" ${V#"*"} ${V#a*?} "[${V%%?X*}]"', 'aXbXc aXbXc [] aXbXc [] aXbXc bXc []\n'],
       ['V=abcabc; echo ${V#*b*c} "[${V##*b*c}]" ${V%a*c} "[${V%%a*c}]" ${V%b*} ${V#b*}', 'abc [] abc [] abca abcabc\n'],
       ['V=привет; echo ${V#п?} ${V%%е*} ${V%[[:alpha:]]}', 'ивет прив приве\n'],
+      ['X="[z-a]x"; echo "${X#[z-a]}" "${X#[z-a]*}" "${X%[z-a]}" "${X#\\[z-a]}"', '[z-a]x [z-a]x [z-a]x x\n'],
     ],
   ],
   [
@@ -611,6 +612,18 @@ describe('pattern matching stays safe', () => {
     const result = await runLine(createDemoShell(), `echo ${brackets} [R]*; X=a; echo \${X#${'['.repeat(10_000)}}`)
     expect(Date.now() - started).toBeLessThan(500)
     expect(result.screen).toBe(`${brackets} README.md\na\n`)
+  })
+
+  it.each([
+    ['reversed ranges before one closing bracket', `${'[z-a'.repeat(10_000)}]`],
+    ['class openers before one closing bracket', `${'[[:'.repeat(20_000)}]`],
+    ['brackets around classes with no closing bracket of their own', '[[:alpha:]'.repeat(10_000)],
+    ['brackets before one closing bracket', `${'['.repeat(20_000)}]`],
+  ])('compiles %s in linear time', async (_shape, pattern) => {
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${pattern}; X=a; echo \${X#${pattern}}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${pattern}\na\n`)
   })
 
   it('trims the trailing newlines of a substitution in linear time', async () => {

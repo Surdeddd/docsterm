@@ -782,10 +782,17 @@ type PatternToken = { star: true } | { star: false; matches(char: string): boole
 
 const STAR: PatternToken = { star: true }
 const ANY: PatternToken = { star: false, matches: () => true }
+const NOTHING: PatternToken = { star: false, matches: () => false }
+
+const CLASS_LOOKAHEAD = Math.max(...Object.keys(POSIX_CLASSES).map((name) => name.length)) + 2
 
 const escapeClassChar = (char: string): string => (/[\\^$.*+?()[\]{}|/-]/.test(char) ? `\\${char}` : char)
 
-const bracketToken = (chars: readonly PatternChar[], open: number): { token: PatternToken; end: number } | null => {
+const bracketToken = (
+  chars: readonly PatternChar[],
+  open: number,
+  unclosed: Uint8Array,
+): { token: PatternToken; end: number } | null => {
   let index = open + 1
   let negate = false
   const first = chars[index]
@@ -794,19 +801,22 @@ const bracketToken = (chars: readonly PatternChar[], open: number): { token: Pat
     index += 1
   }
   let body = ''
+  const visited: number[] = []
   for (let start = index; index < chars.length; index += 1) {
+    if (unclosed[index]) break
     const current = chars[index] as PatternChar
     if (current.char === ']' && current.active && index > start) {
       try {
         const test = new RegExp(`^[${negate ? '^' : ''}${body}]$`, 'u')
         return { token: { star: false, matches: (char) => test.test(char) }, end: index }
       } catch {
-        return null
+        return { token: NOTHING, end: index }
       }
     }
+    if (index > start) visited.push(index)
     if (current.char === '[' && current.active && chars[index + 1]?.char === ':') {
       const rest = chars
-        .slice(index + 2)
+        .slice(index + 2, index + 2 + CLASS_LOOKAHEAD)
         .map((entry) => entry.char)
         .join('')
       const named = /^([a-z]+):\]/.exec(rest)
@@ -820,6 +830,7 @@ const bracketToken = (chars: readonly PatternChar[], open: number): { token: Pat
     const isRange = current.char === '-' && current.active && body !== '' && chars[index + 1]?.char !== ']'
     body += isRange ? '-' : escapeClassChar(current.char)
   }
+  for (const position of visited) unclosed[position] = 1
   return null
 }
 
@@ -849,10 +860,7 @@ const matchTokens = (tokens: readonly PatternToken[], text: readonly string[]): 
 
 const compileTokens = (chars: readonly PatternChar[]): PatternToken[] => {
   const tokens: PatternToken[] = []
-  let lastClose = -1
-  chars.forEach(({ char, active }, index) => {
-    if (active && char === ']') lastClose = index
-  })
+  const unclosed = new Uint8Array(chars.length)
   for (let index = 0; index < chars.length; index += 1) {
     const { char, active } = chars[index] as PatternChar
     if (active && char === '*') {
@@ -863,7 +871,7 @@ const compileTokens = (chars: readonly PatternChar[]): PatternToken[] => {
       tokens.push(ANY)
       continue
     }
-    const bracket = active && char === '[' && lastClose > index + 1 ? bracketToken(chars, index) : null
+    const bracket = active && char === '[' ? bracketToken(chars, index, unclosed) : null
     if (bracket) {
       tokens.push(bracket.token)
       index = bracket.end
