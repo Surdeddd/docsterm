@@ -199,6 +199,20 @@ class Discarded extends Error {
   }
 }
 
+type UnwindKind = 'stop'
+
+class Unwind extends Error {
+  readonly kind: UnwindKind
+  readonly status: number
+
+  constructor(kind: UnwindKind, status: number) {
+    super(`unwind: ${kind}`)
+    this.name = 'Unwind'
+    this.kind = kind
+    this.status = status
+  }
+}
+
 const discard = (error: unknown, sink: Sink, locale: Locale): never => {
   if (!(error instanceof ExpansionError)) throw error
   sink.write(`${SHELL_NAME}: ${error.localized(getMessages(locale))}\n`)
@@ -413,6 +427,7 @@ const substitute = async (script: Script, scope: Scope): Promise<string> => {
     if (!(error instanceof Discarded)) throw error
     scope.substitution.status = 1
   }
+  if (scope.rt.stopped()) throw new Unwind('stop', CANCELLED.exitCode)
   return output.text().replace(/\n+$/, '')
 }
 
@@ -859,6 +874,7 @@ export function createShellBackend(options: ShellBackendOptions = {}): Backend {
     const execution = runScript(script, { stdout: terminal, stderr: terminal }, state, runtime)
       .catch((error: unknown) => {
         if (error instanceof Discarded) return 1
+        if (error instanceof Unwind) return error.status
         throw error
       })
       .then(finish)

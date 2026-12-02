@@ -614,6 +614,56 @@ describe('shell run lifecycle', () => {
     },
   )
 
+  it.each([
+    ['X=$(stopper)', 'echo "[$X]"', '[old]\n'],
+    ['A=$(stopper) X=late', 'echo "[$A][$X]"', '[][old]\n'],
+    ['echo ${Y:=$(stopper)}', 'echo "[${Y-unset}]"', '[unset]\n'],
+    ['echo hi > f.txt$(stopper)', 'cat f.txt', 'keep\n'],
+    ['X=$(echo $(stopper))', 'echo "[$X]"', '[old]\n'],
+  ])('leaves variables and files alone once the run was stopped while expanding %j', async (line, check, expected) => {
+    const aborter = new AbortController()
+    const shell = createShellBackend({
+      files: { 'f.txt': 'keep\n' },
+      commands: {
+        stopper: () => {
+          aborter.abort()
+          return 'value\n'
+        },
+      },
+    })
+    await shell.run('X=old', context())
+    const ctx = context({ signal: aborter.signal })
+    expect(await shell.run(line, ctx)).toEqual({ output: '', exitCode: 130 })
+    await flush()
+    const after = context()
+    await shell.run(`echo $?; ${check}`, after)
+    expect([ctx.written, after.written]).toEqual([[], ['130\n', expected]])
+  })
+
+  it('keeps a newer assignment when a substitution stopped with Ctrl+C finishes later', async () => {
+    let release = () => {}
+    const shell = createShellBackend({
+      commands: {
+        slow: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ stdout: 'late\n' })
+          }),
+      },
+    })
+    await shell.run('X=old', context())
+    const aborter = new AbortController()
+    const abandoned = shell.run('X=$(slow)', context({ signal: aborter.signal }))
+    await flush()
+    aborter.abort()
+    await expect(abandoned).resolves.toEqual({ output: '', exitCode: 130 })
+    await shell.run('X=new', context())
+    release()
+    await flush()
+    const check = context()
+    await shell.run('echo "[$X]"', check)
+    expect(check.written).toEqual(['[new]\n'])
+  })
+
   it('ignores cancel and Ctrl+C once the line has finished', async () => {
     const shell = createShellBackend({ files })
     const ctx = context()
