@@ -140,6 +140,11 @@ const golden: Array<[string, Step[]]> = [
       ['true >&-; echo $?', '0\n'],
       ['echo hi 2>&-', 'hi\n'],
       ['mixed 2>&-', 'a\nb\nout\n'],
+      ['echo hi > /dev/fd/1', 'hi\n'],
+      ['echo oops > /dev/fd/2 | upper', 'oops\n'],
+      ['echo oops 2>/dev/null >/dev/fd/2', ''],
+      ['echo hi | upper < /dev/stdin; echo hi | upper </dev/fd/0', 'HI\nHI\n'],
+      ['echo hi > /dev/fd/5', 'docsterm: /dev/fd/5: No such file or directory\n', 1],
     ],
   ],
   [

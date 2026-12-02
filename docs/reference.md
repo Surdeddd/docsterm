@@ -89,7 +89,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 **Syntax.** The reference is POSIX `sh` as `bash --posix` implements it, with GNU coreutils behaviour in a UTF-8 locale:
 
 - pipelines `|` and `|&`, lists `&&`, `||`, `;` and newlines, negation `!`;
-- redirects `>`, `>>`, `<`, `>|`, `2>`, `2>&1`, `>&2`, `&>`, `&>>`, `n>&-`, and `/dev/null`, `/dev/stdout`, `/dev/stderr`; `>&file` sends stdout and stderr to `file`, as in bash;
+- redirects `>`, `>>`, `<`, `>|`, `2>`, `2>&1`, `>&2`, `&>`, `&>>`, `n>&-`, and `/dev/null`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`; `>&file` sends stdout and stderr to `file`, as in bash;
 - single quotes, double quotes (with `$` expansion and `\` escapes) and backslashes;
 - `$VAR`, `${VAR}`, `${VAR:-default}` and the other `-`, `=`, `?`, `+` forms with and without `:`, `${#VAR}`, `${VAR#pattern}`, `##`, `%`, `%%`, `$?`, `$$`, `$#`, `$0`, `$(command)` and backticks;
 - `~`, brace expansion `{a,b}` and `{1..3}`, field splitting of unquoted expansions;

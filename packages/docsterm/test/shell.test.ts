@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getMessages } from '../src/messages.js'
 import { builtins } from '../src/shell/builtins.js'
+import { standardStream } from '../src/shell/context.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { ShellFileSystem, normalizePath } from '../src/shell/fs.js'
 import {
@@ -43,6 +44,15 @@ const label = (token: Token): string => {
 }
 
 const builtinNames = [...new Set([...Object.keys(builtins), 'clear', 'help', 'less', 'more'])].sort()
+
+describe('standardStream', () => {
+  it('names the descriptor behind /dev/stdin, /dev/stdout, /dev/stderr and /dev/fd/N', () => {
+    const streams = ['/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/fd/0', '/dev/fd/2', '/dev/fd/12']
+    const others = ['/dev/fd/', '/dev/fd/x', '/dev/null', 'dev/stdin']
+    expect(streams.map(standardStream)).toEqual([0, 1, 2, 0, 2, 12])
+    expect(others.map(standardStream)).toEqual([null, null, null, null])
+  })
+})
 
 describe('normalizePath', () => {
   it('collapses dots and duplicate slashes', () => {

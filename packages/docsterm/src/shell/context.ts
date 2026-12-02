@@ -28,3 +28,11 @@ export interface CommandResult {
 export type ShellCommandOutcome = CommandResult | string | InteractiveRun
 
 export type ShellCommand = (ctx: CommandContext) => ShellCommandOutcome | Promise<ShellCommandOutcome>
+
+const STANDARD_STREAMS: Readonly<Record<string, number>> = { '/dev/stdin': 0, '/dev/stdout': 1, '/dev/stderr': 2 }
+
+export function standardStream(path: string): number | null {
+  if (Object.hasOwn(STANDARD_STREAMS, path)) return STANDARD_STREAMS[path] as number
+  const descriptor = /^\/dev\/fd\/(\d+)$/.exec(path)?.[1]
+  return descriptor === undefined ? null : Number(descriptor)
+}

@@ -12,7 +12,7 @@ import type {
 } from '../types.js'
 import { builtins } from './builtins.js'
 import { completeShell } from './complete.js'
-import type { CommandContext, CommandResult, ShellCommand } from './context.js'
+import { standardStream, type CommandContext, type CommandResult, type ShellCommand } from './context.js'
 import { FsError, ShellFileSystem, dirnameOf, normalizePath, type FileTree } from './fs.js'
 import { compareNames } from './locale.js'
 import { lessCommand } from './pager.js'
@@ -64,10 +64,6 @@ const SPECIAL_BUILTINS = new Set(['export', 'unset'])
 const WIDGET_BUILTINS = ['explain', 'history']
 const INTERRUPT = '\x03'
 const TYPEAHEAD_LIMIT = 4096
-const STANDARD_STREAMS = new Map([
-  ['/dev/stdout', 1],
-  ['/dev/stderr', 2],
-])
 const CANCELLED: BackendRunResult = { output: '', exitCode: 130 }
 const REFUSED = Symbol('refused')
 
@@ -523,7 +519,9 @@ const openTarget = (fd: number, mode: 'read' | 'write' | 'append', target: strin
   const { fs } = scope.rt
   if (target === '') return fail(`: ${new FsError('ENOENT', target).message}`)
   const path = fs.resolve(scope.state.cwd, target)
+  const stream = standardStream(path)
   if (mode === 'read') {
+    if (stream === 0) return null
     const content = fs.read(path)
     if (content === null) return fail(`${target}: ${readFailure(fs, path)}`)
     if (fd === 0) {
@@ -532,9 +530,10 @@ const openTarget = (fd: number, mode: 'read' | 'write' | 'append', target: strin
     }
     return null
   }
-  const alias = STANDARD_STREAMS.get(path)
-  if (alias !== undefined) {
-    io.fds.set(fd, io.fds.get(alias) ?? NULL_SINK)
+  if (stream !== null) {
+    const sink = io.fds.get(stream)
+    if (!sink) return fail(`${target}: ${new FsError('ENOENT', target).message}`)
+    io.fds.set(fd, sink)
     return null
   }
   try {
