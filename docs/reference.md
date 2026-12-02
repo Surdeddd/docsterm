@@ -98,7 +98,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `#` comments;
 - a trailing `\`, an unclosed quote or a trailing `|`, `&&`, `||` continues the command on a new line with the `'> '` prompt.
 
-**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
+**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. `env NAME=value command` runs a command with variables the shell does not keep. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
 
 `less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), and when their output is not the terminal (a pipe, a file, `/dev/null`, `$( )`) they copy like `cat`, as GNU `less` does: `less log | head -2`.
 
@@ -111,7 +111,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `ls missing` exits 1, as on BSD; GNU exits 2.
 - Brace expansion stops at 10 000 words and 256 nesting levels.
 - `grep -E` and `grep -P` run JavaScript regular expressions on the page's main thread with no time limit: a pattern with catastrophic backtracking freezes the tab.
-- Missing: pager `/` search, `grep -f`, running a command through `env`, the `total` line of `ls -l`.
+- Missing: pager `/` search, `grep -f`, the `total` line of `ls -l`.
 - The shell runs on the page's main thread: a custom command that computes synchronously for a long time blocks the page. Ctrl+C reaches commands through `ctx.signal`.
 
 ### `docsterm/javascript`

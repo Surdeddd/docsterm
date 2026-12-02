@@ -1542,6 +1542,34 @@ describe('standard stream paths as operands [SB-6]', () => {
   })
 })
 
+describe('env runs a command [SB-7]', () => {
+  it('env A=1 cmd runs cmd with the extra variable and leaves the shell environment unchanged', async () => {
+    const shell = createShellBackend({
+      files: demoTree(),
+      cwd: '/project',
+      env: { HOME: '/home/reader' },
+      commands: { greet: (ctx) => `${ctx.env.GREETING ?? '-'} ${ctx.env.HOME ?? '-'} ${ctx.argv.slice(1).join(' ')}\n` },
+    })
+    expect(await shell.run('env GREETING=hi greet a -l; echo "[$GREETING]"')).toEqual({
+      output: 'hi /home/reader a -l\n[]',
+      exitCode: 0,
+    })
+    expect(await shell.run('env -i GREETING=yo greet; env -u HOME greet; echo hi | env A=1 cat')).toEqual({
+      output: 'yo - \n- - \nhi',
+      exitCode: 0,
+    })
+    expect(await shell.run('env A=1 nope; echo $?')).toEqual({
+      output: "env: 'nope': No such file or directory\n127",
+      exitCode: 0,
+    })
+    expect(await shell.run('env A=1 false')).toEqual({ output: '', exitCode: 1 })
+  })
+
+  it('reports the command as not found when the context has no exec', async () => {
+    expect(await sb.sh('env A=1 echo hi')).toEqual(failed("env: 'echo': No such file or directory\n", 127))
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({

@@ -2026,19 +2026,27 @@ const find: ShellCommand = (ctx) => {
   return io.result()
 }
 
-const env = withOptions({ flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' } }, (ctx, options, io) => {
+const ENV_SPEC: OptionSpec = { flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
+
+const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
   const listed: Record<string, string> = options.flags.has('i') ? {} : { ...ctx.env }
   for (const name of options.values.get('u') ?? []) delete listed[name]
-  for (const operand of options.operands) {
+  const command = [...options.operands]
+  while (command.length > 0 && (command[0] as string).indexOf('=') > 0) {
+    const operand = command.shift() as string
     const equals = operand.indexOf('=')
-    if (equals <= 0) {
-      io.err(`env: '${operand}': ${ENOENT}\n`, 127)
-      return io.result()
-    }
     listed[operand.slice(0, equals)] = operand.slice(equals + 1)
   }
-  io.out(joinLines(Object.keys(listed).sort().map((name) => `${name}=${listed[name]}`)))
-  return io.result()
+  const name = command[0]
+  if (name === undefined) {
+    io.out(joinLines(Object.keys(listed).sort().map((key) => `${key}=${listed[key]}`)))
+    return io.result()
+  }
+  if (!ctx.exec || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
+    io.err(`env: '${name}': ${ENOENT}\n`, 127)
+    return io.result()
+  }
+  return io.result(await ctx.exec(command, { env: listed, stdin: ctx.stdin }))
 })
 
 const exportCommand = withOptions({ flags: 'p' }, (ctx, options, io) => {
