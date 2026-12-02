@@ -1426,6 +1426,10 @@ describe('printf', () => {
     expect(await sb.sh("printf '%f\\n' .")).toEqual(failed("printf: '.': expected a numeric value\n", 1, '0.000000\n'))
   })
 
+  it('printf %#o adds no second leading zero [SB-21]', async () => {
+    expect(await sb.sh("printf '%#.3o %#o %#o %#x %#.3x\\n' 8 8 0 0 255")).toEqual(ok('010 010 0 0 0x0ff\n'))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))

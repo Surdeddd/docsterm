@@ -944,7 +944,8 @@ const formatConversion = (
     let body = magnitude.toString(conversion === 'o' ? 8 : 'xX'.includes(conversion) ? 16 : 10)
     if (conversion === 'X') body = body.toUpperCase()
     if (precision !== undefined) body = body.padStart(precision, '0')
-    const prefix = flags.includes('#') && magnitude !== 0n ? (ALTERNATE_PREFIX[conversion] ?? '') : ''
+    const leadingZero = conversion === 'o' && body.startsWith('0')
+    const prefix = flags.includes('#') && magnitude !== 0n && !leadingZero ? (ALTERNATE_PREFIX[conversion] ?? '') : ''
     const sign = signed ? signOf(value < 0n, flags) : ''
     return padNumber(sign, prefix, body, flags, width, precision === undefined)
   }
