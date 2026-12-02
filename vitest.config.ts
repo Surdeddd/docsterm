@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    projects: ['packages/*/vitest.config.ts', 'packages/*/vitest.browser.config.ts'],
+    projects: ['packages/*/vitest.config.ts', 'packages/*/vitest.*.config.ts'],
     coverage: {
       include: ['packages/docsterm/src/**/*.{ts,tsx}'],
       exclude: ['packages/docsterm/src/javascript/runtime.ts'],
