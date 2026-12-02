@@ -4,6 +4,7 @@ import { ShellFileSystem, type FileTree } from '../src/shell/fs.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { isOptionError, parseOptions } from '../src/shell/options.js'
 import { isInteractiveRun, type BackendRunResult, type InteractiveRun, type RunContext } from '../src/types.js'
+import { excess as timingExcess } from './timing.js'
 
 const README = '# demo app\n\nDeployed with the orbit CLI.\nRun `orbit help` to start.\n'
 const REGIONS = 'name,region\nalpha,eu-central\nbeta,us-east\ngamma,eu-west\n'
@@ -2064,21 +2065,13 @@ describe('review round 1', () => {
     const ASCII = 'The quick brown fox jumps over the lazy dog, then twice more.'
     const input = (line: string, count: number): string =>
       Array.from({ length: count }, (_, index) => `${index % 7 === 0 ? line.toUpperCase() : line}\n`).join('')
-    const timed = async (line: string, stdin: string): Promise<number> => {
-      const start = performance.now()
-      await sb.sh(line, { stdin })
-      return performance.now() - start
-    }
-    const excess = async (line: string, baseline: string, stdin: string, factor: number, slack: number): Promise<number> => {
-      const rounds: number[] = []
-      for (let round = 0; round < 8; round += 1) {
-        let base = 0
-        for (let repeat = 0; repeat < 4; repeat += 1) base += await timed(baseline, stdin)
-        const took = await timed(line, stdin)
-        if (round > 0) rounds.push(took / ((base / 4) * factor + slack))
-      }
-      return rounds.sort((a, b) => a - b)[3] as number
-    }
+    const excess = (line: string, baseline: string, stdin: string, factor: number, slack: number): Promise<number> =>
+      timingExcess(
+        () => sb.sh(line, { stdin }),
+        () => sb.sh(baseline, { stdin }),
+        factor,
+        slack,
+      )
 
     it(
       'keeps uniq -i within a few times plain uniq',
