@@ -116,6 +116,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
       createWorker,
       onOutput: (text) => host?.write(text),
       onStuck: (stale) => restart(stale),
+      onFatal: (stale, reason, status) => crash(stale, reason, status),
     })
 
   const restart = (stale: WorkerSession): void => {
@@ -123,6 +124,13 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
     stale.close(130)
     session = open()
     if (host) host.write(`${getMessages(lastLocale ?? host.locale ?? 'en').runtimeRestarted}\n`)
+  }
+
+  const crash = (stale: WorkerSession, reason: string, status: number | null): void => {
+    if (session !== stale) return
+    const messages = getMessages(lastLocale ?? host?.locale ?? 'en')
+    stale.fail(reason === '' ? '' : `${formatMessage(messages.pyodideCrashed, { reason })}\n`, status ?? 1)
+    if (stale.info) restart(stale)
   }
 
   const settled = async (): Promise<WorkerSession | null> => {

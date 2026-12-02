@@ -385,7 +385,23 @@ const flush = (owner) => {
   for (const decoder of decoders) emit(decoder.decode(), owner)
 }
 
+let dead = false
+
+const fatal = (error) => {
+  if (dead) return
+  dead = true
+  flush(current)
+  const exited = Number.isInteger(error.status)
+  post({ type: 'fatal', status: exited ? error.status & 255 : null, reason: exited ? '' : errorName(error) })
+}
+
+const errorName = (error) => (error instanceof Error ? error.name + ': ' + error.message : String(error))
+
 const uncaught = (error) => {
+  if (error && error.pyodide_fatal_error === true) {
+    fatal(error)
+    return
+  }
   const text = error instanceof Error && typeof error.type === 'string' ? error.message : String(error)
   emit(text.endsWith('\n') ? text : text + '\n', current)
 }

@@ -165,6 +165,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 - `pip install <package>` (also `%pip` and `!pip`; `-q`, `--pre`, `--no-deps` and `-U` are accepted) installs pure-Python wheels from PyPI and Pyodide packages through micropip.
 - `input()` prints its prompt and raises `EOFError: reading input is not supported in this terminal`.
 - `exit()`, `quit()` and `sys.exit(n)` end the command with status `n & 0xFF` (`True` is 1; a non-integer code is printed and gives 1).
+- When the runtime itself dies, the command ends and the runtime restarts: `os._exit(n)` ends with status `n & 0xFF`, and a fatal error such as a JavaScript stack overflow inside Python prints `Python runtime crashed: RangeError: Maximum call stack size exceeded` and ends with 1.
 - Files live in Pyodide's in-memory file system and disappear on reload or restart.
 - After Ctrl+C the terminal shows only `^C`, as with the other backends.
 - For production, self-host the runtime with `indexURL`: from the CDN the files load without an integrity check.

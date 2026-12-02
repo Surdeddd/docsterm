@@ -16,6 +16,7 @@ export interface SessionSettings {
   createWorker(source: string): PyodideWorker
   onOutput(text: string): void
   onStuck(session: WorkerSession): void
+  onFatal(session: WorkerSession, reason: string, status: number | null): void
 }
 
 export class WorkerBlockedError extends Error {}
@@ -29,6 +30,7 @@ type WorkerReply =
   | { type: 'done'; id: number; exitCode: number }
   | { type: 'checked'; id: number; complete: boolean }
   | { type: 'pieces'; id: number; pieces: string[] }
+  | { type: 'fatal'; status: number | null; reason: string }
 
 interface RunSlot {
   write(text: string): void
@@ -71,6 +73,10 @@ const parseReply = (data: unknown): WorkerReply | null => {
     case 'pieces':
       return isId(reply.id) && Array.isArray(reply.pieces) && reply.pieces.every((piece) => typeof piece === 'string')
         ? { type: 'pieces', id: reply.id, pieces: reply.pieces as string[] }
+        : null
+    case 'fatal':
+      return typeof reply.reason === 'string' && (reply.status === null || isId(reply.status))
+        ? { type: 'fatal', status: reply.status, reason: reply.reason }
         : null
     default:
       return null
@@ -248,7 +254,16 @@ export class WorkerSession {
       this.checks.get(reply.id)?.(reply.complete)
     } else if (reply.type === 'pieces') {
       this.splits.get(reply.id)?.(reply.pieces)
+    } else if (reply.type === 'fatal') {
+      this.settings.onFatal(this, reply.reason, reply.status)
     }
+  }
+
+  fail(text: string, exitCode: number): void {
+    if (this.closed) return
+    if (text !== '') this.report(text)
+    this.rejectBoot(new Error(text.trimEnd()))
+    this.close(exitCode)
   }
 
   private workerError(event: unknown): void {

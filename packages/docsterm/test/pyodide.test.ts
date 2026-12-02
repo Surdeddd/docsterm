@@ -1067,6 +1067,50 @@ describe('pyodide backend output ownership', () => {
   }, RUN_TIMEOUT)
 })
 
+describe('pyodide backend runtime crashes', () => {
+  const probe = newProbe()
+  const host = recordingHost()
+  const backend = realBackend(probe, { packages: [] })
+
+  beforeAll(() => backend.init(host), BOOT_TIMEOUT)
+  afterAll(() => backend.dispose())
+
+  it('ends a command whose runtime suffers a fatal error with a message and restarts the runtime', async () => {
+    const setup = [
+      'import sys',
+      'sys.setrecursionlimit(10**6)',
+      'class A:',
+      '    def __getattr__(self, name):',
+      '        return getattr(self, name)',
+      '',
+    ].join('\n')
+    expect(await capture(backend, setup)).toEqual({ text: '', exitCode: 0 })
+    const [seen, workers] = [host.writes.length, probe.workers]
+    const crashed = numbered(await capture(backend, 'A().x'))
+    const frame = '  File "<python-input-N>", line 5 in __getattr__'
+    expect(crashed).toEqual({
+      text: [
+        'Stack (most recent call first):',
+        ...Array<string>(50).fill(frame),
+        'Python runtime crashed: RangeError: Maximum call stack size exceeded',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[RESTARTED], 1])
+    expect(await capture(backend, '1 + 1')).toEqual({ text: '2\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('ends a command that calls os._exit(3) with status 3 and restarts the runtime', async () => {
+    expect(await capture(backend, 'kept = 1')).toEqual({ text: '', exitCode: 0 })
+    const [seen, workers] = [host.writes.length, probe.workers]
+    expect(await capture(backend, 'import os\nos._exit(3)')).toEqual({ text: '', exitCode: 3 })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[RESTARTED], 1])
+    expect(await capture(backend, "'kept' in globals()")).toEqual({ text: 'False\n', exitCode: 0 })
+    expect([probe.errors, probe.unhandled]).toEqual([[], []])
+  }, RUN_TIMEOUT)
+})
+
 describe('pyodide backend lifecycle', () => {
   it(
     'boots again after dispose and reuses one worker for a second init',
@@ -1323,6 +1367,48 @@ describe('pyodide backend defaults and failures', () => {
       workers[0]?.terminated,
       workers[0]?.posted.map((message) => (message as WorkerMessage).type),
     ]).toEqual([[BANNER, 'среда перезапущена, переменные сброшены\n'], 2, true, ['boot', 'run', 'interrupt']])
+    backend.dispose()
+  })
+
+  it('reports a runtime crash in the run locale, or to the host between commands, and restarts each time', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createPyodideBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(answersReady)
+        workers.push(worker)
+        return worker
+      },
+    })
+    const host = recordingHost('en')
+    await backend.init(host)
+    const chunks: string[] = []
+    const running = backend.run('crash()', {
+      write: (text) => void chunks.push(text),
+      signal: new AbortController().signal,
+      columns: 80,
+      rows: 24,
+      locale: 'ru',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[0]?.emit({ type: 'fatal', status: null, reason: 'RangeError: Maximum call stack size exceeded' })
+    expect([await running, chunks]).toEqual([
+      { output: '', exitCode: 1 },
+      ['среда Python аварийно завершилась: RangeError: Maximum call stack size exceeded\n'],
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[1]?.emit({ type: 'fatal', status: 7, reason: '' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[2]?.emit({ type: 'fatal', status: null, reason: 'Error: lost' })
+    expect([host.writes, workers.map((worker) => worker.terminated)]).toEqual([
+      [
+        BANNER,
+        'среда перезапущена, переменные сброшены\n',
+        'среда перезапущена, переменные сброшены\n',
+        'среда Python аварийно завершилась: Error: lost\n',
+        'среда перезапущена, переменные сброшены\n',
+      ],
+      [true, true, true, false],
+    ])
     backend.dispose()
   })
 
