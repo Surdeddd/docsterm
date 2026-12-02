@@ -316,6 +316,7 @@ function isRecoverable(acorn: Acorn, source: string): boolean {
   if (failure === null) return false
   const message = failure.message
   if (message.startsWith('Unterminated template') || message.startsWith('Unterminated comment')) return true
+  if (message.startsWith('Missing catch or finally clause')) return Number((failure as { raisedAt?: unknown }).raisedAt) >= source.length
   if (endsWithLineContinuation(source)) return message.startsWith('Unterminated string constant')
   const position = (failure as { pos?: unknown }).pos
   if (typeof position !== 'number') return false
@@ -396,25 +397,26 @@ function tailHoisted(acorn: Acorn, tail: string): Hoisted {
   const opening = new Set([types.parenL, types.bracketL, types.braceL, types.dollarBraceL])
   const closing = new Set([types.parenR, types.bracketR, types.braceR])
   const hoisted: Hoisted = { functions: [], vars: [] }
+  const declarations: Array<{ depth: number; binding: boolean }> = []
   let depth = 0
-  let declaration = -1
-  let binding = false
   let named = false
   try {
     for (const token of acorn.tokenizer(tail, OPTIONS)) {
       if (opening.has(token.type)) depth += 1
       else if (closing.has(token.type)) depth -= 1
-      if (depth < declaration) declaration = -1
+      let declaration = declarations.at(-1)
+      while (declaration !== undefined && depth < declaration.depth) {
+        declarations.pop()
+        declaration = declarations.at(-1)
+      }
       const name = token.type === types.name ? String((token as Token & { value: unknown }).value) : null
       if (name !== null && named) hoisted.functions.push(name)
-      else if (name !== null && binding && declaration !== -1) hoisted.vars.push(name)
-      else if (token.type === types._var) {
-        declaration = depth
-        binding = true
-      } else if (depth === declaration) {
-        if (token.type === types.eq) binding = false
-        else if (token.type === types.comma) binding = true
-        else if (token.type === types.semi) declaration = -1
+      else if (name !== null && declaration?.binding === true) hoisted.vars.push(name)
+      else if (token.type === types._var) declarations.push({ depth, binding: true })
+      else if (declaration !== undefined && depth === declaration.depth) {
+        if (token.type === types.eq) declaration.binding = false
+        else if (token.type === types.comma) declaration.binding = true
+        else if (token.type === types.semi) declarations.pop()
       }
       named = token.type === types._function || (named && token.type === types.star)
     }
@@ -493,6 +495,9 @@ function statementStart(source: string, comments: readonly Comment[], from: numb
   }
 }
 
+const endsInsideToken = (failure: unknown): boolean =>
+  /^Unterminated (template|comment)/.test(String((failure as { message?: unknown }).message))
+
 function splitWith(acorn: Acorn, text: string): string[] {
   if (text.trim() === '') return []
   const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
@@ -504,10 +509,13 @@ function splitWith(acorn: Acorn, text: string): string[] {
     acorn.parse(source, { ...OPTIONS, onComment: comments, program })
   } catch (error) {
     if (wrapObject(acorn, source) !== null) return [trimBlankLines(text)]
-    if (!isRecoverable(acorn, source)) return /^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`) ? [trimUnfinished(text)] : [text]
+    if (!isRecoverable(acorn, source)) {
+      const object = /^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`)
+      return [(object && endsInsideToken(parseFailure(acorn, `(${source}`)) ? trimUnfinished : trimBlankLines)(text)]
+    }
     markDirectives(program.body, source)
     tail = { start: statementStart(source, comments, program.body[program.body.length - 1]?.end ?? 0), end: source.length }
-    if (/^Unterminated (template|comment)/.test(String((error as { message?: unknown }).message))) finish = trimUnfinished
+    if (endsInsideToken(error)) finish = trimUnfinished
   }
   const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
   const later = tail === null ? undefined : tailHoisted(acorn, source.slice(tail.start))

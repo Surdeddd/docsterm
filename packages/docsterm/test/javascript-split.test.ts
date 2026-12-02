@@ -47,12 +47,25 @@ describe('split', () => {
     expect(await split(`\n\n${fn}\n\n\ntotal([1, 2])\n\n`)).toEqual([fn, 'total([1, 2])'])
   })
 
-  it('gives back a wrong text as one piece, even when it also ends unfinished', async () => {
+  it('gives back a wrong text as one piece without blank lines around it, even when it also ends unfinished', async () => {
     expect(await split('let x = 1\nlet y = ;\nx')).toEqual(['let x = 1\nlet y = ;\nx'])
-    expect(await split('let x = 1\nlet y = ;\nfoo(\n')).toEqual(['let x = 1\nlet y = ;\nfoo(\n'])
+    expect(await split('let x = 1\nlet y = ;\nfoo(\n')).toEqual(['let x = 1\nlet y = ;\nfoo('])
+    expect(await split('\n\nconsole.log(1)\nlet y = ;\n\n')).toEqual(['console.log(1)\nlet y = ;'])
     expect(await split('let x = 1\nlet x = [')).toEqual(['let x = 1\nlet x = ['])
     expect(await split('a()\n{\n  "a": 1,')).toEqual(['a()\n{\n  "a": 1,'])
-    expect(await split('{ a b\n')).toEqual(['{ a b\n'])
+    expect(await split('{ a b\n')).toEqual(['{ a b'])
+    expect(await split('a()\ntry {\n  b()\n}\nc()')).toEqual(['a()\ntry {\n  b()\n}\nc()'])
+  })
+
+  it('takes a try block without catch or finally at the very end as unfinished, and before another statement as wrong', async () => {
+    expect(await split('a()\ntry {\n  b()\n}')).toEqual(['a()', 'try {\n  b()\n}'])
+    expect(await split('a()\ntry {\n  b()\n} // later\n\n')).toEqual(['a()', 'try {\n  b()\n} // later'])
+    const { backend: js } = backend()
+    await js.split?.('1')
+    expect(await js.isComplete?.('try {\n  b()\n}')).toBe(false)
+    expect(await js.isComplete?.('function f() {\n  try {\n  }')).toBe(false)
+    expect(await js.isComplete?.('try {\n  b()\n}\nc()')).toBe(true)
+    expect(await js.isComplete?.('try {\n  b()\n} finally {}')).toBe(true)
   })
 
   it('gives the finished statements before an unfinished tail as pieces, and the tail as the last piece', async () => {
@@ -66,6 +79,8 @@ describe('split', () => {
     expect(await split('#!/usr/bin/env node\nconsole.log(1)\nfoo(')).toEqual(['#!/usr/bin/env node\nconsole.log(1)', 'foo('])
     expect(await split('a();\n;\nb(')).toEqual(['a();', ';\nb('])
     expect(await split('a()\nb()\n/* note')).toEqual(['a()', 'b()\n/* note'])
+    expect(await split('a() // note\nfoo(')).toEqual(['a() // note', 'foo('])
+    expect(await split('a() /* c */\nfoo(')).toEqual(['a() /* c */', 'foo('])
   })
 
   it('keeps an unfinished tail with the statements that share its line, or that it continues', async () => {
@@ -73,12 +88,14 @@ describe('split', () => {
     expect(await split('a = b\n(c')).toEqual(['a = b\n(c'])
     expect(await split('const x = \n1 +\n')).toEqual(['const x = \n1 +'])
     expect(await split('\n\n{\n  "a": 1,\n')).toEqual(['{\n  "a": 1,'])
+    expect(await split('{\n  "a": 1,\n\n\n')).toEqual(['{\n  "a": 1,'])
   })
 
   it('drops blank lines after an unfinished tail, but keeps those inside an unfinished template or comment', async () => {
     expect(await split('let x = 1\nfoo(\n\n\n')).toEqual(['let x = 1', 'foo('])
     expect(await split('const a = 1\nconst s = `line\n\n')).toEqual(['const a = 1', 'const s = `line\n'])
     expect(await split('a()\nb()\n/* note\n\n')).toEqual(['a()', 'b()\n/* note\n'])
+    expect(await split('{\n  "a": `x\n\n')).toEqual(['{\n  "a": `x\n'])
     expect(await split("const a = 1\nconst s = 'one \\\n")).toEqual(['const a = 1', "const s = 'one \\"])
   })
 
@@ -91,6 +108,8 @@ describe('split', () => {
       'function total() { return sum() }\ntotal()\nfunction sum() {',
       'gen()\nfunction* gen() {',
       'console.log(k)\nfor (var k in obj) {',
+      'console.log(b)\nvar a = function () { var inner = 1 }, b = [',
+      'console.log(b)\nvar a = { var: 1 }, b = [',
       "'use strict'\nx = 1\nfoo(",
       '"directive"\n"use strict"\nx = 1\nfoo(',
     ]

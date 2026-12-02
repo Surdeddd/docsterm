@@ -1684,6 +1684,48 @@ describe('a block whose last statement is unfinished, in a session with the real
     shell.dispose()
   })
 
+  it('runs a wrong block without the blank lines around it: no stray prompt rows, the same error position', async () => {
+    const { shell, rows, commands } = await terminal()
+    expect(await shell.run('\n\nconsole.log(1)\nlet y = ;\n\n')).toEqual({
+      exitCode: 1,
+      output: 'Uncaught SyntaxError: Unexpected token (2:8)',
+    })
+    await until(() => rows().at(-1) === '> ')
+    expect(rows().slice(-4)).toEqual(['> console.log(1)', '... let y = ;', 'Uncaught SyntaxError: Unexpected token (2:8)', '> '])
+    expect(rows().filter((row) => row === '> ' || row === '... ')).toEqual(['> '])
+    expect(commands()).toEqual([['console.log(1)\nlet y = ;', 1]])
+    shell.dispose()
+  })
+
+  it('runs what comes before a try block that still lacks catch or finally, and finishes it with finally typed next', async () => {
+    const block = "console.log('A')\ntry {\n  console.log('B')\n}"
+    const pasted = await terminal()
+    pasted.shell.input(`\x1b[200~${block}\n\x1b[201~`)
+    await until(() => pasted.rows().at(-1) === '... ')
+    expect(pasted.rows().slice(-6)).toEqual(["> console.log('A')", 'A', '> try {', "...   console.log('B')", '... }', '... '])
+    pasted.shell.input('finally {}\r')
+    await until(() => pasted.rows().at(-1) === '> ')
+    expect(pasted.rows().slice(-3)).toEqual(['... finally {}', 'B', '> '])
+    expect(pasted.commands()).toEqual([
+      ["console.log('A')", 0],
+      ["try {\n  console.log('B')\n}\nfinally {}", 0],
+    ])
+    pasted.shell.dispose()
+    const ran = await terminal()
+    expect(await ran.shell.run(block)).toEqual({ exitCode: 2, output: '' })
+    expect(ran.commands()).toEqual([["console.log('A')", 0]])
+    expect(ran.events.filter((event) => event.type === 'error')).toEqual([incomplete])
+    expect(await ran.shell.run(`${block}\nconsole.log('C')`)).toEqual({
+      exitCode: 1,
+      output: 'Uncaught SyntaxError: Missing catch or finally clause (2:0)',
+    })
+    expect(ran.commands()).toEqual([
+      ["console.log('A')", 0],
+      [`${block}\nconsole.log('C')`, 1],
+    ])
+    ran.shell.dispose()
+  })
+
   it('takes about as long for a long block with an unfinished tail as for the same block finished', async () => {
     const { shell } = await terminal()
     const items: string[] = []
