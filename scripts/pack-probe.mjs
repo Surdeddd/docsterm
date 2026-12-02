@@ -23,6 +23,7 @@ export const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk', 'vue', 'svelte'
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
 const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact'])
 const STUB_MODULE = 'export {};'
+const UNCHECKED_USAGE = /\.(?:tsx|mts|cts|jsx|js|mjs|cjs)$/
 const RESOLUTIONS = {
   nodenext: { module: 'nodenext', moduleResolution: 'nodenext' },
   bundler: { module: 'esnext', moduleResolution: 'bundler' },
@@ -202,11 +203,36 @@ export function importVerdict({ exports, stub }) {
   return stub ? { ok: true, detail: 'stub: exports nothing yet' } : { ok: false, detail: 'no exports' }
 }
 
+export const isStub = (module, declaration) =>
+  module.trim() === STUB_MODULE && declaration.trim() === STUB_MODULE
+
+export function declarationOf(dir, name) {
+  const installed = join(dir, 'node_modules/docsterm')
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  const types = manifest.exports?.[name === 'root' ? '.' : `./${name}`]?.types
+  const file = typeof types === 'string' ? join(installed, types) : ''
+  return isFile(file) ? readFileSync(file, 'utf8') : ''
+}
+
 export function usageFiles(dir = USAGE_DIR) {
   if (!existsSync(dir)) return []
   return readdirSync(dir)
     .filter((name) => name.endsWith('.ts') && isFile(join(dir, name)))
     .sort()
+}
+
+export function ignoredUsageFiles(dir = USAGE_DIR) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => UNCHECKED_USAGE.test(name) && isFile(join(dir, name)))
+    .sort()
+}
+
+export function usageSummary(version, usages, ignored) {
+  const parts = [version]
+  if (usages.length > 0) parts.push(`usage: ${usages.join(', ')}`)
+  if (ignored.length > 0) parts.push(`ignored (not .ts): ${ignored.join(', ')}`)
+  return parts.join(', ')
 }
 
 function checkTarball(files, staged) {
@@ -241,17 +267,20 @@ function checkFootprint(dir, consumer) {
   record('docsterm alone installs only @xterm/* and acorn', consumer, ok, detail || 'no package-lock.json')
 }
 
+const importOutcome = ({ exports, module }, declaration) =>
+  importVerdict({ exports, stub: isStub(module, declaration) })
+
 async function checkImports(dir, consumer, entries) {
-  for (const { specifier } of entries) {
+  for (const { name, specifier } of entries) {
     const code = [
       "import { readFileSync } from 'node:fs'",
       `const specifier = ${JSON.stringify(specifier)}`,
       'const entry = await import(specifier)',
-      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8').trim()",
-      `process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, stub: text === ${JSON.stringify(STUB_MODULE)} }))`,
+      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8')",
+      'process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, module: text }))',
     ].join('\n')
     const result = await run(process.execPath, ['--input-type=module', '--eval', code], dir)
-    const verdict = result.ok ? importVerdict(JSON.parse(result.stdout)) : { ok: false, detail: firstError(result.stderr) }
+    const verdict = result.ok ? importOutcome(JSON.parse(result.stdout), declarationOf(dir, name)) : { ok: false, detail: firstError(result.stderr) }
     record(`node import ${specifier}`, consumer, verdict.ok, verdict.detail)
   }
 }
@@ -296,7 +325,9 @@ async function checkTypes(dir, consumer, entries) {
   const files = ['check.ts', ...usages.map((name) => `usage/${name}`)]
   const tsc = join(dir, 'node_modules/typescript/bin/tsc')
   const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
-  const version = usages.length > 0 ? `${found}, usage: ${usages.join(', ')}` : found
+  const ignored = ignoredUsageFiles()
+  if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
+  const version = usageSummary(found, usages, ignored)
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
     const config = {
       compilerOptions: {

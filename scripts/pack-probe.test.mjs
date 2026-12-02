@@ -8,14 +8,18 @@ import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import {
+  declarationOf,
   entryPoints,
   footprint,
+  ignoredUsageFiles,
   importVerdict,
+  isStub,
   orphanFiles,
   PEERS,
   prepackProblems,
   typeCheckSource,
   usageFiles,
+  usageSummary,
 } from './pack-probe.mjs'
 
 const PROBE = fileURLToPath(new URL('./pack-probe.mjs', import.meta.url))
@@ -152,6 +156,61 @@ test('pack-probe: an entry without exports passes only while it is the untouched
       { ok: false, detail: 'no exports' },
     ],
   )
+})
+
+test('pack-probe: an entry is a stub only while both its module and its declaration file are exactly export {}', () => {
+  const stub = 'export {};\n'
+  const filled = 'export type Props = { a: 1 };\n'
+  assert.deepEqual(
+    [
+      isStub(stub, stub),
+      isStub(`${stub}\n`, ` ${stub}`),
+      isStub(stub, filled),
+      isStub(filled, stub),
+      isStub(stub, ''),
+      isStub('import "solid-js";\nexport {};\n', stub),
+    ],
+    [true, true, false, false, false, false],
+  )
+  assert.deepEqual(importVerdict({ exports: 0, stub: isStub(stub, filled) }), { ok: false, detail: 'no exports' })
+  assert.deepEqual(importVerdict({ exports: 0, stub: isStub(stub, stub) }), { ok: true, detail: 'stub: exports nothing yet' })
+})
+
+test('pack-probe: the declaration file of an entry is the types file that the installed manifest names', () => {
+  const dir = mkdtempSync(join(temp, 'consumer-'))
+  const installed = join(dir, 'node_modules/docsterm')
+  mkdirSync(join(installed, 'dist/svelte'), { recursive: true })
+  writeFileSync(
+    join(installed, 'package.json'),
+    JSON.stringify({
+      exports: {
+        '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+        './svelte': { types: './dist/svelte/index.d.ts', default: './dist/svelte/index.js' },
+        './plain': './dist/plain.js',
+      },
+    }),
+  )
+  writeFileSync(join(installed, 'dist/index.d.ts'), 'export declare const root: 1;\n')
+  writeFileSync(join(installed, 'dist/svelte/index.d.ts'), 'export {};\n')
+  assert.deepEqual(
+    [declarationOf(dir, 'root'), declarationOf(dir, 'svelte'), declarationOf(dir, 'plain'), declarationOf(dir, 'missing')],
+    ['export declare const root: 1;\n', 'export {};\n', '', ''],
+  )
+})
+
+test('pack-probe: a usage file with an extension the probe does not check is named in the output', () => {
+  const dir = mkdtempSync(join(temp, 'ignored-'))
+  for (const name of ['vue.ts', 'shims.d.ts', 'preact.tsx', 'solid.mts', 'plain.js', 'notes.md']) writeFileSync(join(dir, name), '')
+  mkdirSync(join(dir, 'nested.tsx'))
+  assert.deepEqual(ignoredUsageFiles(dir), ['plain.js', 'preact.tsx', 'solid.mts'])
+  assert.deepEqual(ignoredUsageFiles(join(dir, 'missing')), [])
+  assert.equal(
+    usageSummary('Version 5.9.3', ['shims.d.ts', 'vue.ts'], ['preact.tsx']),
+    'Version 5.9.3, usage: shims.d.ts, vue.ts, ignored (not .ts): preact.tsx',
+  )
+  assert.equal(usageSummary('Version 5.9.3', ['vue.ts'], []), 'Version 5.9.3, usage: vue.ts')
+  assert.equal(usageSummary('Version 5.9.3', [], []), 'Version 5.9.3')
+  assert.equal(usageSummary('Version 5.9.3', [], ['preact.tsx']), 'Version 5.9.3, ignored (not .ts): preact.tsx')
 })
 
 test('pack-probe: a dist file is an orphan unless src holds its module source or the same file', () => {
