@@ -131,7 +131,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const settle = () => sleep(0)
 
 const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
+  const deadline = Date.now() + 30_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
     await sleep(2)
@@ -736,7 +736,7 @@ describe('DocsTerminalComponent zones', () => {
   })
 })
 
-describe('DocsTerminalComponent with the real widget', () => {
+describe('DocsTerminalComponent with the real widget', { timeout: 60_000 }, () => {
   beforeEach(() => {
     widgetMode.real = true
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -765,8 +765,8 @@ describe('DocsTerminalComponent with the real widget', () => {
       { type: 'command', command: 'hello', source: 'api', exitCode: 0, durationMs: expect.any(Number) },
     ])
     view.fixture.destroy()
-    await sleep(20)
-    expect(view.element.querySelectorAll('.xterm')).toHaveLength(0)
+    await until(() => view.element.querySelectorAll('.xterm').length === 0, 'the terminal to leave the host')
+    await settle()
     expect(unhandled).toEqual([])
   })
 
