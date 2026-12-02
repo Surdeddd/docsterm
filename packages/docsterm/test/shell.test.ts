@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getMessages } from '../src/messages.js'
 import { builtins } from '../src/shell/builtins.js'
-import { standardStream } from '../src/shell/context.js'
+import { standardStream, type ShellCommand } from '../src/shell/context.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { ShellFileSystem, normalizePath } from '../src/shell/fs.js'
 import {
@@ -15,7 +15,7 @@ import {
   type Quoting,
   type Token,
 } from '../src/shell/parse.js'
-import type { Backend, BackendRunResult, RunOutcome } from '../src/types.js'
+import type { Backend, BackendRunResult, RunContext, RunOutcome } from '../src/types.js'
 
 const files = {
   'README.md': 'docsterm\nembeddable terminal\n',
@@ -428,6 +428,97 @@ describe('custom commands', () => {
       },
     })
     expect(await plain(custom.run('echo ok; nothing; number; echo after'))).toEqual({ output: 'ok\nafter', exitCode: 0 })
+  })
+})
+
+describe('ctx.exec', () => {
+  const runContext = () => {
+    const written: string[] = []
+    const aborter = new AbortController()
+    const context: RunContext = { write: (text) => written.push(text), signal: aborter.signal, columns: 80, rows: 24 }
+    return { written, aborter, context }
+  }
+  const cancelled: string[] = []
+  const commands: Record<string, ShellCommand> = {
+    run: async (ctx) => {
+      const status = await ctx.exec?.(ctx.argv.slice(1))
+      ctx.write?.(`[${status}]\n`)
+      return { exitCode: status ?? 0 }
+    },
+    runwith: async (ctx) => {
+      const status = await ctx.exec?.(ctx.argv.slice(1), { env: { ...ctx.env, GREETING: 'hi' }, stdin: 'data' })
+      return `[${status}]\n`
+    },
+    seeit: (ctx) => `${ctx.env.GREETING ?? 'unset'}:${ctx.stdin}:${ctx.cwd}\n`,
+    prog: () => ({
+      onKey: () => {},
+      cancel: () => {
+        cancelled.push('prog')
+      },
+      done: new Promise(() => {}),
+    }),
+    block: (ctx) =>
+      new Promise((resolve) => {
+        ctx.signal?.addEventListener('abort', () => resolve({ stdout: 'too late\n' }))
+      }),
+  }
+  const execShell = () => createShellBackend({ files, cwd: '/src', env: { HOME: '/' }, colors: false, commands })
+
+  it('runs a builtin or custom command with the caller streams and resolves to its status', async () => {
+    const custom = execShell()
+    const outputs: Array<[string, BackendRunResult]> = []
+    for (const line of [
+      'run echo hi',
+      'run false',
+      'run nope x',
+      "run echo '$HOME' '*'",
+      'run echo hi | wc -l',
+      'run less index.ts | wc -l',
+      'run echo saved > out.txt; cat out.txt',
+      'run cat missing 2>/dev/null',
+      'echo piped | run seeit',
+      'GREETING=prefix run seeit',
+      'echo piped | runwith seeit',
+    ]) {
+      outputs.push([line, await plain(custom.run(line))])
+    }
+    expect(outputs).toEqual([
+      ['run echo hi', { output: 'hi\n[0]', exitCode: 0 }],
+      ['run false', { output: '[1]', exitCode: 1 }],
+      ['run nope x', { output: 'nope: command not found\n[127]', exitCode: 127 }],
+      ["run echo '$HOME' '*'", { output: '$HOME *\n[0]', exitCode: 0 }],
+      ['run echo hi | wc -l', { output: '2', exitCode: 0 }],
+      ['run less index.ts | wc -l', { output: '2', exitCode: 0 }],
+      ['run echo saved > out.txt; cat out.txt', { output: 'saved\n[0]', exitCode: 0 }],
+      ['run cat missing 2>/dev/null', { output: '[1]', exitCode: 1 }],
+      ['echo piped | run seeit', { output: 'unset::/src\n[0]', exitCode: 0 }],
+      ['GREETING=prefix run seeit', { output: 'prefix::/src\n[0]', exitCode: 0 }],
+      ['echo piped | runwith seeit', { output: 'hi:data:/src\n[0]', exitCode: 0 }],
+    ])
+  })
+
+  it('refuses an interactive program the way a pipeline does', async () => {
+    const custom = execShell()
+    const { written, context } = runContext()
+    expect(await custom.run('run less index.ts; run prog', context)).toEqual({ output: '', exitCode: 1 })
+    expect(written).toEqual([
+      'less: interactive commands cannot be piped\n',
+      '[1]\n',
+      'prog: interactive commands cannot be piped\n',
+      '[1]\n',
+    ])
+    expect(cancelled).toEqual(['prog'])
+  })
+
+  it('stops the command it runs on Ctrl+C', async () => {
+    const custom = execShell()
+    const { written, aborter, context } = runContext()
+    const pending = custom.run('run block; echo after', context)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    aborter.abort()
+    await expect(pending).resolves.toEqual({ output: '', exitCode: 130 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(written).toEqual([])
   })
 })
 

@@ -617,9 +617,42 @@ const runCommand = async (
     stderr.write(`${name}: command not found\n`)
     return 127
   }
-  const ctx: CommandContext = {
-    argv: fields,
-    stdin: io.input,
+  const ctx = commandContext(fields, io.input, env, { state, rt, stdout, stderr })
+  let value: unknown
+  try {
+    value = await (pager ? lessCommand(ctx, rt.context, { piped: io.piped }) : handler?.(ctx))
+  } catch (error) {
+    if (rt.stopped()) return 130
+    stderr.write(failureLine(name, error))
+    return 1
+  }
+  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt)
+  if (rt.stopped()) return 130
+  const status = writeResult(value, { stdout, stderr })
+  if (stdout instanceof ClosedSink && stdout.written) {
+    stderr.write(`${name}: write error: Bad file descriptor\n`)
+    return 1
+  }
+  return status
+}
+
+interface Caller extends Streams {
+  readonly state: ShellState
+  readonly rt: Runtime
+}
+
+const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
+  const result = normalizeResult(value)
+  if (result.stdout) stdout.write(result.stdout)
+  if (result.stderr) stderr.write(result.stderr)
+  return result.exitCode
+}
+
+const commandContext = (argv: string[], stdin: string, env: Env, caller: Caller): CommandContext => {
+  const { state, rt, stdout, stderr } = caller
+  return {
+    argv,
+    stdin,
     cwd: state.cwd,
     env: guardedEnv(env, rt),
     fs: rt.fs,
@@ -635,25 +668,41 @@ const runCommand = async (
     commands: rt.names,
     lastStatus: state.status,
     locale: rt.locale,
+    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, caller),
   }
+}
+
+const execute = async (argv: string[], stdin: string | undefined, env: Env, caller: Caller): Promise<number> => {
+  const { rt, stdout, stderr } = caller
+  const [name] = argv
+  if (rt.stopped()) return 130
+  if (name === undefined) return 0
+  const pager = INTERACTIVE.has(name) && !rt.custom.has(name)
+  const handler = rt.table.get(name)
+  if (!pager && !handler) {
+    stderr.write(`${name}: command not found\n`)
+    return 127
+  }
+  const refused = (): number => {
+    refuse(name, stderr, true, rt)
+    return 1
+  }
+  if (pager && stdout.tty) return refused()
+  const ctx = commandContext(argv, stdin ?? '', env, caller)
   let value: unknown
   try {
-    value = await (pager ? lessCommand(ctx, rt.context, { piped: io.piped }) : handler?.(ctx))
+    value = await (pager ? lessCommand(ctx, rt.context, { piped: stdin !== undefined }) : handler?.(ctx))
   } catch (error) {
     if (rt.stopped()) return 130
     stderr.write(failureLine(name, error))
     return 1
   }
-  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt)
-  if (rt.stopped()) return 130
-  const result = normalizeResult(value)
-  if (result.stdout) stdout.write(result.stdout)
-  if (result.stderr) stderr.write(result.stderr)
-  if (stdout instanceof ClosedSink && stdout.written) {
-    stderr.write(`${name}: write error: Bad file descriptor\n`)
-    return 1
+  if (isInteractive(value)) {
+    dismiss(value)
+    return rt.stopped() ? 130 : refused()
   }
-  return result.exitCode
+  if (rt.stopped()) return 130
+  return writeResult(value, caller)
 }
 
 const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellState, rt: Runtime): Promise<void> => {

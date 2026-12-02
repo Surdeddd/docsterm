@@ -17,6 +17,7 @@ export interface CommandContext {
   commands?: readonly string[]
   lastStatus?: number
   locale?: Locale
+  exec?(argv: string[], options?: { env?: Record<string, string>; stdin?: string }): Promise<number>
 }
 
 export interface CommandResult {
