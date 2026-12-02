@@ -319,6 +319,33 @@ describe('createJavaScriptBackend protocol', () => {
     expect(workers[1]?.received.filter(isRun).map((message) => (message as RunMessage).code)).toEqual(['1 + 1'])
   })
 
+  it('runs a command sent during the grace of a timed-out command on the restarted runtime [P-1]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker(
+          workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'),
+        )
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host(hostWrites))
+    const stuck = backend.run('await null; while (true) {}')
+    await until(() => workers[0]?.received.some((message) => message.type === 'cancel') === true)
+    const during = backend.run('1 + 1')
+    await delay(20)
+    expect(workers).toHaveLength(1)
+    await expect(stuck).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(workers[1]?.received.filter(isRun).map((message) => (message as RunMessage).code)).toEqual(['1 + 1'])
+    await delay(0)
+    expect(hostWrites).toEqual([])
+  })
+
   it('runs a command sent during the grace of an answered cancel on the same runtime [Fix round 4]', async () => {
     const workers: FakeWorker[] = []
     const hostWrites: string[] = []
