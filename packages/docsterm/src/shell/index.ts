@@ -231,6 +231,7 @@ const guarded =
 
 interface CommandEnv {
   readonly env: Env
+  adopt(values: Env): void
   commit(): void
 }
 
@@ -239,6 +240,10 @@ const commandEnv = (target: Env, rt: Runtime): CommandEnv => {
   const env = createEnv(target)
   return {
     env,
+    adopt: (values) => {
+      Object.assign(env, values)
+      Object.assign(before, values)
+    },
     commit: () => {
       if (rt.stopped()) return
       for (const name of Object.keys(before)) if (!Object.hasOwn(env, name)) delete target[name]
@@ -653,9 +658,10 @@ const runCommand = async (
 interface Caller extends Streams {
   readonly state: ShellState
   readonly rt: Runtime
+  readonly follow?: (values: Env) => void
 }
 
-const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
+const writeResult =(value: unknown, { stdout, stderr }: Streams): number => {
   const result = normalizeResult(value)
   if (result.stdout) stdout.write(result.stdout)
   if (result.stderr) stderr.write(result.stderr)
@@ -664,7 +670,11 @@ const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
 
 const commandContext = (argv: string[], stdin: string, target: Env, caller: Caller): CommandEnv & { ctx: CommandContext } => {
   const { state, rt, stdout, stderr } = caller
-  const { env, commit } = commandEnv(target, rt)
+  const { env, adopt, commit } = commandEnv(target, rt)
+  const follow = (values: Env): void => {
+    adopt(values)
+    caller.follow?.(values)
+  }
   const ctx: CommandContext = {
     argv,
     stdin,
@@ -672,7 +682,9 @@ const commandContext = (argv: string[], stdin: string, target: Env, caller: Call
     env,
     fs: rt.fs,
     setCwd: (path) => {
-      if (!rt.stopped()) changeDirectory(state, path)
+      if (rt.stopped()) return
+      changeDirectory(state, path)
+      follow({ PWD: state.env.PWD, OLDPWD: state.env.OLDPWD })
     },
     write: guarded(stdout, rt),
     writeError: guarded(stderr, rt),
@@ -683,9 +695,9 @@ const commandContext = (argv: string[], stdin: string, target: Env, caller: Call
     commands: rt.names,
     lastStatus: state.status,
     locale: rt.locale,
-    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, caller),
+    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, { ...caller, follow }),
   }
-  return { ctx, env, commit }
+  return { ctx, env, adopt, commit }
 }
 
 const execute = async (argv: string[], stdin: string | undefined, env: Env, caller: Caller): Promise<number> => {

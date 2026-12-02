@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { getMessages } from '../src/messages.js'
 import { builtins } from '../src/shell/builtins.js'
-import { standardStream, type ShellCommand } from '../src/shell/context.js'
+import { standardStream, type CommandContext, type ShellCommand } from '../src/shell/context.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { ShellFileSystem, normalizePath } from '../src/shell/fs.js'
 import {
@@ -494,6 +494,42 @@ describe('ctx.exec', () => {
       ['echo piped | run seeit', { output: 'unset::/src\n[0]', exitCode: 0 }],
       ['GREETING=prefix run seeit', { output: 'prefix::/src\n[0]', exitCode: 0 }],
       ['echo piped | runwith seeit', { output: 'hi:data:/src\n[0]', exitCode: 0 }],
+    ])
+  })
+
+  it('lets a command and the commands it runs see the directory that setCwd sets', async () => {
+    const show = (ctx: CommandContext): string => `PWD=${ctx.env.PWD} OLDPWD=${ctx.env.OLDPWD}\n`
+    const custom = createShellBackend({
+      files,
+      cwd: '/',
+      env: { HOME: '/' },
+      colors: false,
+      commands: {
+        go: (ctx) => {
+          ctx.setCwd('/src')
+          return show(ctx)
+        },
+        goback: async (ctx) => {
+          ctx.setCwd('/src')
+          return { exitCode: await ctx.exec?.(['cd', '-']) }
+        },
+        twice: async (ctx) => {
+          const first = await ctx.exec?.(['cd', 'src'])
+          await ctx.exec?.(['seen'])
+          const second = await ctx.exec?.(['cd', '-'])
+          return `[${first}][${second}]\n${show(ctx)}`
+        },
+        seen: show,
+      },
+    })
+    const outputs: Array<[string, BackendRunResult]> = []
+    for (const line of ['go; cd /', 'goback; pwd', 'twice; pwd; echo "$PWD $OLDPWD"']) {
+      outputs.push([line, await plain(custom.run(line))])
+    }
+    expect(outputs).toEqual([
+      ['go; cd /', { output: 'PWD=/src OLDPWD=/', exitCode: 0 }],
+      ['goback; pwd', { output: '/\n/', exitCode: 0 }],
+      ['twice; pwd; echo "$PWD $OLDPWD"', { output: 'PWD=/src OLDPWD=/\n/\n[0][0]\nPWD=/ OLDPWD=/src\n/\n/ /src', exitCode: 0 }],
     ])
   })
 
