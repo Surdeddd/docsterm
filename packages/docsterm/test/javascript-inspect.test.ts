@@ -2,6 +2,7 @@ import { inspect as nodeInspect } from 'node:util'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { createInspector } from '../src/javascript/inspect.js'
+import { loadXtermCodePointWidth } from '../src/width.js'
 
 const { inspect, format, table } = createInspector()
 
@@ -156,6 +157,14 @@ describe('inspect: objects', () => {
     expect(calls).toBe(0)
   })
 
+  it('an object with 20000 keys is cut after 1000 of them [JS-6]', () => {
+    const wide = Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`k${index}`, index]))
+    const lines = Array.from({ length: 1000 }, (_, index) => `  k${index}: ${index},`)
+    expect(inspect(wide)).toBe(`{\n${lines.join('\n')}\n  ... 19000 more properties\n}`)
+    const fits = Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`k${index}`, index]))
+    expect(inspect(fits).endsWith('  k999: 999\n}')).toBe(true)
+  })
+
   it('marks circular references', () => {
     const self: Record<string, unknown> = { name: 'a' }
     self.self = self
@@ -220,11 +229,120 @@ describe('inspect: built-in objects', () => {
     expect(inspect(value)).toBe(expected)
   })
 
+  it('Response, URL and Headers show their fields: native getters are read, entries of Headers, URLSearchParams and FormData listed [JS-7]', () => {
+    const state = new WeakMap<object, { status: number; headers: Headers }>()
+    const native = (key: string, read: (self: object) => unknown) =>
+      new Proxy(
+        Object.defineProperty(function () {}, 'name', { value: `get ${key}` }),
+        { apply: (_target, self: object) => read(self) },
+      )
+    class FakeResponse {
+      constructor(status: number) {
+        state.set(this, { status, headers: new Headers({ 'content-type': 'text/plain' }) })
+      }
+    }
+    const field = (key: string, read: (self: { status: number; headers: Headers }) => unknown) =>
+      native(key, (self) => {
+        const fields = state.get(self)
+        if (fields === undefined) throw new TypeError('Illegal invocation')
+        return read(fields)
+      })
+    Object.defineProperties(FakeResponse.prototype, {
+      status: { get: field('status', (fields) => fields.status), configurable: true },
+      ok: { get: field('ok', (fields) => fields.status < 300), configurable: true },
+      headers: { get: field('headers', (fields) => fields.headers), configurable: true },
+      broken: { get: native('broken', () => { throw new Error('nope') }), configurable: true },
+      misnamed: { get: native('other', () => 'never read'), configurable: true },
+      derived: { get: () => 'user getter, never called', configurable: true },
+    })
+    const headers = "headers: Headers { 'content-type' => 'text/plain' }"
+    expect(inspect(new FakeResponse(201))).toBe(`FakeResponse {\n  status: 201,\n  ok: true,\n  ${headers}\n}`)
+    expect(inspect(new FakeResponse(201), { breakLength: 120 })).toBe(`FakeResponse { status: 201, ok: true, ${headers} }`)
+    expect(inspect(Object.create(FakeResponse.prototype))).toBe('FakeResponse {}')
+    const event = Object.defineProperty(new FakeResponse(404), 'isTrusted', { get: native('isTrusted', () => false), enumerable: true })
+    expect(inspect(event, { breakLength: 120 })).toBe(`FakeResponse { status: 404, ok: false, ${headers}, isTrusted: false }`)
+    expect(inspect({ deep: { deeper: { response: new FakeResponse(200) } } })).toBe('{ deep: { deeper: { response: [FakeResponse] } } }')
+    expect(inspect(new Intl.NumberFormat('en'))).toBe('NumberFormat [Intl.NumberFormat] {}')
+    const form = new FormData()
+    form.append('name', 'ada')
+    expect([new URLSearchParams('a=1&b=2'), form, new Headers()].map((value) => inspect(value))).toEqual([
+      "URLSearchParams { 'a' => '1', 'b' => '2' }",
+      "FormData { 'name' => 'ada' }",
+      'Headers {}',
+    ])
+  })
+
   it('prints an error as its name and message, in brackets when nested', () => {
     expect(inspect(new Error('boom'))).toBe('Error: boom')
     expect(inspect({ e: new TypeError('bad') })).toBe('{ e: [TypeError: bad] }')
     expect(inspect(Object.assign(new Error('x'), { code: 'E_X' }))).toBe("Error: x { code: 'E_X' }")
     expect(inspect(new RangeError())).toBe('RangeError')
+  })
+
+  it('does not call a user getter that is a bound function, own or inherited [R-10]', () => {
+    let calls = 0
+    const count = function () {
+      calls += 1
+      return 1
+    }
+    const own = Object.defineProperty({}, 'x', { get: count.bind(null), enumerable: true })
+    class Thing {}
+    Object.defineProperty(Thing.prototype, 'y', { get: count.bind(null), configurable: true })
+    expect([inspect(own), inspect(new Thing())]).toEqual(['{ x: [Getter] }', 'Thing {}'])
+    expect(calls).toBe(0)
+  })
+
+  it('SharedArrayBuffer, DataView and arguments [JS-25]', () => {
+    const args = (function (..._items: unknown[]) {
+      return arguments
+    })(1, 2)
+    const none = (function () {
+      return arguments
+    })()
+    expect([
+      inspect(new SharedArrayBuffer(4)),
+      inspect(new DataView(new ArrayBuffer(2), 1)),
+      inspect({ v: new DataView(new ArrayBuffer(1)) }),
+      inspect(args),
+      inspect(none),
+    ]).toEqual([
+      nodeInspect(new SharedArrayBuffer(4)),
+      'DataView {\n  [byteLength]: 1,\n  [byteOffset]: 1,\n  [buffer]: ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }\n}',
+      '{\n  v: DataView {\n    [byteLength]: 1,\n    [byteOffset]: 0,\n    [buffer]: ArrayBuffer { [Uint8Contents]: <00>, [byteLength]: 1 }\n  }\n}',
+      "[Arguments] { '0': 1, '1': 2 }",
+      '[Arguments] {}',
+    ])
+    expect(nodeInspect(new SharedArrayBuffer(4))).toBe('SharedArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 }')
+  })
+
+  it('an error subclass that sets this.name prints only the header [JS-9]', () => {
+    class ValidationError extends Error {
+      constructor(message: string) {
+        super(message)
+        this.name = 'ValidationError'
+      }
+    }
+    expect(inspect(new ValidationError('bad input'))).toBe('ValidationError: bad input')
+    expect(inspect(Object.assign(new Error('shown'), { message: 'shown' }))).toBe('Error: shown')
+    expect(inspect(Object.assign(new Error('x'), { name: 'Other', detail: 1 }))).toBe('Other: x { detail: 1 }')
+    expect(inspect(Object.assign(new Error('x'), { message: 'changed', extra: true }))).toBe('Error: changed { extra: true }')
+  })
+
+  it('an error shows its cause and an AggregateError its errors [JS-8]', () => {
+    expect(inspect(new Error('request failed', { cause: new TypeError('Failed to fetch') }))).toBe(
+      'Error: request failed { [cause]: [TypeError: Failed to fetch] }',
+    )
+    expect(inspect(new Error('wrapped', { cause: 'plain text' }))).toBe("Error: wrapped { [cause]: 'plain text' }")
+    expect(inspect(new AggregateError([new Error('a'), new Error('b')], 'All promises were rejected'))).toBe(
+      'AggregateError: All promises were rejected {\n  [errors]: [ [Error: a], [Error: b] ]\n}',
+    )
+    expect(inspect(Object.assign(new Error('x', { cause: 1 }), { code: 'E_X' }))).toBe("Error: x { code: 'E_X', [cause]: 1 }")
+    expect(inspect(new Error('no cause'))).toBe('Error: no cause')
+  })
+
+  it('cuts an error message longer than 10000 characters [JS-6]', () => {
+    expect(inspect(new Error('x'.repeat(50_000)))).toBe(`Error: ${'x'.repeat(10_000)}... 40000 more characters`)
+    expect(inspect(new Error('x'.repeat(30)), { maxStringLength: 10 })).toBe(`Error: ${'x'.repeat(10)}... 20 more characters`)
   })
 })
 
@@ -242,6 +360,9 @@ describe('format: console.log arguments', () => {
     ['%d with a bigint', ['%d', 1n], '1n'],
     ['%i', ['%i', 3.9], '3'],
     ['%i with a symbol', ['%i', Symbol('s')], 'NaN'],
+    ['%i with a hex string [JS-24]', ['%i', '0x10'], '16'],
+    ['%s with Symbol.toPrimitive [JS-24]', ['%s', { [Symbol.toPrimitive]: () => 'prim' }], 'prim'],
+    ['%s with a Date, a built-in with Symbol.toPrimitive [JS-24]', ['%s', new Date(0)], '1970-01-01T00:00:00.000Z'],
     ['%f', ['%f', '2.5abc'], '2.5'],
     ['%j', ['%j', { a: [1] }], '{"a":[1]}'],
     ['%O', ['%O', { a: { b: { c: { d: { e: 1 } } } } }], '{ a: { b: { c: [Object] } } }'],
@@ -263,6 +384,14 @@ describe('format: console.log arguments', () => {
     const circular: Record<string, unknown> = { a: 1 }
     circular.self = circular
     expect(format(['%j', circular])).toBe('[Circular]')
+  })
+
+  it('lets an error of user conversion code through and degrades only values that cannot be inspected [JS-24]', () => {
+    expect(() => format(['%s', { toString: () => { throw new Error('ts') } }])).toThrow('ts')
+    expect(() => format(['%d', { valueOf: () => { throw new Error('v') } }])).toThrow('v')
+    const unreadable = new Proxy({}, { ownKeys: () => { throw new Error('keys') } })
+    expect(format(['label:', unreadable, 'tail', 3])).toBe('label: [object Object] tail 3')
+    expect(format(['%o and %s', unreadable, unreadable])).toBe('[object Object] and [object Object]')
   })
 })
 
@@ -325,6 +454,28 @@ describe('table', () => {
         '└─────────┴────────┘',
       ].join('\n'),
     )
+  })
+
+  it('table pads ✅ and 🚀 as two cells, as the Unicode 11 terminal draws them [JS-10]', async () => {
+    expect(table([{ status: '✅', name: 'build' }, { status: '🚀', name: 'deploy' }, { status: '☺', name: 'smile' }])).toBe(
+      [
+        '┌─────────┬────────┬──────────┐',
+        '│ (index) │ status │ name     │',
+        '├─────────┼────────┼──────────┤',
+        "│ 0       │ '✅'   │ 'build'  │",
+        "│ 1       │ '🚀'   │ 'deploy' │",
+        "│ 2       │ '☺'    │ 'smile'  │",
+        '└─────────┴────────┴──────────┘',
+      ].join('\n'),
+    )
+    const terminal = await loadXtermCodePointWidth()
+    const { width } = createInspector()
+    const differences: string[] = []
+    for (let code = 0x20; code <= 0x3ffff; code += 1) {
+      if (code >= 0xd800 && code <= 0xdfff) continue
+      if ((width(String.fromCodePoint(code)) === 2) !== (terminal(code) === 2)) differences.push(code.toString(16))
+    }
+    expect(differences).toEqual([])
   })
 })
 

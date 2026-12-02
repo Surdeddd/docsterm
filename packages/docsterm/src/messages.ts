@@ -69,6 +69,8 @@ export interface Messages {
   jsGlobals: string
   jsGlobalNotCloneable: string
   jsInitTimedOut: string
+  jsWorkerWithoutToken: string
+  jsWorkerUntrusted: string
   jsReplDescription: string
   jsParserFailed: string
   aiDoesNotFit: string
@@ -181,13 +183,17 @@ const en: Messages = {
   shellDescription:
     'POSIX-like shell over a virtual file system. Builtins: {builtins}. Syntax: | && || ! ; and newlines, redirects > >> < 2> 2>&1 &> /dev/null, quotes, $VAR ${VAR:-default} ${VAR%pattern} $? $(cmd), globs * ? [abc] [[:alpha:]], braces {a,b} {1..3}, ~, # comments. Not supported: background jobs &, here-documents, subshells ( ), loops, if/case, functions, time, $(( )).',
   shellDescriptionPage: 'Page commands: {names}.',
-  jsTimeoutNote: 'A command that runs longer than {seconds} s is stopped and the runtime restarts, losing all variables.',
+  jsTimeoutNote: 'A command that runs longer than {seconds} s is stopped; a busy loop also restarts the runtime, losing all variables.',
   jsGlobals: 'Predefined globals: {names}.',
   jsGlobalNotCloneable:
     'the global "{name}" cannot be passed to the worker: only cloneable data is allowed (no functions or DOM objects)',
   jsInitTimedOut: 'the JavaScript worker did not start within {seconds} s',
+  jsWorkerWithoutToken:
+    'the JavaScript worker answered without the token of init, so it speaks the 0.8 protocol: run the current WORKER_SOURCE in it, or echo the token in every message (protocol 0.9)',
+  jsWorkerUntrusted:
+    'the JavaScript worker ignored its start message because the event was not trusted: run WORKER_SOURCE in a real Worker, or make the shim give each message event an own isTrusted property set to true',
   jsReplDescription:
-    'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the value of the last expression is printed, top-level await works, and variables, functions and classes persist between commands. console.log, table, dir, count, time and group print to the terminal. There is no DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in fetch, Request, XMLHttpRequest, importScripts and new URL; import() needs an absolute URL.',
+    'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, top-level await works, declarations persist between commands. console.log, table, dir, count, time and group print to the terminal. No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket and Worker; import() needs an absolute URL.',
   jsParserFailed: 'cannot load the JavaScript parser',
   aiDoesNotFit: 'the suggested command does not fit on the screen; ask for a shorter one.',
   noOutputTimeout: 'no output for {seconds} s, command cancelled',
@@ -301,13 +307,17 @@ const ru: Messages = {
   shellDescription:
     'POSIX-подобная оболочка поверх виртуальной файловой системы. Встроенные команды: {builtins}. Синтаксис: | && || ! ; и переводы строк, перенаправления > >> < 2> 2>&1 &> /dev/null, кавычки, $VAR ${VAR:-default} ${VAR%шаблон} $? $(cmd), шаблоны * ? [abc] [[:alpha:]], фигурные скобки {a,b} {1..3}, ~, комментарии #. Не поддерживается: фоновые задачи &, here-документы, подоболочки ( ), циклы, if/case, функции, time, $(( )).',
   shellDescriptionPage: 'Команды страницы: {names}.',
-  jsTimeoutNote: 'Команда дольше {seconds} с останавливается, среда перезапускается, и все переменные теряются.',
+  jsTimeoutNote: 'Команда дольше {seconds} с прерывается; цикл без await перезапускает среду, и переменные теряются.',
   jsGlobals: 'Заранее заданные глобальные переменные: {names}.',
   jsGlobalNotCloneable:
     'глобальную переменную "{name}" нельзя передать в воркер: допустимы только клонируемые данные (без функций и DOM-объектов)',
   jsInitTimedOut: 'JavaScript-воркер не запустился за {seconds} с',
+  jsWorkerWithoutToken:
+    'JavaScript-воркер ответил без токена из init, то есть говорит на протоколе 0.8: запусти в нём текущий WORKER_SOURCE или возвращай этот токен в каждом сообщении (протокол 0.9)',
+  jsWorkerUntrusted:
+    'JavaScript-воркер не принял стартовое сообщение, потому что событие не доверенное: запусти WORKER_SOURCE в настоящем Worker или сделай так, чтобы обёртка давала каждому событию message собственное свойство isTrusted, равное true',
   jsReplDescription:
-    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается значение последнего выражения, await работает на верхнем уровне, а переменные, функции и классы сохраняются между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts и new URL; для import() нужен абсолютный URL.',
+    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() требует абсолютный URL.',
   jsParserFailed: 'не удалось загрузить парсер JavaScript',
   aiDoesNotFit: 'предложенная команда не помещается на экране; попроси команду покороче.',
   noOutputTimeout: 'нет вывода {seconds} с, команда отменена',
