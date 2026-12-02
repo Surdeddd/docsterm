@@ -158,7 +158,7 @@ import { createPyodideBackend } from 'docsterm/pyodide'
 const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 ```
 
-- The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one.
+- The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one. As in the CPython REPL, the last top-level statement of a command is echoed, also when it ends with `;` and for expressions inside a top-level `for`, `if` or `with`.
 - Blocks continue with the `'... '` prompt and end with an empty line; top-level `await` works.
 - A pasted block, a Run button's code and a `run()` argument are dedented and cut into top-level statements (`split`), so a class with blank lines between its methods runs whole; `pip` lines stay commands of their own.
 - Imports of packages that ship with Pyodide (numpy, pandas…) load automatically.

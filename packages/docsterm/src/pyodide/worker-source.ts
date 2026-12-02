@@ -7,6 +7,7 @@ import builtins
 import codeop
 import contextvars
 import functools
+import inspect
 import json
 import linecache
 import math
@@ -22,7 +23,6 @@ import warnings
 import __main__
 import _pyodide
 import pyodide
-from pyodide.code import eval_code_async
 
 _compiler = codeop.CommandCompiler()
 _compiler.compiler.flags |= ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
@@ -228,8 +228,14 @@ async def _armed(awaitable):
 
 
 async def _evaluate(source, filename):
-    result = await eval_code_async(source, __main__.__dict__, filename=filename, dedent=False)
-    sys.displayhook(result)
+    tree = _compiler.compiler(source, filename, 'exec', ast.PyCF_ONLY_AST, incomplete_input=False)
+    for index, statement in enumerate(tree.body):
+        last = index == len(tree.body) - 1
+        item = ast.Interactive([statement]) if last else ast.Module([statement], [])
+        code = _compiler.compiler(item, filename, 'single' if last else 'exec')
+        result = eval(code, __main__.__dict__)
+        if code.co_flags & inspect.CO_COROUTINE:
+            await result
 
 
 def _pip_words(source):

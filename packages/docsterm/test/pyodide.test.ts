@@ -254,9 +254,36 @@ describe('pyodide backend REPL', () => {
       ["'a\\nb'", "'a\\nb'\n"],
       ['[1, 2.5]', '[1, 2.5]\n'],
       ['None', ''],
+      ['1 + 1;', '2\n'],
+      ['[1,\n 2];', '[1, 2]\n'],
+      ['semi = 5', ''],
+      ['semi;  # quiet?', '5\n'],
     ]
     for (const [code, text] of cases) {
-      expect(await capture(backend, code)).toEqual({ text, exitCode: 0 })
+      expect([code, await capture(backend, code)]).toEqual([code, { text, exitCode: 0 }])
+    }
+  }, RUN_TIMEOUT)
+
+  it('echoes expressions inside a top-level for/if/with like the CPython REPL', async () => {
+    const context = [
+      'import contextlib',
+      '@contextlib.asynccontextmanager',
+      'async def ctx():',
+      '    yield 7',
+      '',
+    ].join('\n')
+    const cases: Array<[string, string]> = [
+      ['for i in range(3): i\n', '0\n1\n2\n'],
+      ['if True: 42\n', '42\n'],
+      [context, ''],
+      ['async with ctx() as value:\n    value\n', '7\n'],
+      ['x = 1\n2\n3', '3\n'],
+      ['1; 2', '2\n'],
+      ['def f():\n    1\n', ''],
+      ['f()', ''],
+    ]
+    for (const [code, text] of cases) {
+      expect([code, await capture(backend, code)]).toEqual([code, { text, exitCode: 0 }])
     }
   }, RUN_TIMEOUT)
 
@@ -482,6 +509,20 @@ describe('pyodide backend REPL', () => {
         '    return 1 / 0',
         '           ~~^~~',
         'ZeroDivisionError: division by zero',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    await capture(backend, 'class R:\n    def __repr__(self):\n        raise ValueError("bad repr")\n')
+    expect(numbered(await capture(backend, 'R()'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    R()',
+        '    ~^^',
+        '  File "<python-input-N>", line 3, in __repr__',
+        '    raise ValueError("bad repr")',
+        'ValueError: bad repr',
         '',
       ].join('\n'),
       exitCode: 1,
