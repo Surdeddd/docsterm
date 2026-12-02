@@ -753,6 +753,25 @@ describe('pyodide backend REPL', () => {
     expect(await hostWritesAfter(host, seen)).toEqual(['late\n'])
   }, RUN_TIMEOUT)
 
+  it('ends a background task that calls sys.exit without printing runtime frames', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, sys',
+      'async def f():',
+      '    sys.exit(3)',
+      't = asyncio.ensure_future(f())',
+      'await asyncio.sleep(0.05)',
+      "print('after')",
+    ].join('\n')
+    expect(await capture(backend, code)).toEqual({ text: 'after\n', exitCode: 0 })
+    expect(await capture(backend, 't.done(), type(t.exception()).__name__, t.exception().code')).toEqual({
+      text: "(True, 'SystemExit', 3)\n",
+      exitCode: 0,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect([host.writes.slice(seen), probe.errors, probe.unhandled]).toEqual([[], [], []])
+  }, RUN_TIMEOUT)
+
   it('prints an exception raised in a JS callback and keeps every variable', async () => {
     expect(await capture(backend, "kept = 'v'")).toEqual({ text: '', exitCode: 0 })
     const seen = host.writes.length

@@ -69,7 +69,14 @@ def _on_interrupt(signum, frame):
 
 
 signal.signal(signal.SIGINT, _on_interrupt)
+def _loop_error(loop, context):
+    if not isinstance(context.get('exception'), SystemExit):
+        loop.default_exception_handler(context)
+
+
 asyncio.get_event_loop()._keyboard_interrupt_handler = lambda: None
+asyncio.get_event_loop()._system_exit_handler = lambda code: None
+asyncio.get_event_loop().set_exception_handler(_loop_error)
 
 
 def _raise_if_interrupted():
