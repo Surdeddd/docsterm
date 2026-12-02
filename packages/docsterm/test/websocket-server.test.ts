@@ -1262,6 +1262,15 @@ describe.skipIf(!existsSync('/bin/dash'))('websocket reference server: lines das
     expect(codes).toEqual([2, 2, 2, 2, 2])
     expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
   }, 30_000)
+
+  it('starts holding typed-ahead keys right before the command is parsed, however slow the line is before it', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'stty() { sleep 0.3; command stty "$@"; }')).toMatchObject({ output: '', code: 0 })
+    const run = client.start(2, 'echo (', {}, 20_000)
+    run.stdin('touch LATE\r')
+    expect((await run.done).code).toBe(2)
+    expect(await client.run(3, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
 })
 
 describe('websocket reference server: slow sandbox start', () => {

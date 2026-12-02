@@ -50,7 +50,7 @@ export function quoteForShell(text, maxLineBytes = MAX_LINE_BYTES) {
 
 export function runLine({ command, seq, columns, rows }) {
   const size = columns && rows ? ` rows ${rows} cols ${columns}` : ''
-  return `__dt_s ${seq}; stty echo${size} 2>/dev/null; eval ${quoteForShell(command)}; __dt_end $? ${seq}\n`
+  return `stty echo${size} 2>/dev/null; __dt_s ${seq}; eval ${quoteForShell(command)}; __dt_end $? ${seq}\n`
 }
 
 export const recoveryLine = (seq) => `__dt_r=$?; __dt_s r${seq}; __dt_end $__dt_r ${seq}\n`
