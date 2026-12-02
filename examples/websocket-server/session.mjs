@@ -156,6 +156,11 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     notice(active, 'inputDropped')
   }
 
+  const overflowed = (run) => {
+    if (run.started) inputDropped()
+    else run.overflow = true
+  }
+
   const answer = (request, key, params, code) => {
     send({ type: 'output', id: request.id, chunk: `${noticeText(request.locale, key, params)}\r\n` })
     const exit = { type: 'exit', id: request.id, code }
@@ -204,6 +209,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       recoveryStarted: false,
       abortCode: null,
       held: request.input,
+      overflow: request.overflow,
       holding: true,
       holdTimer: undefined,
       startTimer: undefined,
@@ -242,6 +248,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }
     run.started = true
     clearTimeout(run.startTimer)
+    if (run.overflow) inputDropped()
     holdKeys(run)
   }
 
@@ -555,7 +562,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       answer({ id, locale }, problem[0], problem[1], EXIT_REJECTED)
       return
     }
-    const request = { id, locale, command: normalizeCommand(command), input: '' }
+    const request = { id, locale, command: normalizeCommand(command), input: '', overflow: false }
     if (!active && !queued && shell === 'prompt') {
       startRun(request)
       return
@@ -582,7 +589,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!isId(id) || typeof data !== 'string' || !data) return
     if (data.length > config.maxStdinLength) {
       limitedLog('stdin-dropped', { id })
-      if (active?.id === id) inputDropped()
+      if (queued?.id === id) queued.overflow = true
+      else if (active?.id === id) overflowed(active)
       return
     }
     if (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data))) {
@@ -592,6 +600,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }
     if (queued?.id === id) {
       if (queued.input.length + data.length <= config.maxStdinLength) queued.input += data
+      else queued.overflow = true
       return
     }
     if (!active || active.id !== id || shell !== 'running') return
@@ -599,7 +608,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!active.reason) armTimeout(active)
     if (!active.holding) writeKeys(active, data)
     else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
-    else if (active.started) inputDropped()
+    else overflowed(active)
   }
 
   const onResize = ({ columns, rows }) => {

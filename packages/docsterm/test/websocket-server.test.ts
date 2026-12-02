@@ -1135,6 +1135,27 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   })
 
+  it('tells a queued command, once it starts, that some of its input went over MAX_STDIN_LENGTH', async () => {
+    const capped = await startServer({ MAX_STDIN_LENGTH: '1000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(capped.url)
+      const outputs: string[] = []
+      for (const [round, pieces] of [[600, 600], [1500]].entries()) {
+        const sleeper = client.start(round * 2 + 1, SLEEPER)
+        await sleeper.waitFor('started')
+        sleeper.cancel()
+        const next = client.start(round * 2 + 2, 'echo two')
+        for (const length of pieces) next.stdin('x'.repeat(length))
+        await sleeper.done
+        outputs.push((await next.done).output)
+      }
+      const dropped = 'docsterm-server: too much input at once; some of it was dropped\r\n'
+      expect(outputs).toEqual([`${dropped}two\r\n`, `${dropped}two\r\n`])
+    } finally {
+      await capped.stop()
+    }
+  }, 20_000)
+
   it('recovers on its own when a program in the shell takes the line that ends the discard', async () => {
     const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
     try {
