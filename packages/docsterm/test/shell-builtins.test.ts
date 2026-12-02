@@ -1981,6 +1981,17 @@ describe('review round 1', () => {
     expect(sb.fs.read('/y.md')).toBe('why\n')
   })
 
+  it('touch -c stays silent on a name it cannot resolve and reports a non-directory parent [R-3]', async () => {
+    expect(await sb.sh("touch -c ''")).toEqual(ok(''))
+    expect(await sb.sh("touch -c '' nums.txt")).toEqual(ok(''))
+    expect(await sb.sh('touch -c nofile/../x nodir/x nodir/')).toEqual(ok(''))
+    const unset = (name: string): string => `touch: setting times of '${name}': Not a directory\n`
+    expect(await sb.sh('touch -c nums.txt/x nums.txt/. nums.txt/')).toEqual(
+      failed(unset('nums.txt/x') + unset('nums.txt/.') + unset('nums.txt/')),
+    )
+    expect(sb.fs.list('/project')).toEqual(['README.md', 'access.log', 'nums.txt', 'regions.csv', 'src'])
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

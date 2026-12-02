@@ -1059,18 +1059,27 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
     io.err('touch: missing file operand\n')
     return io.result()
   }
+  const noCreate = options.flags.has('c')
+  const unset = (operand: string, reason: string): void => {
+    if (!noCreate || reason !== ENOENT) io.err(`touch: setting times of '${operand}': ${reason}\n`)
+  }
   for (const operand of options.operands) {
     const located = locate(ctx, operand)
     if ('error' in located) {
-      io.err(`touch: cannot touch '${operand}': ${located.error}\n`)
+      if (noCreate) unset(operand, located.error)
+      else io.err(`touch: cannot touch '${operand}': ${located.error}\n`)
       continue
     }
     const { path } = located
     if (operand.endsWith('/') && !ctx.fs.isDir(path)) {
-      io.err(`touch: setting times of '${operand}': ${ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path)}\n`)
+      unset(operand, ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path))
       continue
     }
-    if (ctx.fs.exists(path) || options.flags.has('c')) continue
+    if (ctx.fs.exists(path)) continue
+    if (noCreate) {
+      unset(operand, missingReason(ctx, path))
+      continue
+    }
     try {
       ctx.fs.write(path, '')
     } catch (error) {
