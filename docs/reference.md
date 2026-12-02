@@ -431,7 +431,7 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `tokenParam` | per preset | `'max_tokens'` or `'max_completion_tokens'` |
 | `jsonMode` | per preset | `'schema'` (strict JSON schema), `'object'` (`json_object`) or `'off'` |
 | `stream` | `true` | Stream explanations over SSE |
-| `maxRetries` | `2` | Retries after a network failure or a 408, 409, 429 or 5xx answer, waiting as long as `retry-after` says (at most 10 s) or a growing delay; cancellation stops the wait |
+| `maxRetries` | `2` | Retries after a network failure or a 408, 409, 429 or 5xx answer, waiting as long as `retry-after` says (at most 10 s) or a growing delay; cancellation stops the wait. A fraction is rounded down; a negative or non-finite value means no retries |
 | `headers` | none | Extra request headers; a name in any case replaces the default `content-type` or `authorization` |
 | `id` | the preset | Provider id |
 | `fetchImpl` | `fetch` | Your `fetch` |
@@ -450,7 +450,7 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `lmstudio` | `http://localhost:1234/v1` | `max_tokens` | schema, no key needed |
 | custom `baseURL` | — | `max_tokens` | object |
 
-If a suggestion request gets a 400 or 422 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
+If a suggestion request gets a 400 or 422 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. Both sends get their own retries, so with the default options one suggestion costs at most six requests and four waits of at most 10 s each. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
 
 ### Local models
 
@@ -462,7 +462,7 @@ The `ollama` and `lmstudio` presets talk to a model on the reader's own machine,
 
 ### Keys, errors and answers
 
-Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. When the browser blocks storage (a private window, a sandboxed iframe, blocked site data), `set` and `clear` return `false` and the key is kept in memory until the page closes, so the settings form can say it was not saved. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
+Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. When the browser blocks storage (a private window, a sandboxed iframe, blocked site data), `set` and `clear` return `false` and the change is kept in memory until the page closes, where it wins over any older key still stored, so the settings form can say it was not saved. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
 
 ```ts
 import { createAnthropicProvider } from 'docsterm/anthropic'
@@ -647,7 +647,7 @@ if (element) {
 - `defineDocsTerminal(tagName = 'docs-terminal')` defines the element. Importing the module defines nothing, a second call is a no-op, and in Node it does nothing at all, so it is safe in server-side builds.
 - Attributes: `backend` (`shell`, `javascript`, `pyodide` or `websocket`, loaded on demand with default options), `url` (required for `websocket`), `locale`, `theme` (`light`, `dark`, `auto`), `font-size`, `font-family`, `aria-label`, `screen-reader-mode` (boolean: present turns xterm's screen reader mode on, at mount and live) and `welcome` (read at mount).
 - Properties: `backend` (any `Backend`; wins over the attribute), `theme` (also a `TerminalTheme` object; wins over the attribute), `ai`, `pageContext`, `onEvent`, the read-only `terminal` (the `DocsTerminal`, or `null`) and the read-only `error` (why no terminal could be created, or `null`). Methods: `run`, `insert`, `clear`, `focus`.
-- An unknown `backend` name, `websocket` without `url` or a built-in backend that fails to load leaves the reason in `error`, shows it inside the element as `div.docsterm-error`, and fires `docsterm-error` once, after the current task, so a listener added right after `defineDocsTerminal()` still gets it. Moving the element does not report it again; changing `backend` or `url` tries again. An error thrown by a backend's `dispose()` is logged with `console.error`.
+- An unknown `backend` name, `websocket` without `url` or a built-in backend that fails to load leaves the reason in `error`, shows it inside the element as `div.docsterm-error`, and fires `docsterm-error` once, in a microtask, once the current script has finished, so a listener added in the same script right after `defineDocsTerminal()` still gets it; a listener added later, for example after an `await`, reads the element's `error` property instead. Moving the element does not report it again; changing `backend` or `url` tries again. An error thrown by a backend's `dispose()` is logged with `console.error`.
 - Events `docsterm-ready`, `docsterm-error` and `docsterm-event` are `CustomEvent`s with the [event](#control-api) as `detail`; they bubble and cross shadow roots. `docsterm-error` fires for every error phase, so check `detail.phase === 'init'` for start-up failures. `addEventListener` is typed for these events, and `document.querySelector('docs-terminal')` returns a `DocsTerminalElement`.
 - The element uses light DOM: load `@xterm/xterm/css/xterm.css` on the page and give the element a height. It is `display: block` unless your CSS sets a display.
 
