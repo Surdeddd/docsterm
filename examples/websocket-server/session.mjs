@@ -22,6 +22,8 @@ const EXIT_TIMED_OUT = 124
 const EXIT_UNAVAILABLE = 125
 const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
+const SIGNAL_KEY = /[\u0003\u001a\u001c]/
+const HOLD_MS = 150
 const PROMPT_WAIT_MS = 10_000
 const INIT_FALLBACK_MS = 3000
 const SIZE_LIMIT = 1000
@@ -87,6 +89,37 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     clearTimeout(run.timeout)
     clearTimeout(run.escalation)
     clearTimeout(run.reset)
+    clearTimeout(run.holdTimer)
+  }
+
+  const holdKeys = (run) => {
+    run.holding = true
+    clearTimeout(run.holdTimer)
+    run.holdTimer = setTimeout(() => releaseKeys(run), HOLD_MS)
+  }
+
+  const writeKeys = (run, data) => {
+    const at = data.search(SIGNAL_KEY)
+    if (at === -1) {
+      sandbox.write(data)
+      return
+    }
+    sandbox.write(data.slice(0, at + 1))
+    run.held = data.slice(at + 1)
+    holdKeys(run)
+  }
+
+  const releaseKeys = (run) => {
+    if (active !== run || shell !== 'running' || !run.started) return
+    const data = run.held
+    run.held = ''
+    run.holding = false
+    if (data) writeKeys(run, data)
+  }
+
+  const dropKeys = (run) => {
+    clearTimeout(run.holdTimer)
+    run.held = ''
   }
 
   const armTimeout = (run) => {
@@ -168,6 +201,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       recoveryStarted: false,
       abortCode: null,
       held: request.input,
+      holding: true,
+      holdTimer: undefined,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -193,9 +228,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       return
     }
     run.started = true
-    if (!run.held) return
-    sandbox.write(run.held)
-    run.held = ''
+    holdKeys(run)
   }
 
   const startQueued = () => {
@@ -223,7 +256,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     log('interrupt', { id: run.id, reason })
     if (reason === 'timeout') notice(run, 'timedOut', { seconds: formatSeconds(config.commandTimeoutMs, run.locale) })
     if (shell !== 'running' && shell !== 'recovering') return
-    if (shell === 'running') sandbox.write(INTERRUPT)
+    if (shell === 'running') {
+      sandbox.write(INTERRUPT)
+      holdKeys(run)
+    }
     run.escalation = setTimeout(async () => {
       if (active !== run || !sandbox) return
       log('kill-foreground', { id: run.id })
@@ -242,6 +278,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       startQueued()
     } else if (shell === 'running' && active && (active.started || active.reason)) {
       active.abortCode = event.status
+      dropKeys(active)
       shell = 'recovering'
       sandbox.write(recoveryLine(active.seq))
     } else if (shell === 'recovering' && active?.recoveryStarted) {
@@ -522,8 +559,9 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (!active || active.id !== id || shell !== 'running') return
     flushResize()
     if (!active.reason) armTimeout(active)
-    if (active.started) sandbox.write(data)
+    if (!active.holding) writeKeys(active, data)
     else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
+    else if (active.started) inputDropped()
   }
 
   const onResize = ({ columns, rows }) => {

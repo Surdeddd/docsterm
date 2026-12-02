@@ -1149,6 +1149,39 @@ describe.skipIf(!existsSync('/bin/dash'))('websocket reference server: lines das
     expect(await run.done).toMatchObject({ code: 2 })
     expect(await client.run(2, 'echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
   }, 20_000)
+
+  it('never runs the keys typed after a Ctrl+C that ended the command', async () => {
+    const client = await connectReady(server.url)
+    const codes: number[] = []
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'sleep 3')
+      let finished = false
+      void run.done.then(() => {
+        finished = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      run.stdin('\u0003')
+      for (let sent = 0; !finished && sent < 300; sent += 1) {
+        run.stdin(`touch STRAY${round}_${sent}\r`)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+      codes.push((await run.done).code)
+    }
+    expect(codes).toEqual([130, 130, 130, 130, 130])
+    expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
+
+  it('never runs keys typed ahead of a command that the shell rejects as a syntax error', async () => {
+    const client = await connectReady(server.url)
+    const codes: number[] = []
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'echo (')
+      run.stdin(`touch SYN${round}\r`)
+      codes.push((await run.done).code)
+    }
+    expect(codes).toEqual([2, 2, 2, 2, 2])
+    expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
 })
 
 describe('websocket reference server: slow sandbox start', () => {
