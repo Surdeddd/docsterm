@@ -1140,6 +1140,12 @@ const isDotOperand = (operand: string): boolean => {
   return last === '.' || last === '..'
 }
 
+const removals = (ctx: CommandContext, path: string, display: string): string => {
+  if (!ctx.fs.isDir(path)) return `removed '${display}'\n`
+  const children = (ctx.fs.list(path) ?? []).map((name) => removals(ctx, joinPath(path, name), joinDisplay(display, name)))
+  return `${children.join('')}removed directory '${display}'\n`
+}
+
 const rm = withOptions(RM_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
   const recursive = has('r') || has('R')
@@ -1183,9 +1189,10 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
       continue
     }
     try {
+      const report = has('v') ? removals(ctx, path, operand) : ''
       if (path === '/') for (const name of ctx.fs.list('/') ?? []) ctx.fs.remove(joinPath('/', name), true)
       else ctx.fs.remove(path, recursive)
-      if (has('v')) io.out(isDir ? `removed directory '${operand}'\n` : `removed '${operand}'\n`)
+      io.out(report)
     } catch (error) {
       io.err(`rm: cannot remove '${operand}': ${errorMessage(error)}\n`)
     }
@@ -1249,6 +1256,18 @@ const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null =
 const isInside = (path: string, ancestor: string): boolean =>
   ancestor === '/' || path === ancestor || path.startsWith(`${ancestor}/`)
 
+const copies = (ctx: CommandContext, transfer: Transfer): string => {
+  const { source, sourcePath, target, targetPath } = transfer
+  let report = ''
+  walk(ctx, { path: sourcePath, display: source, depth: 0 }, Infinity, (entry) => {
+    const relative = entry.path.slice(sourcePath.length).replace(/^\//, '')
+    const destination = relative === '' ? targetPath : joinPath(targetPath, relative)
+    if (ctx.fs.isDir(entry.path) && ctx.fs.isDir(destination)) return
+    report += `'${entry.display}' -> '${relative === '' ? target : joinDisplay(target, relative)}'\n`
+  })
+  return report
+}
+
 const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions, io: Streams): void => {
   const { source, sourcePath, target, targetPath } = transfer
   const missing = sourceMissing(ctx, transfer)
@@ -1273,12 +1292,15 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: cannot overwrite non-directory '${target}' with directory '${source}'\n`)
       return
     }
+    const report = options.flags.has('v') ? copies(ctx, transfer) : ''
     try {
       ctx.fs.copy(sourcePath, targetPath, true)
     } catch (error) {
       io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
       return
     }
+    io.out(report)
+    return
   } else {
     if (transfer.targetError !== undefined) {
       io.err(`cp: cannot create regular file '${target}': ${transfer.targetError}\n`)

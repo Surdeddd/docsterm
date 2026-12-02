@@ -1718,6 +1718,27 @@ describe('a removed working directory', () => {
   })
 })
 
+describe('verbose modes [SB-26]', () => {
+  it('mkdir -pv, rm -rv and cp -rv report every created, removed or copied entry', async () => {
+    const created = (...names: string[]): string => names.map((name) => `mkdir: created directory '${name}'\n`).join('')
+    expect(await sb.sh('mkdir -pv a/b/c')).toEqual(ok(created('a', 'a/b', 'a/b/c')))
+    expect(await sb.sh('mkdir -pv a/b/d/')).toEqual(ok(created('a/b/d/')))
+    sb.fs.write('/project/a/b/f', '')
+    expect(await sb.sh('rm -rv a')).toEqual(
+      ok(
+        "removed directory 'a/b/c'\nremoved directory 'a/b/d'\nremoved 'a/b/f'\nremoved directory 'a/b'\nremoved directory 'a'\n",
+      ),
+    )
+    expect(await sb.sh('cp -rv src lib')).toEqual(
+      ok("'src' -> 'lib'\n'src/config.ts' -> 'lib/config.ts'\n'src/index.ts' -> 'lib/index.ts'\n"),
+    )
+    expect(await sb.sh('cp -rv src/. lib')).toEqual(
+      ok("'src/./config.ts' -> 'lib/./config.ts'\n'src/./index.ts' -> 'lib/./index.ts'\n"),
+    )
+    expect(await sb.sh('cp -v README.md lib')).toEqual(ok("'README.md' -> 'lib/README.md'\n"))
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
