@@ -396,25 +396,26 @@ function tailHoisted(acorn: Acorn, tail: string): Hoisted {
   const opening = new Set([types.parenL, types.bracketL, types.braceL, types.dollarBraceL])
   const closing = new Set([types.parenR, types.bracketR, types.braceR])
   const hoisted: Hoisted = { functions: [], vars: [] }
+  const declarations: Array<{ depth: number; binding: boolean }> = []
   let depth = 0
-  let declaration = -1
-  let binding = false
   let named = false
   try {
     for (const token of acorn.tokenizer(tail, OPTIONS)) {
       if (opening.has(token.type)) depth += 1
       else if (closing.has(token.type)) depth -= 1
-      if (depth < declaration) declaration = -1
+      let declaration = declarations.at(-1)
+      while (declaration !== undefined && depth < declaration.depth) {
+        declarations.pop()
+        declaration = declarations.at(-1)
+      }
       const name = token.type === types.name ? String((token as Token & { value: unknown }).value) : null
       if (name !== null && named) hoisted.functions.push(name)
-      else if (name !== null && binding && declaration !== -1) hoisted.vars.push(name)
-      else if (token.type === types._var) {
-        declaration = depth
-        binding = true
-      } else if (depth === declaration) {
-        if (token.type === types.eq) binding = false
-        else if (token.type === types.comma) binding = true
-        else if (token.type === types.semi) declaration = -1
+      else if (name !== null && declaration?.binding === true) hoisted.vars.push(name)
+      else if (token.type === types._var) declarations.push({ depth, binding: true })
+      else if (declaration !== undefined && depth === declaration.depth) {
+        if (token.type === types.eq) declaration.binding = false
+        else if (token.type === types.comma) declaration.binding = true
+        else if (token.type === types.semi) declarations.pop()
       }
       named = token.type === types._function || (named && token.type === types.star)
     }

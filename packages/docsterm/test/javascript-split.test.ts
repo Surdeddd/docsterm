@@ -91,6 +91,8 @@ describe('split', () => {
       'function total() { return sum() }\ntotal()\nfunction sum() {',
       'gen()\nfunction* gen() {',
       'console.log(k)\nfor (var k in obj) {',
+      'console.log(b)\nvar a = function () { var inner = 1 }, b = [',
+      'console.log(b)\nvar a = { var: 1 }, b = [',
       "'use strict'\nx = 1\nfoo(",
       '"directive"\n"use strict"\nx = 1\nfoo(',
     ]
