@@ -31,6 +31,7 @@ export type WorkerMessage = (
   | { type: 'log'; id: number | null; text: string }
   | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
   | { type: 'closing' }
+  | { type: 'untrusted' }
 ) & { token?: string }
 
 export interface WorkerEventLike {
@@ -564,7 +565,12 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   }
 
   scope.addEventListener('message', (event) => {
-    if (!isObject(event) || ownValue(event, 'isTrusted') !== true) return
+    if (!isObject(event)) return
+    if (ownValue(event, 'isTrusted') !== true) {
+      const data = token === undefined ? dataOf(event) : undefined
+      if (isObject(data) && (data as { type?: unknown }).type === 'init') post({ type: 'untrusted' })
+      return
+    }
     try {
       ReflectApply(stopImmediate as () => void, event, [])
     } catch {

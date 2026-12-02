@@ -150,6 +150,8 @@ const parserFailed: Reason = (locale) => `${getMessages(locale).jsParserFailed}\
 
 const withoutToken: Reason = (locale) => getMessages(locale).jsWorkerWithoutToken
 
+const untrustedEvents: Reason = (locale) => getMessages(locale).jsWorkerUntrusted
+
 const WORKER_MESSAGE_TYPES: readonly unknown[] = ['ready', 'log', 'result', 'closing']
 
 function cloneGlobals(source: Record<string, unknown> | undefined): { globals: Record<string, unknown> } | { failed: Reason } {
@@ -317,7 +319,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     if (typeof data !== 'object' || data === null) return
     const message = data as Record<string, unknown>
     if (message.token !== current.token) {
-      if (!current.replied && WORKER_MESSAGE_TYPES.includes(message.type)) breakDown(withoutToken)
+      if (!current.replied && message.type === 'untrusted') breakDown(untrustedEvents)
+      else if (!current.replied && WORKER_MESSAGE_TYPES.includes(message.type)) breakDown(withoutToken)
       return
     }
     current.replied = true

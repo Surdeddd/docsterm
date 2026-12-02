@@ -800,7 +800,7 @@ describe('init deadline', () => {
 describe('default worker factory', () => {
   it('takes a DOM Worker as a WorkerLike without casts [review: worker types]', () => {
     expectTypeOf<Worker>().toExtend<WorkerLike>()
-    expectTypeOf<WorkerMessage>().toExtend<{ type: 'ready' | 'log' | 'result' | 'closing' }>()
+    expectTypeOf<WorkerMessage>().toExtend<{ type: 'ready' | 'log' | 'result' | 'closing' | 'untrusted' }>()
     expectTypeOf<HostMessage>().toExtend<{ type: 'init' | 'run' | 'cancel' }>()
   })
 

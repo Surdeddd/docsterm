@@ -37,13 +37,16 @@ const BROWSER_WORKER_GLOBALS = `(() => {
   const apply = Reflect.apply
   const payloads = new WeakMap()
   const payloadOf = WeakMap.prototype.get
+  const hasPayload = WeakMap.prototype.has
   const keepPayload = WeakMap.prototype.set
+  const NativeTypeError = TypeError
   class MessageEvent extends Event {
     constructor(type, init) {
       super(type)
       apply(keepPayload, payloads, [this, init ? init.data : undefined])
     }
     get data() {
+      if (!apply(hasPayload, payloads, [this])) throw new NativeTypeError('Illegal invocation')
       return apply(payloadOf, payloads, [this])
     }
   }
@@ -1551,6 +1554,23 @@ describe('page integration', () => {
     expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
     expect(host).toEqual([])
     expect(workers).toHaveLength(1)
+  })
+
+  it('names untrusted message events as the cause when a shim delivers plain objects to WORKER_SOURCE [N-4]', async () => {
+    const trustedDispatch =
+      "parentPort.on('message', (data) => dispatch('message', defineProperty(new MessageEvent('message', { data }), 'isTrusted', trusted)))"
+    expect(BROWSER_WORKER_GLOBALS.includes(trustedDispatch)).toBe(true)
+    const plainEvents = BROWSER_WORKER_GLOBALS.replace(trustedDispatch, "parentPort.on('message', (data) => dispatch('message', { data }))")
+    const reason = {
+      en: 'the JavaScript worker ignored its start message because the event was not trusted: run WORKER_SOURCE in a real Worker, or make the shim deliver message events whose isTrusted is true',
+      ru: 'JavaScript-воркер не принял стартовое сообщение, потому что событие не доверенное: запусти WORKER_SOURCE в настоящем Worker или сделай так, чтобы обёртка отправляла события message с isTrusted, равным true',
+    }
+    for (const initTimeoutMs of [10_000, 0]) {
+      const { backend } = create({ source: `${plainEvents}\n${WORKER_SOURCE}`, initTimeoutMs })
+      await expect(backend.init({ write: () => {} })).rejects.toThrow(new Error(reason.en))
+      expect(await backend.run('1 + 1', session().context)).toEqual({ output: reason.en, exitCode: 1 })
+      expect(await backend.run('1 + 1', { ...session().context, locale: 'ru' })).toEqual({ output: reason.ru, exitCode: 1 })
+    }
   })
 
   it('reports a worker that dies before its first reply as blocked by CSP [js-16]', async () => {
