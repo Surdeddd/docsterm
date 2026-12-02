@@ -2059,6 +2059,15 @@ describe('review round 1', () => {
     expect(await sb.sh('grep -P -e a', { stdin: 'ab\n' })).toEqual(ok('ab\n'))
   })
 
+  it('env refuses the shell-state builtins with 127 [R-11]', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', env: { HOME: '/home/reader' } })
+    const missing = (name: string): string => `env: '${name}': No such file or directory\n127\n`
+    expect(await shell.run('env cd /; echo $?; env export Z=1; echo $?; env unset HOME; echo $?; pwd; echo "$Z$HOME"')).toEqual({
+      output: `${missing('cd')}${missing('export')}${missing('unset')}/project\n/home/reader`,
+      exitCode: 0,
+    })
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

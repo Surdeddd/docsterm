@@ -2403,7 +2403,9 @@ const find: ShellCommand = (ctx) => {
   return io.result()
 }
 
-const ENV_SPEC: OptionSpec = { flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
+const SHELL_ONLY = new Set(['cd', 'export', 'unset', 'type', 'help'])
+
+const ENV_SPEC: OptionSpec ={ flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
 
 const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
   const listed: Record<string, string> = options.flags.has('i') ? {} : { ...ctx.env }
@@ -2419,7 +2421,7 @@ const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
     io.out(joinLines(Object.keys(listed).sort().map((key) => `${key}=${listed[key]}`)))
     return io.result()
   }
-  if (!ctx.exec || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
+  if (!ctx.exec || SHELL_ONLY.has(name) || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
     io.err(`env: '${name}': ${ENOENT}\n`, 127)
     return io.result()
   }
