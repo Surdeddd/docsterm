@@ -2097,7 +2097,7 @@ describe('pyodide backend defaults and failures', () => {
     const started = performance.now()
     const splitting = Promise.resolve(backend.split?.('x = 1\ny = 2'))
     expect(await pendingAfter(splitting, 900)).toBe(PENDING)
-    await expect(splitting).rejects.toThrow(Error)
+    await expect(splitting).rejects.toThrow(new Error('the Python worker did not answer'))
     expect([performance.now() - started < 2000, postedTypes(workers[0])]).toEqual([true, ['boot', 'split']])
     backend.dispose()
   })
