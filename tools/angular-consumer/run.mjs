@@ -39,6 +39,7 @@ async function exercise(code) {
     partialDeclarations: /ɵɵngDeclare/.test(code),
     terminals: host.querySelectorAll('.xterm').length,
     attributes: { id: host.getAttribute('id'), ariaLabel: host.getAttribute('aria-label') },
+    labelled: Array.from(host.querySelectorAll('[aria-label]'), (element) => element.tagName.toLowerCase()).sort(),
     report,
     events: app.events(),
     sameTerminal,

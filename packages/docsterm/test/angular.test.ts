@@ -394,10 +394,10 @@ describe('DocsTerminalComponent', () => {
     expect(instances[0]?.calls).toHaveLength(2)
   })
 
-  it('has one input for every option but onEvent, and one output for each notification', () => {
+  it('has one input for every option but onEvent, the aria-label attribute, and one output for each notification', () => {
     const mirror = reflectComponentType(DocsTerminalComponent)
     expect(mirror?.inputs.map((input) => input.templateName).sort()).toEqual(
-      OPTION_NAMES.filter((name) => name !== 'onEvent').sort(),
+      [...OPTION_NAMES.filter((name) => name !== 'onEvent'), 'aria-label'].sort(),
     )
     expect(mirror?.outputs.map((output) => output.templateName).sort()).toEqual([
       'terminalError',
@@ -550,6 +550,7 @@ describe('DocsTerminalComponent host attributes', () => {
       id="python"
       title="Python playground"
       role="group"
+      aria-label="Python terminal"
       aria-describedby="python-hint"
       data-testid="python-terminal"
       class="term"
@@ -557,7 +558,7 @@ describe('DocsTerminalComponent host attributes', () => {
       [backend]="state().backend"
     />`
 
-  it('keeps id, title, role, aria-*, data-*, class and style on the host element', () => {
+  it('keeps id, title, role, aria-describedby, data-*, class and style on the host and moves aria-label to the terminal', () => {
     const view = mount(withAttributes, { backend })
     expect(attributes(view.element)).toEqual({
       id: 'python',
@@ -569,69 +570,67 @@ describe('DocsTerminalComponent host attributes', () => {
       style: 'height: 320px;',
     })
     expect(instances[0]?.element).toBe(view.element)
-    expect(instances[0]?.options).toEqual({ backend, onEvent: expect.any(Function) })
+    expect(instances[0]?.options).toEqual({ backend, ariaLabel: 'Python terminal', onEvent: expect.any(Function) })
   })
 
-  it('sets ariaLabel from an aria-label attribute, and follows later changes of it', async () => {
-    const view = mount('<docsterm-terminal [attr.aria-label]="state().label" [backend]="state().backend" />', {
+  it('takes ariaLabel from an aria-label attribute or binding, and follows the binding', () => {
+    const view = mount('<docsterm-terminal [aria-label]="state().label" [backend]="state().backend" />', {
       backend,
       label: 'Python terminal',
     })
     expect(instances[0]?.options.ariaLabel).toBe('Python terminal')
+    expect(attributes(view.element)).toEqual({})
     view.render({ label: 'Shell' })
-    await settle()
-    view.render({ label: null })
-    await settle()
+    view.render({ label: undefined })
     expect(instances[0]?.calls).toStrictEqual([
       ['setOptions', { ariaLabel: 'Shell' }],
       ['setOptions', { ariaLabel: undefined }],
     ])
+    expect(attributes(view.element)).toEqual({})
   })
 
-  it('reads a static aria-label attribute at mount', () => {
-    mount('<docsterm-terminal aria-label="Static label" [backend]="state().backend" />', { backend })
+  it('does not leave a static aria-label on the host', () => {
+    const view = mount('<docsterm-terminal aria-label="Static label" [backend]="state().backend" />', { backend })
     expect(instances[0]?.options.ariaLabel).toBe('Static label')
+    expect(attributes(view.element)).toEqual({})
   })
 
-  it('prefers the ariaLabel input over the aria-label attribute', async () => {
+  it('prefers the ariaLabel input over the aria-label attribute', () => {
     const view = mount(
       '<docsterm-terminal aria-label="From attribute" [ariaLabel]="state().ariaLabel" [backend]="state().backend" />',
       { backend, ariaLabel: 'From input' },
     )
     expect(instances[0]?.options.ariaLabel).toBe('From input')
-    view.element.setAttribute('aria-label', 'Changed attribute')
-    await settle()
-    expect(instances[0]?.calls).toEqual([])
     view.render({ ariaLabel: undefined })
-    expect(instances[0]?.calls).toStrictEqual([['setOptions', { ariaLabel: 'Changed attribute' }]])
+    expect(instances[0]?.calls).toStrictEqual([['setOptions', { ariaLabel: 'From attribute' }]])
   })
 
-  it('stops watching the attribute once destroyed', async () => {
-    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
-    const view = mount('<docsterm-terminal aria-label="One" [backend]="state().backend" />', { backend })
-    const element = view.element
-    expect(disconnect).not.toHaveBeenCalled()
-    view.fixture.destroy()
-    expect(disconnect).toHaveBeenCalledTimes(1)
-    element.setAttribute('aria-label', 'Two')
-    await settle()
-    expect(instances[0]?.calls).toEqual([['dispose', undefined]])
-  })
-
-  it('shows the host as a block unless the page says otherwise', () => {
-    mount(undefined, {})
-    const styles = Array.from(document.head.querySelectorAll('style'), (style) => style.textContent ?? '')
-    expect(styles.some((text) => text.includes('docsterm-terminal{display:block}') || text.includes('docsterm-terminal { display: block; }'))).toBe(true)
+  it('shows the host as a block, and a rule of the page with the same weight wins', () => {
+    const view = mount(undefined, {})
+    expect(getComputedStyle(view.element).display).toBe('block')
+    const page = document.createElement('style')
+    page.textContent = 'docsterm-terminal { display: flex; }'
+    document.head.append(page)
+    expect(getComputedStyle(view.element).display).toBe('flex')
+    page.remove()
   })
 })
 
 describe('DocsTerminalComponent before the first render', () => {
-  it('reads nothing from its host until it is in the browser', () => {
+  it('creates no terminal, reads the host as its element and mounts one after the first render', () => {
     const fixture = TestBed.createComponent(DocsTerminalComponent)
-    const read = vi.spyOn(fixture.nativeElement as HTMLElement, 'getAttribute')
     fixture.componentInstance.backend = backend
     fixture.componentInstance.ngDoCheck()
-    expect(read).not.toHaveBeenCalled()
+    expect(instances).toHaveLength(0)
+    expect(fixture.componentInstance.element).toBe(fixture.nativeElement)
+  })
+
+  it('creates no terminal when it is destroyed before the first render callback runs', async () => {
+    const fixture = TestBed.createComponent(DocsTerminalComponent)
+    fixture.componentRef.setInput('backend', backend)
+    fixture.destroy()
+    TestBed.tick()
+    await settle()
     expect(instances).toHaveLength(0)
   })
 })

@@ -685,13 +685,14 @@ Inputs, one for every [widget option](#widget-options) except `onEvent`:
 | `backend` | `Backend` | A new object remounts the terminal and wipes the session; `undefined` disposes it and waits for the next one. |
 | `ai` | `AIProvider` | Live. |
 | `locale` | `'en' \| 'ru'` | Live. |
-| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | Live; objects are compared by value. |
+| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | Live; objects are compared by value, also when changed in place. |
 | `fontFamily` | `string` | Live. |
 | `fontSize` | `number` | Live. |
-| `pageContext` | `Partial<PageContext>` | Live; compared by value. |
+| `pageContext` | `Partial<PageContext>` | Live; compared by value, also when changed in place. |
 | `welcome` | `string` | At mount only. |
 | `ariaLabel` | `string` | Live. |
 | `screenReaderMode` | `boolean` | Live. |
+| `aria-label` | `string` | Live. The attribute or a `[aria-label]` binding; the `ariaLabel` input wins, and the host element does not keep the attribute. |
 
 Outputs:
 
@@ -712,7 +713,7 @@ The handle, as public methods of the component:
 | `element` | The terminal's element once mounted, else the `<docsterm-terminal>` host (read-only). |
 
 - Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; after the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. A `dispose()` that throws in a backend is logged with `console.error` and never breaks the page.
-- The terminal mounts inside the `<docsterm-terminal>` element, so host attributes (`id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*`) stay where you write them. The element is `display: block` unless your CSS says otherwise. An `aria-label` attribute, static or `[attr.aria-label]`, sets `ariaLabel` unless that input is set.
+- The terminal mounts inside the `<docsterm-terminal>` element, so host attributes (`id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*`) stay where you write them. The element is `display: block` unless your CSS says otherwise. An `aria-label` attribute or `[aria-label]` binding sets `ariaLabel` unless that input is set, and the host element does not keep the attribute (as in the React component); `[attr.aria-label]` is not read.
 - The terminal is created, called and disposed outside the Angular zone; the outputs are emitted inside it. The component works with `provideZonelessChangeDetection()` and with zone.js.
 - On the server the component renders the empty host element and touches no DOM; the terminal mounts after the first render in the browser.
 - `import 'docsterm/angular'` in plain Node, without Angular's linker, throws until `@angular/compiler` is loaded: `import '@angular/compiler'` first. A build with the Angular CLI or another bundler that runs the linker needs nothing.

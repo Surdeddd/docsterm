@@ -52,9 +52,10 @@ describe('DocsTerminalComponent on the server', () => {
     const hosts = html.match(/<docsterm-terminal\b[^>]*>.*?<\/docsterm-terminal>/gs) ?? []
     expect(hosts).toHaveLength(1)
     expect(hosts[0]).toMatch(/^<docsterm-terminal\b[^>]*><\/docsterm-terminal>$/)
-    for (const attribute of ['id="shell"', 'class="term"', 'aria-label="Shell"', 'data-kind="demo"']) {
+    for (const attribute of ['id="shell"', 'class="term"', 'data-kind="demo"']) {
       expect(hosts[0]).toContain(attribute)
     }
+    expect(hosts[0]).not.toContain('aria-label')
     expect(html).not.toContain('xterm')
     expect(constructed).toEqual([])
   })

@@ -40,6 +40,7 @@ const INPUT_NAMES = OPTION_NAMES.filter((name): name is InputName => name !== 'o
   template: '',
   styles: 'docsterm-terminal { display: block; }',
   encapsulation: ViewEncapsulation.None,
+  host: { '[attr.aria-label]': 'null' },
 })
 export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDestroy {
   @Input() backend?: Backend
@@ -52,6 +53,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
   @Input() welcome?: string
   @Input() ariaLabel?: string
   @Input() screenReaderMode?: boolean
+  @Input('aria-label') ariaLabelAttribute?: string
 
   @Output() readonly terminalReady = new EventEmitter<DocsTerminal>()
   @Output() readonly terminalError = new EventEmitter<unknown>()
@@ -70,17 +72,9 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
       },
     },
   )
-  private labels: MutationObserver | null = null
 
   constructor() {
-    afterNextRender(() => {
-      this.sync()
-      this.zone.runOutsideAngular(() => {
-        this.binding.attach(this.host)
-        this.labels = new MutationObserver(() => this.sync())
-        this.labels.observe(this.host, { attributes: true, attributeFilter: ['aria-label'] })
-      })
-    })
+    afterNextRender(() => this.zone.runOutsideAngular(() => this.binding.attach(this.host)))
   }
 
   get element(): HTMLElement | null {
@@ -104,12 +98,10 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
   }
 
   ngDoCheck(): void {
-    if (this.labels) this.sync()
+    this.sync()
   }
 
   ngOnDestroy(): void {
-    this.labels?.disconnect()
-    this.labels = null
     this.zone.runOutsideAngular(() => this.binding.detach())
   }
 
@@ -122,8 +114,9 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
     for (const name of INPUT_NAMES) {
       if (this[name] !== undefined) options[name] = this[name]
     }
-    const label = this.host.getAttribute('aria-label')
-    if (options.ariaLabel === undefined && label !== null) options.ariaLabel = label
+    if (options.ariaLabel === undefined && this.ariaLabelAttribute !== undefined) {
+      options.ariaLabel = this.ariaLabelAttribute
+    }
     return options as TerminalBindingOptions
   }
 }

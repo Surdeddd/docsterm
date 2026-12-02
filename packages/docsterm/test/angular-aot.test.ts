@@ -12,7 +12,8 @@ const tools = resolve(here, '../../../tools')
 const ran = {
   partialDeclarations: false,
   terminals: 1,
-  attributes: { id: 'linked', ariaLabel: 'Linked terminal' },
+  attributes: { id: 'linked', ariaLabel: null },
+  labelled: ['div', 'textarea'],
   report: { exitCode: 0, output: 'hi from mock' },
   events: ['ready', 'command'],
   sameTerminal: true,
