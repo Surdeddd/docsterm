@@ -1,4 +1,4 @@
-const memory = new Map<string, string>()
+const memory = new Map<string, string | null>()
 
 const stored = (write: (storage: Storage) => void): boolean => {
   try {
@@ -13,13 +13,13 @@ const stored = (write: (storage: Storage) => void): boolean => {
 
 export const keyStore = {
   get(name: string): string | null {
-    let value: string | null
+    const kept = memory.get(name)
+    if (kept !== undefined) return kept
     try {
-      value = globalThis.localStorage?.getItem(name) ?? null
+      return globalThis.localStorage?.getItem(name) ?? null
     } catch {
-      value = null
+      return null
     }
-    return value ?? memory.get(name) ?? null
   },
   set(name: string, value: string): boolean {
     const saved = stored((storage) => storage.setItem(name, value))
@@ -28,7 +28,9 @@ export const keyStore = {
     return saved
   },
   clear(name: string): boolean {
-    memory.delete(name)
-    return stored((storage) => storage.removeItem(name))
+    const removed = stored((storage) => storage.removeItem(name))
+    if (removed) memory.delete(name)
+    else memory.set(name, null)
+    return removed
   },
 }
