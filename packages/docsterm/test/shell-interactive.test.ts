@@ -28,8 +28,6 @@ const context = (overrides: Partial<RunContext> = {}): RunContext & { written: s
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-const PIPED = 'less: interactive commands cannot be piped\n'
-
 describe('completion helpers', () => {
   it('finds the word under the cursor', () => {
     expect(currentWord('cat READ', 8)).toEqual({ word: 'READ', from: 4 })
@@ -174,20 +172,25 @@ describe('shell interactive commands', () => {
     expect(check.written).toEqual(['and\n'])
   })
 
-  it('refuses a pager in the middle of a pipeline before drawing anything', async () => {
+  it('copies like cat when its output goes into a pipe, as GNU less does', async () => {
     const shell = createShellBackend({ files })
-    const ctx = context()
-    const result = await shell.run('less README.md | wc -l', ctx)
-    expect(result).toEqual({ output: '', exitCode: 1 })
-    expect(ctx.written).toEqual([PIPED])
+    const lines = async (line: string): Promise<{ result: unknown; written: string[] }> => {
+      const ctx = context()
+      return { result: await shell.run(line, ctx), written: ctx.written }
+    }
+    const ok = (written: string[]) => ({ result: { output: '', exitCode: 0 }, written })
+    expect(await lines('less README.md | head -2')).toEqual(ok(['line 1\nline 2\n']))
+    expect(await lines('cat regions.csv | less | cat')).toEqual(ok(['name,region\nalpha,eu\nbeta,us\n']))
+    expect(await lines('more regions.csv | wc -l')).toEqual(ok(['3\n']))
+    expect(await lines('less nope.txt | wc -l')).toEqual(ok(['less: nope.txt: No such file or directory\n', '0\n']))
   })
 
-  it('refuses a pager whose output is captured by a substitution', async () => {
+  it('copies like cat when its output is captured by a substitution', async () => {
     const shell = createShellBackend({ files })
     const ctx = context()
-    const result = await shell.run('echo $(less README.md)', ctx)
-    expect(isInteractiveRun(result)).toBe(false)
-    expect(ctx.written.join('')).toBe(`${PIPED}\n`)
+    const result = await shell.run('echo "[$(less regions.csv)]"', ctx)
+    expect(result).toEqual({ output: '', exitCode: 0 })
+    expect(ctx.written).toEqual(['[name,region\nalpha,eu\nbeta,us]\n'])
   })
 
   it('copies files through like less on a non-terminal when stdout is redirected to a file', async () => {

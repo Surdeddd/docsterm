@@ -100,7 +100,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 
 **Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
 
-`less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), their own output cannot be piped, and on a non-terminal (a file, `/dev/null`) they copy like `cat`.
+`less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), and when their output is not the terminal (a pipe, a file, `/dev/null`, `$( )`) they copy like `cat`, as GNU `less` does: `less log | head -2`.
 
 **Limits.**
 

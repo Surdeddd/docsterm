@@ -752,9 +752,11 @@ describe('localized shell diagnostics', () => {
     )
   })
 
-  it('refuses a piped pager in the run locale', async () => {
-    const screen = 'less: интерактивные команды нельзя использовать в конвейере\n'
-    expect(await runLine(createDemoShell(), 'less README.md | wc -l', 'ru')).toEqual({
+  it('refuses a piped interactive program in the run locale', async () => {
+    const screen = 'prog: интерактивные команды нельзя использовать в конвейере\n'
+    const prog: ShellCommand = () => ({ onKey: () => {}, done: Promise.resolve({ output: '', exitCode: 0 }) })
+    const shell = createDemoShell({ commands: { ...pageCommands, prog } })
+    expect(await runLine(shell, 'prog | wc -l', 'ru')).toEqual({
       screen,
       writes: [screen],
       output: '',

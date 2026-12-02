@@ -77,7 +77,6 @@ interface ShellState {
 
 interface Sink {
   readonly tty: boolean
-  readonly pipe?: boolean
   write(text: string): void
 }
 
@@ -150,7 +149,6 @@ const capture = (): Sink & { text(): string } => {
   const chunks: string[] = []
   return {
     tty: false,
-    pipe: true,
     write: (text) => {
       chunks.push(text)
     },
@@ -614,7 +612,6 @@ const runCommand = async (
   if (rt.stopped()) return 130
   if (name === undefined) return scope.substitution.status
   const pager = INTERACTIVE.has(name) && !rt.custom.has(name)
-  if (pager && (!last || stdout.pipe === true)) return refuse(name, stderr, last, rt)
   const handler = rt.table.get(name)
   if (!pager && !handler) {
     stderr.write(`${name}: command not found\n`)
