@@ -109,6 +109,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - Sorting (`ls`, globs, `sort`) uses ICU collation: punctuation and dotfiles sort before letters.
 - `head -c`, `tail -c`, `printf '\xHH'` and `printf` field widths work on characters, not bytes. `uniq -i` folds the case of every letter that has a one-character lowercase form and treats `ς` as `σ`, where GNU folds only ASCII.
 - `ls missing` exits 1, as on BSD; GNU exits 2.
+- When the working directory or one of its parents is removed, relative paths that stay inside it cannot create, write or remove anything, as on Linux, even after something new appears at the same path; `..` into a directory that still exists keeps working, and `cd` to an existing directory ends that state.
 - Error messages quote an empty name as `''` but print other names as given, where GNU also quotes names with spaces or special characters.
 - Brace expansion stops at 10 000 words and 256 nesting levels.
 - A `printf` field width or precision above 1 000 000 fails with `Numerical result out of range`. `printf` reads numbers as doubles, while GNU reads long doubles, so the last digits of `%.20f` can differ.

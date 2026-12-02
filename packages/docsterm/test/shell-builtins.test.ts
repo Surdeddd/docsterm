@@ -2257,6 +2257,216 @@ describe('review round 3', () => {
     expect(await inRemoved(line)).toEqual({ output: '.\n.\n.\n0', exitCode: 0 })
   })
 
+  describe('a removed working directory is gone for every relative path [R2-a, R2-b]', () => {
+    type Kind = 'gone' | 'inside' | 'live' | 'new'
+    type Expected = [output: string, status: number, changes: string[]]
+    const ENOENT_TEXT = 'No such file or directory'
+    const at = (base: string, name: string): string => (base === '/' ? `/${name}` : `${base}/${name}`)
+    const into = (spelling: string, name: string): string => `${spelling.replace(/([^/])\/+$/, '$1')}/${name}`
+    const MODES: Record<string, { setup: string; spellings: Record<string, [Kind, string?]> }> = {
+      removed: {
+        setup: 'mkdir -p /w/d; cd /w/d; rm -r /w/d',
+        spellings: {
+          '.': ['gone'],
+          './': ['gone'],
+          './x': ['inside'],
+          x: ['inside'],
+          '..': ['live', '/w'],
+          '../x': ['new', '/w/x'],
+          './../.': ['live', '/w'],
+        },
+      },
+      'file in its place': {
+        setup: 'mkdir -p /w/d; cd /w/d; rm -r /w/d; echo kept > /w/d',
+        spellings: { '.': ['gone'], './': ['gone'], x: ['inside'], '..': ['live', '/w'] },
+      },
+      'directory in its place': {
+        setup: 'mkdir -p /w/d; cd /w/d; rm -r /w/d; mkdir /w/d',
+        spellings: { '.': ['gone'], x: ['inside'], '..': ['live', '/w'] },
+      },
+      'removed parent': {
+        setup: 'mkdir -p /w/d/e; cd /w/d/e; rm -r /w/d',
+        spellings: {
+          '.': ['gone'],
+          x: ['inside'],
+          '..': ['gone'],
+          '../': ['gone'],
+          '../x': ['inside'],
+          './../.': ['gone'],
+          '../..': ['live', '/w'],
+          '../../x': ['new', '/w/x'],
+        },
+      },
+      ordinary: {
+        setup: 'mkdir -p /w/d/e; cd /w/d/e',
+        spellings: {
+          '.': ['live', '/w/d/e'],
+          './': ['live', '/w/d/e'],
+          x: ['new', '/w/d/e/x'],
+          '..': ['live', '/w/d'],
+          '../x': ['new', '/w/d/x'],
+        },
+      },
+      root: {
+        setup: 'cd /',
+        spellings: { '.': ['live', '/'], '..': ['live', '/'], x: ['new', '/x'], './..': ['live', '/'] },
+      },
+    }
+    const COMMANDS: Array<[string, Record<Kind, (s: string, t: string) => Expected>]> = [
+      [
+        'cp /src/a.txt S',
+        {
+          gone: (s) => [`cp: cannot create regular file '${into(s, 'a.txt')}': ${ENOENT_TEXT}`, 1, []],
+          inside: (s) => [`cp: cannot create regular file '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: (_s, t) => ['', 0, [`+${at(t, 'a.txt')}`]],
+          new: (_s, t) => ['', 0, [`+${t}`]],
+        },
+      ],
+      [
+        'cp -r /src/dir S',
+        {
+          gone: (s) => [`cp: cannot create directory '${into(s, 'dir')}': ${ENOENT_TEXT}`, 1, []],
+          inside: (s) => [`cp: cannot create directory '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: (_s, t) => ['', 0, [`+${at(t, 'dir')}/`, `+${at(t, 'dir/x.txt')}`]],
+          new: (_s, t) => ['', 0, [`+${t}/`, `+${at(t, 'x.txt')}`]],
+        },
+      ],
+      [
+        'mv /src/a.txt S',
+        {
+          gone: (s) => [`mv: cannot move '/src/a.txt' to '${into(s, 'a.txt')}': ${ENOENT_TEXT}`, 1, []],
+          inside: (s) => [`mv: cannot move '/src/a.txt' to '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: (_s, t) => ['', 0, [`+${at(t, 'a.txt')}`, '-/src/a.txt']],
+          new: (_s, t) => ['', 0, [`+${t}`, '-/src/a.txt']],
+        },
+      ],
+      [
+        'mv /src/dir S',
+        {
+          gone: (s) => [`mv: cannot move '/src/dir' to '${into(s, 'dir')}': ${ENOENT_TEXT}`, 1, []],
+          inside: (s) => [`mv: cannot move '/src/dir' to '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: (_s, t) => ['', 0, [`+${at(t, 'dir')}/`, `+${at(t, 'dir/x.txt')}`, '-/src/dir/', '-/src/dir/x.txt']],
+          new: (_s, t) => ['', 0, [`+${t}/`, `+${at(t, 'x.txt')}`, '-/src/dir/', '-/src/dir/x.txt']],
+        },
+      ],
+      [
+        'touch S',
+        {
+          gone: () => ['', 0, []],
+          inside: (s) => [`touch: cannot touch '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: () => ['', 0, []],
+          new: (_s, t) => ['', 0, [`+${t}`]],
+        },
+      ],
+      [
+        'mkdir S',
+        {
+          gone: (s) => [`mkdir: cannot create directory '${s}': File exists`, 1, []],
+          inside: (s) => [`mkdir: cannot create directory '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: (s) => [`mkdir: cannot create directory '${s}': File exists`, 1, []],
+          new: (_s, t) => ['', 0, [`+${t}/`]],
+        },
+      ],
+      [
+        'mkdir -p S',
+        {
+          gone: () => ['', 0, []],
+          inside: (s) => [`mkdir: cannot create directory '${s}': ${ENOENT_TEXT}`, 1, []],
+          live: () => ['', 0, []],
+          new: (_s, t) => ['', 0, [`+${t}/`]],
+        },
+      ],
+      [
+        'echo hi | tee S',
+        {
+          gone: (s) => [`tee: ${s}: Is a directory\nhi`, 1, []],
+          inside: (s) => [`tee: ${s}: ${ENOENT_TEXT}\nhi`, 1, []],
+          live: (s) => [`tee: ${s}: Is a directory\nhi`, 1, []],
+          new: (_s, t) => ['hi', 0, [`+${t}`]],
+        },
+      ],
+      [
+        'sort -o S /src/a.txt',
+        {
+          gone: (s) => [`sort: open failed: ${s}: Is a directory`, 2, []],
+          inside: (s) => [`sort: open failed: ${s}: ${ENOENT_TEXT}`, 2, []],
+          live: (s) => [`sort: open failed: ${s}: Is a directory`, 2, []],
+          new: (_s, t) => ['', 0, [`+${t}`]],
+        },
+      ],
+      [
+        'uniq /src/a.txt S',
+        {
+          gone: (s) => [`uniq: ${s}: Is a directory`, 1, []],
+          inside: (s) => [`uniq: ${s}: ${ENOENT_TEXT}`, 1, []],
+          live: (s) => [`uniq: ${s}: Is a directory`, 1, []],
+          new: (_s, t) => ['', 0, [`+${t}`]],
+        },
+      ],
+      [
+        'rm S',
+        {
+          gone: (s) => [`rm: cannot remove '${s}': Is a directory`, 1, []],
+          live: (s) => [`rm: cannot remove '${s}': Is a directory`, 1, []],
+          inside: (s) => [`rm: cannot remove '${s}': ${ENOENT_TEXT}`, 1, []],
+          new: (s) => [`rm: cannot remove '${s}': ${ENOENT_TEXT}`, 1, []],
+        },
+      ],
+      [
+        'rm -r S',
+        {
+          gone: (s) => [`rm: refusing to remove '.' or '..' directory: skipping '${s}'`, 1, []],
+          live: (s) => [`rm: refusing to remove '.' or '..' directory: skipping '${s}'`, 1, []],
+          inside: (s) => [`rm: cannot remove '${s}': ${ENOENT_TEXT}`, 1, []],
+          new: (s) => [`rm: cannot remove '${s}': ${ENOENT_TEXT}`, 1, []],
+        },
+      ],
+    ]
+    const rows = Object.entries(MODES).flatMap(([mode, { setup, spellings }]) =>
+      Object.entries(spellings).flatMap(([spelling, [kind, target = '']]) =>
+        COMMANDS.map(([command, expect]): [string, string, string, Expected] => [
+          mode,
+          setup,
+          command.replace('S', spelling),
+          expect[kind](spelling, target),
+        ]),
+      ),
+    )
+    const snapshot = (fs: ShellFileSystem): Map<string, string> =>
+      new Map(fs.entries().map((path) => [path, fs.isDir(path) ? '/' : (fs.read(path) ?? '')]))
+    const changes = (before: Map<string, string>, after: Map<string, string>): string[] => {
+      const lines: string[] = []
+      for (const [path, content] of after) {
+        if (!before.has(path)) lines.push(`+${path}${content === '/' ? '/' : ''}`)
+        else if (before.get(path) !== content) lines.push(`~${path}`)
+      }
+      for (const [path, content] of before) if (!after.has(path)) lines.push(`-${path}${content === '/' ? '/' : ''}`)
+      return lines.sort()
+    }
+
+    it.each(rows)('%s: %s; %s', async (_mode, setup, line, [output, exitCode, expected]) => {
+      let fs: ShellFileSystem | undefined
+      const shell = createShellBackend({
+        files: { w: {}, src: { 'a.txt': 'alpha\n', dir: { 'x.txt': 'x\n' } } },
+        cwd: '/w',
+        colors: false,
+        commands: {
+          grab: (ctx) => {
+            fs = ctx.fs
+            return ''
+          },
+        },
+      })
+      await shell.run(`grab; ${setup}`)
+      const before = snapshot(fs as ShellFileSystem)
+      const result = await shell.run(line)
+      expect({ result, changes: changes(before, snapshot(fs as ShellFileSystem)) }).toEqual({
+        result: { output, exitCode },
+        changes: [...expected].sort(),
+      })
+    })
+  })
+
   it('touch ./ and touch .// do nothing in a removed working directory [R2-c]', async () => {
     expect(await inRemoved('touch ./ .// ./.; echo $?; ls /project')).toEqual({
       output: '0\naccess.log  nums.txt  README.md  regions.csv  src',

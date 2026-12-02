@@ -59,6 +59,7 @@ const isWithin = (path: string, ancestor: string): boolean =>
 export class ShellFileSystem {
   private readonly files = new Map<string, string>()
   private readonly dirs = new Set<string>(['/'])
+  private readonly removed = new Set<string>()
 
   constructor(tree: FileTree = {}) {
     this.seed('/', tree)
@@ -98,6 +99,25 @@ export class ShellFileSystem {
       if (segment === '..') current = dirnameOf(current)
     }
     return current
+  }
+
+  detached(cwd: string, path: string): 'self' | 'inside' | null {
+    if (path === '' || path.startsWith('/')) return null
+    let current = normalizePath(cwd)
+    for (const segment of path.split('/')) {
+      if (segment === '' || segment === '.') continue
+      if (segment !== '..') return this.lost(current) ? 'inside' : null
+      current = dirnameOf(current)
+    }
+    return this.lost(current) ? 'self' : null
+  }
+
+  revive(path: string): void {
+    for (let current = normalizePath(path); current !== '/'; current = dirnameOf(current)) this.removed.delete(current)
+  }
+
+  private lost(path: string): boolean {
+    return path !== '/' && (this.removed.has(path) || !this.isDir(path))
   }
 
   private blocked(path: string): boolean {
@@ -184,7 +204,7 @@ export class ShellFileSystem {
     if (target === '/') throw new FsError('EINVAL', target)
     if (target === DEV && recursive) {
       for (const candidate of this.files.keys()) if (isWithin(candidate, DEV)) this.files.delete(candidate)
-      for (const candidate of this.dirs) if (isWithin(candidate, DEV)) this.dirs.delete(candidate)
+      for (const candidate of this.dirs) if (isWithin(candidate, DEV)) this.forget(candidate)
     }
     if (target === DEV || this.isDevice(target)) throw new FsError('EACCES', target)
     if (this.files.delete(target)) return
@@ -194,7 +214,12 @@ export class ShellFileSystem {
     const doomedFiles = Array.from(this.files.keys()).filter((candidate) => isWithin(candidate, target))
     const doomedDirs = Array.from(this.dirs).filter((candidate) => isWithin(candidate, target))
     for (const candidate of doomedFiles) this.files.delete(candidate)
-    for (const candidate of doomedDirs) this.dirs.delete(candidate)
+    for (const candidate of doomedDirs) this.forget(candidate)
+  }
+
+  private forget(dir: string): void {
+    this.dirs.delete(dir)
+    this.removed.add(dir)
   }
 
   rename(from: string, to: string): void {
@@ -219,7 +244,8 @@ export class ShellFileSystem {
       }
       const movedDirs = [...this.dirs].filter((path) => isWithin(path, source))
       for (const [path] of moved) this.files.delete(path)
-      for (const path of movedDirs) this.dirs.delete(path)
+      if (this.dirs.has(destination)) this.forget(destination)
+      for (const path of movedDirs) this.forget(path)
       for (const path of movedDirs) this.dirs.add(destination + path.slice(source.length))
       for (const [path, content] of moved) this.files.set(destination + path.slice(source.length), content)
       return

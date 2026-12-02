@@ -124,6 +124,21 @@ describe('ShellFileSystem invariants', () => {
     expect(codeOf(() => fs.resolvePhysical('/project', ''))).toBe('ENOENT')
   })
 
+  it('keeps a removed working directory detached whatever later sits at its path, until it is entered again', () => {
+    fs.mkdir('/project/d/e', true)
+    const cwd = '/project/d/e'
+    const spellings = ['.', 'x', '..', '../x', '../..', '../../x', '/project/d', '']
+    expect(spellings.map((path) => fs.detached(cwd, path))).toEqual([null, null, null, null, null, null, null, null])
+    fs.remove('/project/d', true)
+    expect(spellings.map((path) => fs.detached(cwd, path))).toEqual(['self', 'inside', 'self', 'inside', null, null, null, null])
+    fs.mkdir('/project/d/e', true)
+    expect(spellings.map((path) => fs.detached(cwd, path))).toEqual(['self', 'inside', 'self', 'inside', null, null, null, null])
+    fs.revive(cwd)
+    expect(spellings.map((path) => fs.detached(cwd, path))).toEqual([null, null, null, null, null, null, null, null])
+    fs.rename('/project/src', '/project/lib')
+    expect([fs.detached('/project/src', '.'), fs.detached('/', '.')]).toEqual(['self', null])
+  })
+
   it('renames files and whole directory trees', () => {
     fs.rename('/project/README.md', '/project/NOTES.md')
     expect(fs.read('/project/NOTES.md')).toBe('# demo\n')
