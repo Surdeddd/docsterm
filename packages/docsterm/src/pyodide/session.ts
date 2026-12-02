@@ -14,6 +14,7 @@ export interface SessionSettings {
   indexURL: string
   packages: readonly string[]
   isolated: boolean
+  initTimeoutMs: number | null
   createWorker(source: string): PyodideWorker
   onOutput(text: string): void
   onStuck(session: WorkerSession): void
@@ -21,6 +22,12 @@ export interface SessionSettings {
 }
 
 export class WorkerBlockedError extends Error {}
+
+export class BootTimeoutError extends Error {
+  constructor(readonly milliseconds: number) {
+    super(`the Python runtime did not start within ${milliseconds} ms`)
+  }
+}
 
 class SessionClosedError extends Error {}
 
@@ -118,6 +125,7 @@ export class WorkerSession {
   private readonly checks = new Map<number, (complete: boolean | null) => void>()
   private readonly splits = new Map<number, (pieces: string[] | null) => void>()
   private worker: PyodideWorker | null = null
+  private bootTimer: ReturnType<typeof setTimeout> | undefined
   private closed = false
   private counter = 0
   private resolveBoot: (info: RuntimeInfo) => void = () => undefined
@@ -242,6 +250,7 @@ export class WorkerSession {
     for (const slot of this.runs.values()) slot.finish(exitCode)
     for (const settle of this.checks.values()) settle(null)
     for (const settle of this.splits.values()) settle(null)
+    clearTimeout(this.bootTimer)
     this.rejectBoot(new SessionClosedError('session closed'))
     worker?.terminate()
   }
@@ -261,6 +270,13 @@ export class WorkerSession {
       if (reply) this.receive(reply)
     }
     worker.onerror = (event) => this.workerError(event)
+    const deadline = this.settings.initTimeoutMs
+    if (deadline !== null) {
+      this.bootTimer = setTimeout(() => {
+        this.rejectBoot(new BootTimeoutError(deadline))
+        this.close(1)
+      }, deadline)
+    }
     worker.postMessage({
       type: 'boot',
       indexURL: this.settings.indexURL,
@@ -272,6 +288,7 @@ export class WorkerSession {
   private receive(reply: WorkerReply): void {
     if (this.closed) return
     if (reply.type === 'ready') {
+      clearTimeout(this.bootTimer)
       this.info = { pyodide: reply.version, python: reply.python }
       this.resolveBoot(this.info)
     } else if (reply.type === 'boot-error') {

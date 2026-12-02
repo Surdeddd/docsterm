@@ -1818,6 +1818,61 @@ describe('pyodide backend defaults and failures', () => {
     expect([await judging, await booting]).toEqual([true, undefined])
   })
 
+  it('gives up on a runtime that does not start within initTimeoutMs, 90 s by default, and boots again on the next init', async () => {
+    vi.useFakeTimers()
+    try {
+      const workers: FakeWorker[] = []
+      let answer = false
+      const backend = createPyodideBackend({
+        createWorker: () => {
+          const worker = new FakeWorker((target, message) => {
+            if (answer) answersReady(target, message)
+          })
+          workers.push(worker)
+          return worker
+        },
+      })
+      let failure: unknown = null
+      const booting = backend.init(recordingHost()).catch((error: unknown) => {
+        failure = error
+      })
+      const judging = Promise.resolve(backend.isComplete?.('def f():'))
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(failure).toBe(null)
+      await vi.advanceTimersByTimeAsync(1)
+      await booting
+      expect([String(failure), await judging, workers[0]?.terminated]).toEqual([
+        'Error: the Python runtime did not start within 90 s',
+        true,
+        true,
+      ])
+      expect(await backend.run('1')).toEqual({
+        output: 'environment failed to start: the Python runtime did not start within 90 s\nreload the page to try again.',
+        exitCode: 1,
+      })
+      answer = true
+      const host = recordingHost()
+      await backend.init(host)
+      expect([host.writes, workers.length]).toEqual([[BANNER], 2])
+      backend.dispose()
+      const russian = createPyodideBackend({ initTimeoutMs: 500, createWorker: () => new FakeWorker(silent) })
+      const refused = russian.init(recordingHost('ru')).catch((error: unknown) => String(error))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await refused).toBe('Error: среда Python не запустилась за 0,5 с')
+      const patient = createPyodideBackend({ initTimeoutMs: 0, createWorker: () => new FakeWorker(silent) })
+      let waited = false
+      const waiting = patient.init(recordingHost()).then(() => {
+        waited = true
+      })
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(waited).toBe(false)
+      patient.dispose()
+      await waiting
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps waiting past one second for a check while an isolated Ctrl+C is still landing', async () => {
     vi.stubGlobal('crossOriginIsolated', true)
     try {

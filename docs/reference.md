@@ -186,6 +186,7 @@ If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime
 | `packages` | `['micropip']` | Loaded at start; a list replaces the default; failures do not stop the start |
 | `prompt` | `'>>> '` | Prompt |
 | `outputLimit` | `1048576` | Characters of output per command; after a note the rest is dropped while the command keeps running |
+| `initTimeoutMs` | `90000` | How long the runtime and `packages` may take to load; then the start fails with `the Python runtime did not start within … s` and the next `init()` tries again. `0`, negative or non-finite disables it |
 | `createWorker` | a `blob:` module worker | `(source) => WorkerLike`; for example a module worker served from your origin with `PYODIDE_WORKER_SOURCE` when the CSP forbids `blob:` workers. The worker global must support `addEventListener` for `error` and `unhandledrejection` (every browser worker does) |
 
 Other exports: `DEFAULT_PYODIDE_VERSION` (`'314.0.7'`, also as `PYODIDE_VERSION`), `PYODIDE_WORKER_SOURCE`, the `PyodideWorker` type and `formatPythonError`, which the backend no longer uses.

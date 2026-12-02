@@ -186,6 +186,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 | `packages` | `['micropip']` | Загружаются при старте; список заменяет значение по умолчанию; ошибки загрузки старт не срывают |
 | `prompt` | `'>>> '` | Приглашение |
 | `outputLimit` | `1048576` | Символов вывода на команду; после пометки остальное отбрасывается, а команда работает дальше |
+| `initTimeoutMs` | `90000` | Сколько может грузиться среда вместе с `packages`; потом старт срывается с `среда Python не запустилась за … с`, а следующий `init()` пробует снова. `0`, отрицательное или бесконечное значение снимает предел |
 | `createWorker` | модульный воркер по `blob:`-адресу | `(source) => WorkerLike`; например, модульный воркер со своего домена с `PYODIDE_WORKER_SOURCE`, если CSP запрещает `blob:`-воркеры. Глобальный объект воркера должен поддерживать `addEventListener` для `error` и `unhandledrejection` (любой браузерный воркер умеет) |
 
 Другие экспорты: `DEFAULT_PYODIDE_VERSION` (`'314.0.7'`, он же `PYODIDE_VERSION`), `PYODIDE_WORKER_SOURCE`, тип `PyodideWorker` и `formatPythonError`, которым бэкенд больше не пользуется.

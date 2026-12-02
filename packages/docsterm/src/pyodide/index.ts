@@ -1,6 +1,12 @@
-import { formatMessage, getMessages, type Messages } from '../messages.js'
+import { formatMessage, getMessages } from '../messages.js'
 import type { BackendHost, BackendRunResult, Locale, RunContext, SimpleBackend } from '../types.js'
-import { WorkerBlockedError, WorkerSession, type PyodideWorker, type RuntimeInfo } from './session.js'
+import {
+  BootTimeoutError,
+  WorkerBlockedError,
+  WorkerSession,
+  type PyodideWorker,
+  type RuntimeInfo,
+} from './session.js'
 
 export { PYODIDE_WORKER_SOURCE } from './worker-source.js'
 export type { PyodideWorker } from './session.js'
@@ -12,6 +18,8 @@ export const PYODIDE_VERSION = DEFAULT_PYODIDE_VERSION
 const DEFAULT_INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${DEFAULT_PYODIDE_VERSION}/full/`
 const DEFAULT_PACKAGES = ['micropip']
 const DEFAULT_OUTPUT_LIMIT = 1_048_576
+const DEFAULT_INIT_TIMEOUT_MS = 90_000
+const MAX_TIMER_MS = 2_147_483_647
 const WORKER_DIRECTIVE = 'worker-src blob:'
 
 export interface PyodideBackendOptions {
@@ -19,6 +27,7 @@ export interface PyodideBackendOptions {
   packages?: readonly string[]
   prompt?: string
   outputLimit?: number
+  initTimeoutMs?: number
   createWorker?: (source: string) => PyodideWorker
 }
 
@@ -48,9 +57,16 @@ export function formatPythonError(raw: string): string {
 const MAX_RESPAWNS = 3
 const NO_RUNTIME = 'the Python runtime is not running'
 
-const bootFailure = (error: unknown, messages: Messages, proven: boolean): Error => {
+const secondsText = (milliseconds: number, locale: Locale) =>
+  new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(milliseconds / 1000)
+
+const bootFailure = (error: unknown, locale: Locale, proven: boolean): Error => {
+  const messages = getMessages(locale)
   if (error instanceof WorkerBlockedError && !proven) {
     return new Error(formatMessage(messages.cspBlocked, { directive: WORKER_DIRECTIVE }))
+  }
+  if (error instanceof BootTimeoutError) {
+    return new Error(formatMessage(messages.pyodideInitTimedOut, { seconds: secondsText(error.milliseconds, locale) }))
   }
   return error instanceof Error ? error : new Error(String(error))
 }
@@ -100,6 +116,8 @@ const describeRuntime = (runtime: RuntimeInfo | null, locale: Locale): string =>
 export function createPyodideBackend(options: PyodideBackendOptions = {}): SimpleBackend {
   const packages = [...(options.packages ?? DEFAULT_PACKAGES)]
   const outputLimit = options.outputLimit ?? DEFAULT_OUTPUT_LIMIT
+  const initTimeoutMs = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS
+  const bootDeadline = Number.isFinite(initTimeoutMs) && initTimeoutMs > 0 ? Math.min(initTimeoutMs, MAX_TIMER_MS) : null
   const createWorker = options.createWorker ?? createBlobWorker
   let host: BackendHost | null = null
   let session: WorkerSession | null = null
@@ -116,6 +134,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
       indexURL: absoluteIndexURL(options.indexURL ?? DEFAULT_INDEX_URL),
       packages,
       isolated: isIsolated(),
+      initTimeoutMs: bootDeadline,
       createWorker,
       onOutput: (text) => host?.write(text),
       onStuck: (stale) => restart(stale),
@@ -159,7 +178,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
       current = await settled()
     } catch (error) {
       const proven = runtime !== null
-      const reason = bootFailure(error, messages, proven).message
+      const reason = bootFailure(error, localeOf(context), proven).message
       if (proven && crashes < MAX_RESPAWNS && born === generation) {
         crashes += 1
         session = open()
@@ -217,7 +236,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
         info = await current.ready
       } catch (error) {
         if (current !== session) return
-        throw bootFailure(error, getMessages(nextHost.locale ?? 'en'), runtime !== null)
+        throw bootFailure(error, nextHost.locale ?? 'en', runtime !== null)
       }
       if (current !== session) return
       runtime = info
