@@ -234,6 +234,12 @@ const guarded =
     if (!rt.stopped()) sink.write(text)
   }
 
+const guardedEnv = (env: Env, rt: Runtime): Env =>
+  new Proxy(env, {
+    set: (target, name, value) => rt.stopped() || Reflect.set(target, name, value),
+    deleteProperty: (target, name) => rt.stopped() || Reflect.deleteProperty(target, name),
+  })
+
 const exitStatus = (value: unknown): number => {
   if (typeof value !== 'number') return 0
   if (!Number.isFinite(value)) return 1
@@ -617,9 +623,11 @@ const runCommand = async (
     argv: fields,
     stdin: io.input,
     cwd: state.cwd,
-    env,
+    env: guardedEnv(env, rt),
     fs: rt.fs,
-    setCwd: (path) => changeDirectory(state, path),
+    setCwd: (path) => {
+      if (!rt.stopped()) changeDirectory(state, path)
+    },
     write: guarded(stdout, rt),
     writeError: guarded(stderr, rt),
     signal: rt.signal,

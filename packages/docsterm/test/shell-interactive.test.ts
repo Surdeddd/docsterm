@@ -664,6 +664,36 @@ describe('shell run lifecycle', () => {
     expect(check.written).toEqual(['[new]\n'])
   })
 
+  it('a command cancelled with Ctrl+C cannot change the directory or environment afterwards', async () => {
+    let finish = () => {}
+    const shell = createShellBackend({
+      files: { p: { sub: {} } },
+      cwd: '/p',
+      env: { GONE: 'here' },
+      commands: {
+        checkout: (ctx) =>
+          new Promise((resolve) => {
+            finish = () => {
+              ctx.setCwd('/p/sub')
+              ctx.env.LATE = 'yes'
+              delete ctx.env.GONE
+              resolve({})
+            }
+          }),
+      },
+    })
+    const aborter = new AbortController()
+    const pending = shell.run('checkout', context({ signal: aborter.signal }))
+    await flush()
+    aborter.abort()
+    await expect(pending).resolves.toEqual({ output: '', exitCode: 130 })
+    finish()
+    await flush()
+    const check = context()
+    await shell.run('pwd; echo "[${LATE-unset}][$GONE]"', check)
+    expect([shell.prompt, check.written]).toEqual(['/p $ ', ['/p\n', '[unset][here]\n']])
+  })
+
   it('ignores cancel and Ctrl+C once the line has finished', async () => {
     const shell = createShellBackend({ files })
     const ctx = context()
