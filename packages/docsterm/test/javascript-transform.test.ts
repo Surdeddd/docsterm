@@ -38,19 +38,19 @@ describe('preloadTransform', () => {
     const { loads, transform } = await freshTransform(() => false)
     transform.preloadTransform()
     await vi.waitFor(() => expect(loads.count).toBe(1))
-    expect(await transform.transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', async: false })
+    expect(await transform.transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', lets: [], consts: [], async: false })
   })
 
   it('swallows a parser that cannot load, so the next transform loads it again', async () => {
     const { loads, transform } = await freshTransform((load) => load === 1)
     transform.preloadTransform()
     await vi.waitFor(() => expect(loads.count).toBe(1))
-    expect(await transform.transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', async: false })
+    expect(await transform.transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', lets: [], consts: [], async: false })
     expect(loads.count).toBe(2)
   })
 
   it('needs no preload to transform', async () => {
-    expect(await transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', async: false })
+    expect(await transformSource('1')).toEqual({ ok: true, code: '1', declarations: '', lets: [], consts: [], async: false })
   })
 })
 
@@ -67,6 +67,23 @@ describe('transformSource', () => {
     })
   })
 
+  it('lists top-level let, class and const names apart, and rejects let undefined as a script does [JS-2, JS-11, JS-12]', async () => {
+    expect(await transformSource('let a = 1, { b } = {}; const [c] = [3]; class D {}; var e; function f() {}')).toMatchObject({
+      ok: true,
+      declarations: 'var a, b, c, D, e; function f() {}',
+      lets: ['a', 'b', 'D'],
+      consts: ['c'],
+    })
+    for (const name of ['undefined', 'NaN', 'Infinity']) {
+      expect(await transformSource(`let ${name} = 5`)).toEqual({
+        ok: false,
+        error: `SyntaxError: Identifier '${name}' has already been declared`,
+      })
+    }
+    expect(await transformSource('class NaN {}')).toEqual({ ok: false, error: "SyntaxError: Identifier 'NaN' has already been declared" })
+    expect(await transformSource('var undefined = 5')).toMatchObject({ ok: true, lets: [], consts: [] })
+  })
+
   it('reports the error of the original input when the object-literal retry fails too', async () => {
     expect(await transformSource('{ a: 1, }}')).toEqual({ ok: false, error: 'SyntaxError: Unexpected token (1:8)' })
   })
@@ -81,17 +98,17 @@ describe('transformSource', () => {
   })
 
   it('leaves code without top-level await unwrapped, so eval returns its completion value [review: completion values]', async () => {
-    expect(await transformSource('if (true) { 5 }')).toEqual({ ok: true, code: 'if (true) { 5 }', declarations: '', async: false })
+    expect(await transformSource('if (true) { 5 }')).toEqual({ ok: true, code: 'if (true) { 5 }', declarations: '', lets: [], consts: [], async: false })
     expect(await transformSource("'use strict'; let a = 1, b\nclass C {}\nfunction f() {}")).toEqual({
       ok: true,
       code: "'use strict'; var {} = [this.f = f]; var {} = [ (a = 1), (b = undefined)];\nvar {} = [C = class C {}];\nfunction f() {}",
-      declarations: 'var a, b, C; function f() {}',
+      declarations: 'var a, b, C; function f() {}', lets: ['a', 'b', 'C'], consts: [],
       async: false,
     })
     expect(await transformSource('var x, y = 2; for (var i = 0; i < 1; i++) {}')).toEqual({
       ok: true,
       code: 'var {} = [ x, (y = 2)]; for ( i = 0; i < 1; i++) {}',
-      declarations: 'var x, y, i;',
+      declarations: 'var x, y, i;', lets: [], consts: [],
       async: false,
     })
   })
@@ -100,13 +117,13 @@ describe('transformSource', () => {
     expect(await transformSource('const v = await p; v')).toEqual({
       ok: true,
       code: '(async () => {\nvar {} = [ (v = await p)]; return (v)\n})()',
-      declarations: 'var v;',
+      declarations: 'var v;', lets: [], consts: ['v'],
       async: true,
     })
     expect(await transformSource('#!/usr/bin/env node\nawait 1')).toEqual({
       ok: true,
       code: '(async () => {\n///usr/bin/env node\nreturn (await 1)\n})()',
-      declarations: '',
+      declarations: '', lets: [], consts: [],
       async: true,
     })
   })
@@ -115,13 +132,13 @@ describe('transformSource', () => {
     expect(await transformSource('#!/usr/bin/env node\n1 + 1')).toEqual({
       ok: true,
       code: '///usr/bin/env node\n1 + 1',
-      declarations: '',
+      declarations: '', lets: [], consts: [],
       async: false,
     })
     expect(await transformSource('#!/usr/bin/env node\nconst x = 1')).toEqual({
       ok: true,
       code: '///usr/bin/env node\nvar {} = [ (x = 1)];',
-      declarations: 'var x;',
+      declarations: 'var x;', lets: [], consts: ['x'],
       async: false,
     })
     expect(await transformSource('#!/usr/bin/env node\n1 +')).toEqual({ ok: false, error: 'SyntaxError: Unexpected token (2:3)' })
@@ -131,19 +148,19 @@ describe('transformSource', () => {
     expect(await transformSource('await null; { function f() {} }')).toEqual({
       ok: true,
       code: '(async () => {\nawait null; { function f() {} this.f = f; }\n})()',
-      declarations: 'var f;',
+      declarations: 'var f;', lets: [], consts: [],
       async: true,
     })
     expect(await transformSource('await null; if (ok) function g() {} else h()')).toEqual({
       ok: true,
       code: '(async () => {\nawait null; if (ok) { function g() {} this.g = g; } else h()\n})()',
-      declarations: 'var g;',
+      declarations: 'var g;', lets: [], consts: [],
       async: true,
     })
     expect(await transformSource('await null; switch (1) { case 1: label: function k() {} }')).toEqual({
       ok: true,
       code: '(async () => {\nawait null; switch (1) { case 1: label: function k() {} this.k = k; }\n})()',
-      declarations: 'var k;',
+      declarations: 'var k;', lets: [], consts: [],
       async: true,
     })
   })
@@ -152,31 +169,31 @@ describe('transformSource', () => {
     expect(await transformSource('let shadow = 1; { function shadow() {} } typeof shadow')).toEqual({
       ok: true,
       code: 'var {} = [ (shadow = 1)]; { let shadow; { function shadow() {} } } typeof shadow',
-      declarations: 'var shadow;',
+      declarations: 'var shadow;', lets: ['shadow'], consts: [],
       async: false,
     })
     expect(await transformSource('const c = 2; await null; if (true) function c() {}')).toEqual({
       ok: true,
       code: '(async () => {\nvar {} = [ (c = 2)]; await null; if (true) { let c; { function c() {} } }\n})()',
-      declarations: 'var c;',
+      declarations: 'var c;', lets: [], consts: ['c'],
       async: true,
     })
     expect(await transformSource('class K {}\nawait null; switch (1) { case 1: function K() {} }')).toEqual({
       ok: true,
       code: '(async () => {\nvar {} = [K = class K {}];\nawait null; { let K; switch (1) { case 1: function K() {} } }\n})()',
-      declarations: 'var K;',
+      declarations: 'var K;', lets: ['K'], consts: [],
       async: true,
     })
     expect(await transformSource('let a = 1, b = 2; await null; { function a() {} function b() {} function c() {} }')).toEqual({
       ok: true,
       code: '(async () => {\nvar {} = [ (a = 1), (b = 2)]; await null; { let a, b; { function a() {} function b() {} function c() {} this.c = c; } }\n})()',
-      declarations: 'var a, b, c;',
+      declarations: 'var a, b, c;', lets: ['a', 'b'], consts: [],
       async: true,
     })
     expect(await transformSource("'use strict'; let s = 1; { function s() {} }")).toEqual({
       ok: true,
       code: "'use strict'; var {} = [ (s = 1)]; { function s() {} }",
-      declarations: 'var s;',
+      declarations: 'var s;', lets: ['s'], consts: [],
       async: false,
     })
   })
@@ -185,13 +202,13 @@ describe('transformSource', () => {
     expect(await transformSource("await null; function name() { return 'mine' }")).toEqual({
       ok: true,
       code: "(async () => {\nvar {} = [this.name = name]; await null; function name() { return 'mine' }\n})()",
-      declarations: 'function name() {}',
+      declarations: 'function name() {}', lets: [], consts: [],
       async: true,
     })
     expect(await transformSource("'use strict'\n'another directive'; let a = 1\nfunction f() {}\nasync function* g() {}")).toEqual({
       ok: true,
       code: "'use strict'\n'another directive'; var {} = [this.f = f, this.g = g]; var {} = [ (a = 1)];\nfunction f() {}\nasync function* g() {}",
-      declarations: 'var a; function f() {} function g() {}',
+      declarations: 'var a; function f() {} function g() {}', lets: ['a'], consts: [],
       async: false,
     })
   })
@@ -207,7 +224,7 @@ describe('transformSource', () => {
     expect(await unchanged('await null; try {} catch ({ f }) { { function f() {} } }')).toEqual([true, ''])
     expect(await unchanged('await null; { function* f() {} async function g() {} }')).toEqual([true, ''])
     expect(await unchanged('await null; { (() => { { function f() {} } })() }')).toEqual([true, ''])
-    expect(await transformSource('{ function f() {} }')).toEqual({ ok: true, code: '{ function f() {} }', declarations: '', async: false })
+    expect(await transformSource('{ function f() {} }')).toEqual({ ok: true, code: '{ function f() {} }', declarations: '', lets: [], consts: [], async: false })
   })
 })
 

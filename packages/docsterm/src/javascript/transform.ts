@@ -11,10 +11,12 @@ interface Edit {
 }
 
 export type TransformResult =
-  | { ok: true; code: string; declarations: string; async: boolean }
+  | { ok: true; code: string; declarations: string; lets: string[]; consts: string[]; async: boolean }
   | { ok: false; error: string }
 
 const OPTIONS: Options = { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true }
+
+const RESTRICTED_GLOBALS = new Set(['undefined', 'NaN', 'Infinity'])
 
 const SCOPE_BOUNDARIES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'StaticBlock'])
 
@@ -234,14 +236,20 @@ function rewrite(program: Program, source: string): TransformResult {
     for (const child of childrenOf(node)) visit(child, node, inner, next)
   }
 
+  const lets: string[] = []
+  const consts: string[] = []
   const root = program as unknown as AnyNode
   for (const statement of program.body) {
     const node = statement as unknown as AnyNode
     if (statement.type === 'VariableDeclaration' && (statement.kind === 'var' || statement.kind === 'let' || statement.kind === 'const')) {
       declarationEdits(statement, source, edits, names)
+      if (statement.kind !== 'var') {
+        for (const declarator of statement.declarations) collectNames(declarator.id, statement.kind === 'const' ? consts : lets)
+      }
     } else if (statement.type === 'ClassDeclaration') {
       const declaration = statement as ClassDeclaration
       names.push(declaration.id.name)
+      lets.push(declaration.id.name)
       edits.push({ start: declaration.start, end: declaration.start, text: `var {} = [${declaration.id.name} = ` })
       edits.push({ start: declaration.end, end: declaration.end, text: '];' })
     } else if (statement.type === 'FunctionDeclaration') {
@@ -263,13 +271,15 @@ function rewrite(program: Program, source: string): TransformResult {
       edits.push({ start: declaration.end, end: declaration.end, text: ` this.${name} = ${name};${wrap ? ' }' : ''}` })
     }
   }
+  const restricted = lets.concat(consts).find((name) => RESTRICTED_GLOBALS.has(name))
+  if (restricted !== undefined) return { ok: false, error: `SyntaxError: Identifier '${restricted}' has already been declared` }
   const unique = distinct(names)
   const parts = unique.length > 0 ? [`var ${unique.join(', ')};`] : []
   for (const name of functions) parts.push(`function ${name}() {}`)
   const declarations = parts.join(' ')
-  if (!isAsync) return { ok: true, code: applyEdits(source, edits), declarations, async: false }
+  if (!isAsync) return { ok: true, code: applyEdits(source, edits), declarations, lets, consts, async: false }
   returnLastExpression(program, source, edits)
-  return { ok: true, code: `(async () => {\n${applyEdits(source, edits)}\n})()`, declarations, async: true }
+  return { ok: true, code: `(async () => {\n${applyEdits(source, edits)}\n})()`, declarations, lets, consts, async: true }
 }
 
 export async function transformSource(source: string): Promise<TransformResult> {

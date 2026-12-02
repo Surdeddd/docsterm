@@ -141,8 +141,8 @@ describe('createJavaScriptBackend protocol', () => {
     await backend.run('4')
     expect(worker.received[0]).toEqual({ type: 'init', globals: { apiKeyHint: 'demo' }, baseURL: 'https://docs.example/guide/' })
     expect(worker.received.slice(1).map((message) => Object.keys(message as object).sort())).toEqual([
-      ['code', 'columns', 'declarations', 'id', 'outputLimit', 'type'],
-      ['code', 'columns', 'declarations', 'id', 'outputLimit', 'type'],
+      ['code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
+      ['code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
     ])
     expect(worker.received.slice(1).map((message) => (message as RunMessage).columns)).toEqual([72, 80])
   })
@@ -157,6 +157,8 @@ describe('createJavaScriptBackend protocol', () => {
       id: 1,
       code: "'use strict'; var {} = [ (a = 1)]; a",
       declarations: 'var a;',
+      lets: ['a'],
+      consts: [],
       columns: 80,
       outputLimit: 1_048_576,
     })

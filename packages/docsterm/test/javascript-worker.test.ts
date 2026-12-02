@@ -824,6 +824,57 @@ describe('evaluation', () => {
     },
   )
 
+  it('assigning to a const throws TypeError in the same and in a later command; redeclaring it is still allowed [JS-2]', async () => {
+    const { backend } = await start()
+    const locked = { output: 'TypeError: Assignment to constant variable.', exitCode: 1 }
+    expect(await backend.run('const k = 1; k = 2')).toEqual(locked)
+    expect(await backend.run('k')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('const k2 = 1; k2++')).toEqual(locked)
+    expect(await backend.run('await null; const k3 = 1; k3 += 1')).toEqual(locked)
+    await backend.run('const b = 1')
+    expect(await backend.run('b = 2')).toEqual(locked)
+    expect(await backend.run('const { c, d: [e] } = { c: 1, d: [2] }; e = 3')).toEqual(locked)
+    expect(await backend.run('b')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('const b = 5; b')).toEqual({ output: '5', exitCode: 0 })
+    expect(await backend.run('let free = 1; free = 2; free')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('class Shape {}; Shape = 1; Shape')).toEqual({ output: '1', exitCode: 0 })
+  })
+
+  it('reading a let, const or class before its declaration in the same command throws ReferenceError [JS-11]', async () => {
+    const { backend } = await start()
+    const cases: Array<[string, string]> = [
+      ['x; let x = 1', 'x'],
+      ['typeof Foo; class Foo {}', 'Foo'],
+      ['const read = () => later; read(); const later = 1', 'later'],
+      ['await null; early; let early = 1', 'early'],
+    ]
+    for (const [source, name] of cases) {
+      expect(await backend.run(source), source).toEqual({
+        output: `ReferenceError: Cannot access '${name}' before initialization`,
+        exitCode: 1,
+      })
+    }
+    expect(await backend.run('let x = 2; x')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('let f = () => {}; class C {}; let [g = function () {}] = []; [f.name, C.name, g.name]')).toEqual({
+      output: "[ 'f', 'C', 'g' ]",
+      exitCode: 0,
+    })
+  })
+
+  it('keeps lexical declarations out of the enumerable globals and rejects let undefined [JS-12]', async () => {
+    const { backend } = await start()
+    await backend.run('var v = 1; let ll = 1; const cc = 2; class Kk {}')
+    expect(await backend.run("['v', 'll', 'cc', 'Kk'].map((name) => Object.keys(globalThis).includes(name))")).toEqual({
+      output: '[ true, false, false, false ]',
+      exitCode: 0,
+    })
+    expect(await backend.run('let undefined = 5')).toEqual({
+      output: "SyntaxError: Identifier 'undefined' has already been declared",
+      exitCode: 1,
+    })
+    expect(await backend.run('typeof undefined')).toEqual({ output: "'undefined'", exitCode: 0 })
+  })
+
   it('does not join a declaration with the next line when the line break ended it', async () => {
     const { backend } = await start()
     expect(await backend.run("let a\n[1, 2].forEach((n) => n)\n'done'")).toEqual({ output: "'done'", exitCode: 0 })

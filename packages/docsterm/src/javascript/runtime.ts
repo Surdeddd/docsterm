@@ -11,6 +11,8 @@ export interface RunMessage {
   id: number
   code: string
   declarations: string
+  lets?: string[]
+  consts?: string[]
   columns: number
   outputLimit?: number | null
 }
@@ -59,8 +61,11 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const ArraySlice = Array.prototype.slice
   const RegExpExec = RegExp.prototype.exec
   const ObjectKeys = Object.keys
+  const ObjectDefineProperty = Object.defineProperty
   const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor
   const ObjectToString = Object.prototype.toString
+  const NativeReferenceError = ReferenceError
+  const NativeTypeError = TypeError
   const MathMin = Math.min
   const MathMax = Math.max
   const MathFloor = Math.floor
@@ -350,6 +355,34 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     post({ type: 'ready', evalBlocked })
   }
 
+  const constant = (value: unknown): PropertyDescriptor => ({
+    get: () => value,
+    set: () => {
+      throw new NativeTypeError('Assignment to constant variable.')
+    },
+    configurable: true,
+    enumerable: false,
+  })
+
+  const uninitialized = (name: string, locked: boolean): PropertyDescriptor => ({
+    get: () => {
+      throw new NativeReferenceError("Cannot access '" + name + "' before initialization")
+    },
+    set: (value: unknown) => {
+      ObjectDefineProperty(scope, name, locked ? constant(value) : { value, writable: true, configurable: true, enumerable: false })
+    },
+    configurable: true,
+    enumerable: false,
+  })
+
+  const bind = (names: readonly string[] | undefined, locked: boolean): void => {
+    if (!ArrayIsArray(names)) return
+    for (let index = 0; index < names.length; index += 1) {
+      const name = names[index] as string
+      ObjectDefineProperty(scope, name, uninitialized(name, locked))
+    }
+  }
+
   const subscribe = (value: unknown, succeed: (value: unknown) => void, fail: (error: unknown) => void): boolean => {
     try {
       ReflectApply(PromiseThen, value, [succeed, fail])
@@ -405,6 +438,8 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         budget = typeof message.outputLimit === 'number' && message.outputLimit > 0 ? message.outputLimit : Infinity
         breakLength = MathMin(80, MathMax(40, message.columns > 0 ? message.columns : 80))
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
+        bind(message.lets, false)
+        bind(message.consts, true)
         settle(ReflectApply(evaluate, scope, [message.code]), succeed, fail)
       } catch (error) {
         fail(error)
