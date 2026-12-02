@@ -100,6 +100,7 @@ interface Runtime {
   readonly context: RunContext | undefined
   readonly locale: Locale
   readonly signal: AbortSignal | undefined
+  readonly shell: ShellState
   stopped(): boolean
   interactive(run: InteractiveRun): Promise<BackendRunResult>
 }
@@ -172,6 +173,15 @@ const changeDirectory = (state: ShellState, path: string): void => {
   state.env.OLDPWD = state.cwd
   state.env.PWD = target
   state.cwd = target
+}
+
+const relocate = (state: ShellState, fs: ShellFileSystem): boolean => {
+  if (fs.isDir(state.cwd)) return false
+  let cwd = state.cwd
+  while (!fs.isDir(cwd)) cwd = dirnameOf(cwd)
+  state.cwd = cwd
+  state.env.PWD = cwd
+  return true
 }
 
 const readFailure = (fs: ShellFileSystem, path: string): string => {
@@ -693,6 +703,7 @@ const commandContext = (argv: string[], stdin: string, target: Env, caller: Call
     colors: rt.colors && stdout.tty,
     columns: rt.context?.columns,
     commands: rt.names,
+    customCommands: [...rt.custom],
     lastStatus: state.status,
     locale: rt.locale,
     exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, { ...caller, follow }),
@@ -740,26 +751,32 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
   const forked = commands.length > 1
   let stdin: string | null = null
   let status = 0
-  for (const [index, command] of commands.entries()) {
-    if (rt.stopped()) {
-      status = 130
-      break
+  try {
+    for (const [index, command] of commands.entries()) {
+      if (rt.stopped()) {
+        status = 130
+        break
+      }
+      const last = index === commands.length - 1
+      const pipe = last ? null : capture()
+      const member = forked ? fork(state) : state
+      const result = await runCommand(command, { stdout: pipe ?? streams.stdout, stderr: streams.stderr }, stdin, member, rt, last).catch(
+        (error: unknown) => {
+          if (forked && error instanceof Discarded) return 1
+          throw error
+        },
+      )
+      if (result === REFUSED) {
+        status = 1
+        break
+      }
+      status = result
+      stdin = pipe?.text() ?? ''
     }
-    const last = index === commands.length - 1
-    const pipe = last ? null : capture()
-    const member = forked ? fork(state) : state
-    const result = await runCommand(command, { stdout: pipe ?? streams.stdout, stderr: streams.stderr }, stdin, member, rt, last).catch(
-      (error: unknown) => {
-        if (forked && error instanceof Discarded) return 1
-        throw error
-      },
-    )
-    if (result === REFUSED) {
-      status = 1
-      break
+  } finally {
+    if (relocate(state, rt.fs) && state === rt.shell) {
+      complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdGone, { path: state.cwd }))
     }
-    status = result
-    stdin = pipe?.text() ?? ''
   }
   if (!rt.stopped()) state.status = pipeline.negated ? Number(status === 0) : status
 }
@@ -955,6 +972,7 @@ export function createShellBackend(options: ShellBackendOptions = {}): Backend {
       context: view,
       locale: runLocale,
       signal: context ? session.signal : undefined,
+      shell: state,
       stopped: session.stopped,
       interactive: session.interactive,
     }

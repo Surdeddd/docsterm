@@ -76,7 +76,7 @@ Options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory |
+| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory; a key may hold `/` (`'src/index.ts'`), and a path given as both a file and a directory throws an `EEXIST` error |
 | `cwd` | `/` | Start directory, created if missing |
 | `env` | `HOME=/`, `SHELL=docsterm` | Environment variables (`PWD` follows `cd`) |
 | `commands` | `{}` | Your commands, by name; they win over builtins with the same name |
@@ -84,7 +84,7 @@ Options:
 | `banner` | none | Printed once at start |
 | `colors` | `true` | `ls` colours directories when its output goes to the terminal |
 
-A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or redirected input), `cwd`, `env` (a plain copy you can clone or post to a worker; what the command changes in it reaches the shell when the command finishes, unless the run was stopped), `fs` (the virtual file system), `setCwd()`, `write()`/`writeError()` (stream to the terminal, or into the pipe or file the command writes to), `signal` (aborts on Ctrl+C), `isTTY`, `colors`, `columns`, `commands`, `lastStatus`, `locale` and `exec(argv, { env, stdin })`, which runs another command of the shell (builtin or yours) with the same output, cwd and, by default, environment, with empty stdin unless given, and resolves to its exit status; `argv` is not expanded again, and an interactive program is refused as in a pipeline. It returns a string (stdout), `{ stdout, stderr, exitCode }`, an [`InteractiveRun`](#interactive-programs) for a full-screen program, or a promise of one of these. Returned text is printed after anything the command streamed. `undefined` counts as success; `exitCode` wraps like a process status (`& 255`, fractions truncated, `NaN` and `Infinity` become 1); a thrown error prints `<name>: <message>` and exits 1.
+A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or redirected input), `cwd`, `env` (a plain copy you can clone or post to a worker; what the command changes in it reaches the shell when the command finishes, unless the run was stopped), `fs` (the virtual file system), `setCwd()`, `write()`/`writeError()` (stream to the terminal, or into the pipe or file the command writes to), `signal` (aborts on Ctrl+C), `isTTY`, `colors`, `columns`, `commands`, `customCommands` (the names you registered in `commands`), `lastStatus`, `locale` and `exec(argv, { env, stdin })`, which runs another command of the shell (builtin or yours) with the same output, cwd and, by default, environment, with empty stdin unless given, and resolves to its exit status; `argv` is not expanded again, and an interactive program is refused as in a pipeline. It returns a string (stdout), `{ stdout, stderr, exitCode }`, an [`InteractiveRun`](#interactive-programs) for a full-screen program, or a promise of one of these. Returned text is printed after anything the command streamed. `undefined` counts as success; `exitCode` wraps like a process status (`& 255`, fractions truncated, `NaN` and `Infinity` become 1); a thrown error prints `<name>: <message>` and exits 1.
 
 **Syntax.** The reference is POSIX `sh` as `bash --posix` implements it, with GNU coreutils behaviour in a UTF-8 locale:
 
@@ -98,7 +98,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `#` comments;
 - a trailing `\`, an unclosed quote or a trailing `|`, `&&`, `||` continues the command on a new line with the `'> '` prompt.
 
-**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
+**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions plus `\K` outside groups and a leading `(?i)`, takes a single pattern as GNU does, and refuses other Perl-only escapes such as `\Q`. `env NAME=value command` runs a command with variables the shell does not keep; like GNU `env`, it cannot run the builtins `cd`, `export`, `unset`, `type` or `help`, but it runs your own command of such a name. Builtins read `/dev/stdin` like `-` and write `/dev/stdout` and `/dev/stderr` to their own streams; these device files and `/dev/null` live under `/dev`, which the root listing (`ls /`, `find /`) omits while it holds only them. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
 
 `less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), and when their output is not the terminal (a pipe, a file, `/dev/null`, `$( )`) they copy like `cat`, as GNU `less` does: `less log | head -2`.
 
@@ -107,11 +107,14 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - Not supported: subshells `( )`, command groups `{ }`, functions, loops, `if`/`case`, here-documents and here-strings, background jobs `&`, `time`, arithmetic `$(( ))`, process substitution and `$'…'`. Such a line prints `docsterm: unsupported syntax: …`, exits 2 and runs nothing.
 - `IFS` is fixed and the positional parameters are empty.
 - Sorting (`ls`, globs, `sort`) uses ICU collation: punctuation and dotfiles sort before letters.
-- `head -c`, `tail -c` and `printf '\xHH'` work on characters, not bytes.
+- `head -c`, `tail -c`, `printf '\xHH'` and `printf` field widths work on characters, not bytes. `uniq -i` folds the case of every letter that has a one-character lowercase form and treats `ς` as `σ`, where GNU folds only ASCII.
 - `ls missing` exits 1, as on BSD; GNU exits 2.
+- When the working directory stops existing (removed, moved away, or a parent removed), the shell moves to its nearest existing parent and says so, where a real shell would stay in the removed one. The notice is the shell's own line, so a redirect on the command (`2>/dev/null`) does not hide it.
+- Error messages quote an empty name as `''` but print other names as given, where GNU also quotes names with spaces or special characters.
 - Brace expansion stops at 10 000 words and 256 nesting levels.
+- A `printf` field width or precision above 1 000 000 fails with `Numerical result out of range`. `printf` reads numbers as doubles, while GNU reads long doubles, so the last digits of `%.20f` can differ.
 - `grep -E` and `grep -P` run JavaScript regular expressions on the page's main thread with no time limit: a pattern with catastrophic backtracking freezes the tab.
-- Missing: pager `/` search, `grep -f`, running a command through `env`, the `total` line of `ls -l`.
+- Missing: pager `/` search, `grep -f`, the `total` line of `ls -l`.
 - The shell runs on the page's main thread: a custom command that computes synchronously for a long time blocks the page. Ctrl+C reaches commands through `ctx.signal`.
 
 ### `docsterm/javascript`

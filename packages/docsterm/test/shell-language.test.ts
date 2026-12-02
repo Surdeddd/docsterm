@@ -514,13 +514,10 @@ const golden: Array<[string, Step[]]> = [
     ],
   ],
   [
-    'the working directory keeps its path when it is removed',
+    'the working directory falls back when it is removed',
     [
-      ['cd src; rm -r /project/src', ''],
-      ['pwd; echo $PWD', '/project/src\n/project/src\n'],
-      ['touch x; echo $?', "touch: cannot touch 'x': No such file or directory\n1\n"],
-      ['cd ..; pwd; echo *', '/project\nREADME.md regions.csv\n'],
-      ['mkdir d; cd d; mv ../d ../e; pwd', '/project/d\n'],
+      ['cd src; rm -r /project/src', 'docsterm: the working directory no longer exists; now in /project\n'],
+      ['pwd; echo $PWD', '/project\n/project\n'],
     ],
   ],
   ['cd updates PWD and OLDPWD', [['cd src; echo $PWD $OLDPWD', '/project/src /project\n']]],
@@ -553,6 +550,114 @@ describe('shell language golden table', () => {
       const result = await runLine(shell, line)
       expect({ line, screen: result.screen, exitCode: result.exitCode }).toEqual({ line, screen, exitCode })
     }
+  })
+})
+
+describe('a removed working directory', () => {
+  const MOVED = 'docsterm: the working directory no longer exists; now in /project\n'
+  const rows: Array<[string, Step[]]> = [
+    [
+      'rm -r of the directory itself, after the command output',
+      [
+        ['mkdir d; cd d; echo before; rm -r ../d; echo after', `before\n${MOVED}after\n`],
+        ['pwd; echo $PWD', '/project\n/project\n'],
+      ],
+    ],
+    [
+      'rm -r of an ancestor',
+      [
+        ['mkdir -p a/b; cd a/b; rm -r /project/a', MOVED],
+        ['pwd', '/project\n'],
+      ],
+    ],
+    [
+      'mv of the directory itself',
+      [
+        ['mkdir d; cd d; mv ../d ../e', MOVED],
+        ['pwd; ls -d e', '/project\ne\n'],
+      ],
+    ],
+    [
+      'removal inside a pipeline',
+      [['mkdir p; cd p; rm -r ../p | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'relative operands and redirects land in the directory the shell moved to',
+      [['mkdir q; cd q; rm -r ../q; touch x; echo y > f; ls f x; cat f', `${MOVED}f  x\ny\n`]],
+    ],
+    [
+      'a page command that moves to an existing directory',
+      [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
+    ],
+    [
+      'a redirect on the command does not hide the notice [P-1]',
+      [
+        ['mkdir d; cd d; rm -r ../d 2>/dev/null; pwd', `${MOVED}/project\n`],
+        ['mkdir e; cd e; rm -r ../e 2>/project/err.txt; echo "[$(cat /project/err.txt)]"', `${MOVED}[]\n`],
+      ],
+    ],
+    [
+      'one notice after the output for a removal inside $( ) [P-2]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b', `a b\n${MOVED}`]],
+    ],
+    [
+      'one notice for a removal inside backquotes [P-2]',
+      [['mkdir d; cd d; echo `rm -r ../d`', `\n${MOVED}`]],
+    ],
+    [
+      'one notice and an empty value for an assigned substitution [P-2]',
+      [['mkdir d; cd d; x=$(rm -r ../d); echo "[$x]"', `${MOVED}[]\n`]],
+    ],
+    [
+      'a substitution moves its own copy of the shell silently [P-2]',
+      [['mkdir d; cd d; echo $(rm -r ../d; touch y); ls y', `\n${MOVED}y\n`]],
+    ],
+    [
+      'the notice follows the output of the command that removed the directory [P-4]',
+      [
+        ['mkdir d; cd d; rm -rv ../d', `removed directory '../d'\n${MOVED}`],
+        ['mkdir e; cd e; wipe', `wiped\n${MOVED}`],
+      ],
+    ],
+    [
+      'a pipe with 2>&1 does not carry the notice [P-4]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b 2>&1 | cat', `a b\n${MOVED}`]],
+    ],
+    [
+      'a page command that moves to a missing path [P-3]',
+      [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
+    ],
+    [
+      'a page command that moves to a file [P-3]',
+      [['goto /project/README.md; pwd', `${MOVED}/project\n`]],
+    ],
+  ]
+
+  it.each(rows)('%s', async (_name, steps) => {
+    const shell = createDemoShell({
+      commands: {
+        ...pageCommands,
+        goto: (ctx) => {
+          ctx.setCwd(ctx.argv[1] ?? '/')
+          return ''
+        },
+        wipe: (ctx) => {
+          ctx.fs.remove(ctx.cwd, true)
+          return 'wiped\n'
+        },
+      },
+    })
+    for (const [line, screen, exitCode = 0] of steps) {
+      const result = await runLine(shell, line)
+      expect({ line, screen: result.screen, exitCode: result.exitCode }).toEqual({ line, screen, exitCode })
+    }
+  })
+
+  it('says so in the run locale', async () => {
+    const shell = createDemoShell()
+    expect((await runLine(shell, 'cd src; rm -r ../src', 'ru')).screen).toBe(
+      'docsterm: рабочего каталога больше нет; теперь в /project\n',
+    )
   })
 })
 

@@ -95,6 +95,9 @@ export interface Messages {
   shellSyntaxTime: string
   shellBraceLimit: string
   shellNeedsTerminal: string
+  shellCwdGone: string
+  shellPerlEscape: string
+  shellPerlKeepInGroup: string
   wsServerSilent: string
   wsReconnectAttempt: string
   wsReconnectFailed: string
@@ -217,6 +220,9 @@ const en: Messages = {
   shellSyntaxTime: 'command timing ({token})',
   shellBraceLimit: 'brace expansion: too many words',
   shellNeedsTerminal: '{name}: needs an interactive terminal',
+  shellCwdGone: 'the working directory no longer exists; now in {path}',
+  shellPerlEscape: 'unsupported Perl escape: {escape}',
+  shellPerlKeepInGroup: '\\K inside a group is not supported',
   wsServerSilent: 'the server stopped answering, connection dropped',
   wsReconnectAttempt: 'reconnecting, attempt {attempt} of {attempts}...',
   wsReconnectFailed: 'could not reconnect after {attempts} attempts; the next command will try again',
@@ -341,6 +347,9 @@ const ru: Messages = {
   shellSyntaxTime: 'замер времени команд ({token})',
   shellBraceLimit: 'раскрытие фигурных скобок: слишком много слов',
   shellNeedsTerminal: '{name}: нужен интерактивный терминал',
+  shellCwdGone: 'рабочего каталога больше нет; теперь в {path}',
+  shellPerlEscape: 'экранирование Perl не поддерживается: {escape}',
+  shellPerlKeepInGroup: '\\K внутри группы не поддерживается',
   wsServerSilent: 'сервер перестал отвечать, соединение разорвано',
   wsReconnectAttempt: 'переподключаюсь, попытка {attempt} из {attempts}...',
   wsReconnectFailed: 'не удалось переподключиться за {attempts} попыток; следующая команда попробует снова',

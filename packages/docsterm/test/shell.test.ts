@@ -465,6 +465,24 @@ describe('custom commands', () => {
     })
     expect(await plain(custom.run('echo ok; nothing; number; echo after'))).toEqual({ output: 'ok\nafter', exitCode: 0 })
   })
+
+  it('lists the page commands in ctx.customCommands, so env runs a page help', async () => {
+    let names: readonly string[] | undefined
+    const custom = createShellBackend({
+      commands: {
+        help: () => 'page help\n',
+        probe: (ctx) => {
+          names = ctx.customCommands
+          return ''
+        },
+      },
+    })
+    expect(await plain(custom.run('probe; env help; env cd /; echo $?'))).toEqual({
+      output: "page help\nenv: 'cd': No such file or directory\n127",
+      exitCode: 0,
+    })
+    expect(names).toEqual(['help', 'probe'])
+  })
 })
 
 describe('ctx.exec', () => {

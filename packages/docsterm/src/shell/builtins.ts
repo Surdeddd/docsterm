@@ -1,6 +1,8 @@
+import { formatMessage, getMessages } from '../messages.js'
+import type { Locale } from '../types.js'
 import { displayWidth } from '../width.js'
-import type { CommandContext, CommandResult, ShellCommand } from './context.js'
-import { DEV_NULL, basenameOf, dirnameOf } from './fs.js'
+import { standardStream, type CommandContext, type CommandResult, type ShellCommand } from './context.js'
+import { FsError, basenameOf, dirnameOf } from './fs.js'
 import { POSIX_CLASSES, WORD_CHARS, codeOrder, collate, compareNames } from './locale.js'
 import { isOptionError, lastOf, lastValue, parseOptions, type OptionSpec, type ParsedOptions } from './options.js'
 
@@ -10,9 +12,13 @@ const BLUE = '\x1b[34m'
 const RESET = '\x1b[0m'
 const MATCH_START = '\x1b[01;31m\x1b[K'
 const MATCH_END = '\x1b[m\x1b[K'
+const FILE_NAME = '\x1b[35m\x1b[K'
+const LINE_NUMBER = '\x1b[32m\x1b[K'
+const SEPARATOR = '\x1b[36m\x1b[K'
 const ENOENT = 'No such file or directory'
 const ENOTDIR = 'Not a directory'
 const EISDIR = 'Is a directory'
+const EBUSY = 'Device or resource busy'
 const DIRECTORY_SIZE = 4096
 const MAX_TIMER = 2 ** 31 - 1
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -70,6 +76,7 @@ const lineChunks = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?
 const lines = (text: string): string[] => (text === '' ? [] : text.replace(/\n$/, '').split('\n'))
 const joinLines = (items: readonly string[]): string => items.map((item) => `${item}\n`).join('')
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const quoteEmpty = (name: string): string => (name === '' ? "''" : name)
 const resolve = (ctx: CommandContext, operand: string): string => ctx.fs.resolve(ctx.cwd, operand)
 const joinPath = (base: string, name: string): string => (base === '/' ? `/${name}` : `${base}/${name}`)
 const joinDisplay = (base: string, name: string): string =>
@@ -81,15 +88,58 @@ const missingReason = (ctx: CommandContext, path: string): string => {
   return ctx.fs.isFile(ancestor) ? ENOTDIR : ENOENT
 }
 
+type Located = { path: string } | { error: string }
+
+const locate = (ctx: CommandContext, operand: string): Located => {
+  try {
+    return { path: ctx.fs.resolvePhysical(ctx.cwd, operand) }
+  } catch (error) {
+    if (error instanceof FsError) return { error: error.message }
+    throw error
+  }
+}
+
+const isDirOperand = (ctx: CommandContext, operand: string): boolean => {
+  const located = locate(ctx, operand)
+  return 'path' in located && ctx.fs.isDir(located.path)
+}
+
 type Input = { text: string } | { error: string }
 
-const readOperand = (ctx: CommandContext, operand: string): Input => {
-  if (operand === '-') return { text: ctx.stdin }
-  const path = resolve(ctx, operand)
+const drained = new WeakSet<CommandContext>()
+
+const takeStdin = (ctx: CommandContext): string => {
+  if (drained.has(ctx)) return ''
+  drained.add(ctx)
+  return ctx.stdin
+}
+
+export const readOperand = (ctx: CommandContext, operand: string): Input => {
+  if (operand === '-') return { text: takeStdin(ctx) }
+  const located = locate(ctx, operand)
+  if ('error' in located) return located
+  const { path } = located
+  if (standardStream(path) === 0) return { text: takeStdin(ctx) }
   if (ctx.fs.isDir(path)) return { error: EISDIR }
   if (operand.endsWith('/') && ctx.fs.isFile(path)) return { error: ENOTDIR }
   const text = ctx.fs.read(path)
   return text === null ? { error: missingReason(ctx, path) } : { text }
+}
+
+const writeOperand = (ctx: CommandContext, io: Streams, operand: string, text: string, append: boolean): string | null => {
+  const located = locate(ctx, operand)
+  if ('error' in located) return located.error
+  const stream = standardStream(located.path)
+  if (stream === 1) io.out(text)
+  else if (stream === 2) io.note(text)
+  if (stream === 1 || stream === 2) return null
+  try {
+    if (append) ctx.fs.append(located.path, text)
+    else ctx.fs.write(located.path, text)
+    return null
+  } catch (error) {
+    return errorMessage(error)
+  }
 }
 
 const delay = (milliseconds: number, signal?: AbortSignal): Promise<boolean> =>
@@ -206,6 +256,8 @@ const readInterval = (pattern: string, from: number, close: string): { text: str
 }
 
 const UNMATCHED_BRACKET = 'Unmatched [, [^, [:, [., or [='
+const UNMATCHED_OPEN = 'Unmatched ( or \\('
+const UNMATCHED_CLOSE = 'Unmatched ) or \\)'
 const CLASS_SYNTAX = 'character class syntax is [[:space:]], not [:space:]'
 
 const confusingClass = (body: string): boolean => {
@@ -216,10 +268,36 @@ const confusingClass = (body: string): boolean => {
 
 type Translation = { source: string; warnings: string[] } | { error: string }
 
+const endsBasic = (pattern: string, index: number): boolean =>
+  index === pattern.length - 1 || pattern.startsWith('\\)', index + 1) || pattern.startsWith('\\|', index + 1)
+
 const translateRegex = (pattern: string, extended: boolean): Translation => {
   let out = ''
   let start = true
+  let atom = 0
+  let quantified = false
+  const groups: number[] = []
   const warnings: string[] = []
+  const emit = (text: string): void => {
+    atom = out.length
+    out += text
+    quantified = false
+  }
+  const quantify = (text: string): void => {
+    if (quantified) out = `${out.slice(0, atom)}(?:${out.slice(atom)})`
+    out += text
+    quantified = true
+  }
+  const special = (char: string): void => {
+    if (char === '(') groups.push(out.length)
+    if (char === ')') atom = groups.pop() ?? atom
+    if (char === '+' || char === '?' || char === '*') {
+      quantify(char)
+      return
+    }
+    out += char
+    quantified = false
+  }
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string
     const atStart = start
@@ -229,52 +307,60 @@ const translateRegex = (pattern: string, extended: boolean): Translation => {
       if (close === -1) return { error: UNMATCHED_BRACKET }
       const body = pattern.slice(index + 1, close)
       if (confusingClass(body)) return { error: CLASS_SYNTAX }
-      out += translateBracket(body, '^')
+      emit(translateBracket(body, '^'))
       index = close
       continue
     }
     if (atStart && (char === '*' || (extended && (char === '+' || char === '?')))) {
       if (extended) warnings.push(`${char} at start of expression`)
-      else out += '\\*'
+      else emit('\\*')
       start = extended
       continue
     }
-    if (atStart && char === '^') {
-      out += char
+    if (atStart && char === '^' && (extended || !out.endsWith('^'))) {
+      emit(char)
       start = true
       continue
     }
     if (extended && (char === '(' || char === '|')) {
-      out += char
+      special(char)
       start = true
       continue
     }
     if (extended ? char === '{' : char === '\\' && pattern[index + 1] === '{') {
       const interval = readInterval(pattern, index + (extended ? 1 : 2), extended ? '}' : '\\}')
       if (interval) {
-        out += interval.text
+        quantify(interval.text)
         index = interval.end
       } else {
-        out += extended ? '\\{' : '{'
+        emit(extended ? '\\{' : '{')
         if (!extended) index += 1
       }
       continue
     }
-    if (char === '\\' && index + 1 < pattern.length) {
+    if (char === '\\' && index + 1 === pattern.length) return { error: 'Trailing backslash' }
+    if (char === '\\') {
       index += 1
       const next = pattern[index] as string
-      if (!extended && atStart && (next === '+' || next === '?')) out += `\\${next}`
-      else if (!extended && BRE_SPECIAL.includes(next)) out += next === '}' ? '\\}' : next
-      else if (Object.hasOwn(GNU_ESCAPES, next)) out += GNU_ESCAPES[next]
-      else if (JS_ESCAPES.includes(next)) out += `\\${next}`
-      else out += escapeRegExp(next)
+      if (!extended && next === ')' && groups.length === 0) return { error: UNMATCHED_CLOSE }
+      if (!extended && atStart && (next === '+' || next === '?')) emit(`\\${next}`)
+      else if (!extended && BRE_SPECIAL.includes(next)) {
+        if (next === '}') emit('\\}')
+        else special(next)
+      } else if (Object.hasOwn(GNU_ESCAPES, next)) emit(GNU_ESCAPES[next] as string)
+      else if (JS_ESCAPES.includes(next)) emit(`\\${next}`)
+      else emit(escapeRegExp(next))
       start = !extended && (next === '(' || next === '|')
       continue
     }
-    if (!extended && BRE_SPECIAL.includes(char)) out += `\\${char}`
-    else if (char === ']' || char === '}') out += `\\${char}`
-    else out += char
+    if (!extended && BRE_SPECIAL.includes(char)) emit(`\\${char}`)
+    else if (char === ']' || char === '}') emit(`\\${char}`)
+    else if (!extended && (char === '^' || (char === '$' && !endsBasic(pattern, index)))) emit(`\\${char}`)
+    else if (char === ')' && groups.length === 0) emit('\\)')
+    else if ('*+?)'.includes(char)) special(char)
+    else emit(char)
   }
+  if (groups.length > 0) return { error: UNMATCHED_OPEN }
   return { source: out, warnings }
 }
 
@@ -453,7 +539,7 @@ const formatListing = (ctx: CommandContext, entries: readonly Listed[], layout: 
     const width = sizes.reduce((widest, size) => Math.max(widest, size.length), 0)
     return entries
       .map((entry, index) => {
-        const mode = entry.isDir ? 'drwxr-xr-x' : '-rw-r--r--'
+        const mode = entry.isDir ? 'drwxr-xr-x' : ctx.fs.isDevice(entry.path) ? 'crw-rw-rw-' : '-rw-r--r--'
         return `${mode} ${(sizes[index] as string).padStart(width)} ${label(entry)}\n`
       })
       .join('')
@@ -490,7 +576,12 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const files: Listed[] = []
   const dirs: Listed[] = []
   for (const operand of operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      io.err(`ls: cannot access '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       io.err(`ls: cannot access '${operand}': ${missingReason(ctx, path)}\n`)
       continue
@@ -507,9 +598,10 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const blocks: string[] = []
   if (files.length > 0) blocks.push(formatListing(ctx, order(files), layout))
   const headers = operands.length > 1 || has('R')
+  const all = lastOf(options, ['a', 'A'])
   const visit = (dir: Listed): void => {
     const names = ctx.fs.list(dir.path) ?? []
-    const shown = has('a') ? ['.', '..', ...names] : has('A') ? names : names.filter((name) => !name.startsWith('.'))
+    const shown = all === 'a' ? ['.', '..', ...names] : all === 'A' ? names : names.filter((name) => !name.startsWith('.'))
     const entries = order(
       shown.map((name) => {
         const path = name === '.' ? dir.path : name === '..' ? dirnameOf(dir.path) : joinPath(dir.path, name)
@@ -531,10 +623,36 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   return io.result()
 })
 
-const caretNotation = (text: string): string =>
-  text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, (char) =>
-    char === '\x7f' ? '^?' : `^${String.fromCharCode(char.charCodeAt(0) + 64)}`,
-  )
+const byteNotation = (byte: number): string => {
+  const low = byte & 0x7f
+  const shown = low === 0x7f ? '^?' : low < 0x20 ? `^${String.fromCharCode(low + 64)}` : String.fromCharCode(low)
+  return byte >= 0x80 ? `M-${shown}` : shown
+}
+
+const unitNotations: Array<string | undefined> = []
+
+const charNotation = (char: string): string => [...encoder.encode(char)].map(byteNotation).join('')
+
+const caretNotation = (text: string): string => {
+  if (!/[^\t\n\x20-\x7e]/.test(text)) return text
+  let out = ''
+  let start = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index)
+    if ((unit >= 0x20 && unit < 0x7f) || unit === 0x09 || unit === 0x0a) continue
+    if (start < index) out += text.slice(start, index)
+    const next = text.charCodeAt(index + 1)
+    const pair = unit >= 0xd800 && unit < 0xdc00 && next >= 0xdc00 && next < 0xe000
+    if (pair) {
+      out += charNotation(text.slice(index, index + 2))
+      index += 1
+    } else {
+      out += unitNotations[unit] ??= charNotation(String.fromCharCode(unit))
+    }
+    start = index + 1
+  }
+  return start === 0 ? text : out + text.slice(start)
+}
 
 const catTransform = (given: ReadonlySet<string>): ((text: string) => string) | null => {
   if (!['A', 'b', 'E', 'e', 'n', 's', 'T', 't', 'v'].some((flag) => given.has(flag))) return null
@@ -559,7 +677,8 @@ const catTransform = (given: ReadonlySet<string>): ((text: string) => string) | 
           result += `${String(lineNumber).padStart(6)}\t`
         }
       }
-      const visible = flags.has('v') ? caretNotation(body) : body
+      const marked = ended && flags.has('E') && body.endsWith('\r') ? `${body.slice(0, -1)}^M` : body
+      const visible = flags.has('v') ? caretNotation(marked) : marked
       result += flags.has('T') ? visible.replaceAll('\t', '^I') : visible
       if (ended) result += flags.has('E') ? '$\n' : '\n'
       atLineStart = ended
@@ -585,7 +704,7 @@ const cat = withOptions(CAT_SPEC, (ctx, options, io) => {
   const transform = catTransform(options.flags)
   for (const operand of options.operands.length > 0 ? options.operands : ['-']) {
     const input = readOperand(ctx, operand)
-    if ('error' in input) io.err(`cat: ${operand}: ${input.error}\n`)
+    if ('error' in input) io.err(`cat: ${quoteEmpty(operand)}: ${input.error}\n`)
     else io.out(transform ? transform(input.text) : input.text)
   }
   return io.result()
@@ -610,14 +729,17 @@ interface Escape {
   stop: boolean
 }
 
-const readEscape = (text: string, index: number, mode: 'echo' | 'format'): Escape => {
+type EscapeMode = 'echo' | 'format' | 'argument'
+
+const readEscape = (text: string, index: number, mode: EscapeMode): Escape => {
   const next = text[index + 1]
   if (next === undefined) return { text: '\\', length: 1, stop: false }
   if (Object.hasOwn(SIMPLE_ESCAPES, next)) return { text: SIMPLE_ESCAPES[next] as string, length: 2, stop: false }
   if (next === 'c') return { text: '', length: 2, stop: true }
   if (mode === 'format' && (next === '"' || next === "'")) return { text: next, length: 2, stop: false }
   const ahead = text.slice(index + 1, index + 10)
-  const octal = (mode === 'echo' ? /^0([0-7]{0,3})/ : /^([0-7]{1,3})/).exec(ahead)
+  const octal =
+    (mode === 'format' ? null : /^0([0-7]{0,3})/.exec(ahead)) ?? (mode === 'echo' ? null : /^([0-7]{1,3})/.exec(ahead))
   if (octal) {
     return { text: String.fromCharCode(parseInt(octal[1] || '0', 8) & 0xff), length: 1 + octal[0].length, stop: false }
   }
@@ -629,7 +751,7 @@ const readEscape = (text: string, index: number, mode: 'echo' | 'format'): Escap
   return { text: `\\${next}`, length: 2, stop: false }
 }
 
-const expandEscapes = (text: string, mode: 'echo' | 'format'): { text: string; stop: boolean } => {
+const expandEscapes = (text: string, mode: EscapeMode): { text: string; stop: boolean } => {
   let out = ''
   let index = 0
   while (index < text.length) {
@@ -678,7 +800,8 @@ const printfError = (state: PrintfState, message: string): void => {
   state.io.err(message)
 }
 
-const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z%])?/y
+const MAX_FIELD = 1_000_000
+const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([hlLjzt]*)([a-zA-Z%])?/y
 
 const parseInteger = (text: string): number => {
   const match = /^([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)$/.exec(text)
@@ -692,14 +815,44 @@ const parseInteger = (text: string): number => {
   return match[1] === '-' ? -value : value
 }
 
+const INTEGER_PREFIX = /^\s*[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)/
+const REAL_PREFIX =
+  /^\s*[+-]?(?:inf(?:inity)?|nan|0x(?:[0-9a-f]+\.?[0-9a-f]*|\.[0-9a-f]+)(?:p[+-]?\d+)?|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i
+const HEX_REAL = /^0x([0-9a-f]*)\.?([0-9a-f]*)(?:p([+-]?\d+))?$/
+
+const hexReal = (body: string): number => {
+  const [, whole = '', fraction = '', exponent = '0'] = HEX_REAL.exec(body) ?? []
+  return (parseInt(`${whole}${fraction}` || '0', 16) / 16 ** fraction.length) * 2 ** Number(exponent)
+}
+
+const numericPrefix = (arg: string, pattern: RegExp, state: PrintfState): string | null => {
+  const found = pattern.exec(arg)?.[0]
+  if (found === undefined) {
+    printfError(state, `printf: '${arg}': expected a numeric value\n`)
+    return null
+  }
+  if (found.length < arg.length) printfError(state, `printf: '${arg}': value not completely converted\n`)
+  return found.trim()
+}
+
+const parseReal = (text: string): number => {
+  const body = text.replace(/^[+-]/, '').toLowerCase()
+  const magnitude = body.startsWith('inf')
+    ? Infinity
+    : body === 'nan'
+      ? NaN
+      : body.startsWith('0x')
+        ? hexReal(body)
+        : Number(body)
+  return text.startsWith('-') ? -magnitude : magnitude
+}
+
 const toNumber = (arg: string | undefined, state: PrintfState, integer: boolean): number => {
   if (arg === undefined || arg === '') return 0
   if (arg.startsWith("'") || arg.startsWith('"')) return arg.length > 1 ? (arg.codePointAt(1) as number) : 0
-  const text = arg.trim()
-  const value = integer ? parseInteger(text) : Number(text)
-  if (!Number.isNaN(value)) return value
-  printfError(state, `printf: '${arg}': expected a numeric value\n`)
-  return 0
+  const text = numericPrefix(arg, integer ? INTEGER_PREFIX : REAL_PREFIX, state)
+  if (text === null) return 0
+  return integer ? parseInteger(text) : parseReal(text)
 }
 
 const ALTERNATE_PREFIX: Readonly<Partial<Record<string, string>>> = { o: '0', x: '0x', X: '0X' }
@@ -719,11 +872,9 @@ const parseBigInteger = (text: string): bigint | null => {
 const toInteger = (arg: string | undefined, state: PrintfState, unsigned: boolean): bigint => {
   if (arg === undefined || arg === '') return 0n
   if (arg.startsWith("'") || arg.startsWith('"')) return BigInt(arg.length > 1 ? (arg.codePointAt(1) as number) : 0)
-  const value = parseBigInteger(arg.trim())
-  if (value === null) {
-    printfError(state, `printf: '${arg}': expected a numeric value\n`)
-    return 0n
-  }
+  const text = numericPrefix(arg, INTEGER_PREFIX, state)
+  const value = text === null ? null : parseBigInteger(text)
+  if (value === null) return 0n
   const outOfRange = (clamped: bigint): bigint => {
     printfError(state, `printf: '${arg}': Numerical result out of range\n`)
     return clamped
@@ -737,8 +888,45 @@ const toInteger = (arg: string | undefined, state: PrintfState, unsigned: boolea
   return value
 }
 
-const exponential = (value: number, digits: number): string =>
-  value.toExponential(digits).replace(/e([+-])(\d)$/, 'e$10$2')
+const exactDecimal = (value: number): { digits: string; exponent: number } => {
+  if (value === 0) return { digits: '0', exponent: 0 }
+  const view = new DataView(new ArrayBuffer(8))
+  view.setFloat64(0, value)
+  const bits = view.getBigUint64(0)
+  const biased = Number((bits >> 52n) & 0x7ffn)
+  const fraction = bits & 0xfffffffffffffn
+  const mantissa = biased === 0 ? fraction : fraction | (1n << 52n)
+  const power = Math.max(biased, 1) - 1075
+  if (power >= 0) return { digits: (mantissa << BigInt(power)).toString(), exponent: 0 }
+  return { digits: (mantissa * 5n ** BigInt(-power)).toString(), exponent: power }
+}
+
+const roundDigits = (digits: string, keep: number): bigint => {
+  if (keep >= digits.length) return BigInt(digits) * 10n ** BigInt(keep - digits.length)
+  if (keep < 0) return 0n
+  const head = keep === 0 ? 0n : BigInt(digits.slice(0, keep))
+  const first = digits[keep] as string
+  const above = first > '5' || (first === '5' && /[1-9]/.test(digits.slice(keep + 1)))
+  return above || (first === '5' && head % 2n === 1n) ? head + 1n : head
+}
+
+const fixed = (value: number, precision: number): string => {
+  const { digits, exponent } = exactDecimal(value)
+  const scaled = roundDigits(digits, digits.length + exponent + precision).toString().padStart(precision + 1, '0')
+  return precision === 0 ? scaled : `${scaled.slice(0, -precision)}.${scaled.slice(-precision)}`
+}
+
+const exponential = (value: number, precision: number): string => {
+  const { digits, exponent } = exactDecimal(value)
+  let power = value === 0 ? 0 : digits.length - 1 + exponent
+  let mantissa = roundDigits(digits, precision + 1).toString().padEnd(precision + 1, '0')
+  if (mantissa.length > precision + 1) {
+    mantissa = mantissa.slice(0, -1)
+    power += 1
+  }
+  const body = precision === 0 ? mantissa : `${mantissa[0]}.${mantissa.slice(1)}`
+  return `${body}e${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`
+}
 
 const stripZeros = (text: string): string =>
   text.includes('e') ? text.replace(/\.?0+e/, 'e') : text.includes('.') ? text.replace(/\.?0+$/, '') : text
@@ -746,19 +934,21 @@ const stripZeros = (text: string): string =>
 const formatFloat = (value: number, conversion: string, precision: number, alternate: boolean): string => {
   if (!Number.isFinite(value)) return Number.isNaN(value) ? 'nan' : 'inf'
   const kind = conversion.toLowerCase()
-  if (kind === 'f') return value.toFixed(precision)
+  if (kind === 'f') return fixed(value, precision)
   if (kind === 'e') return exponential(value, precision)
   const significant = precision === 0 ? 1 : precision
-  const exponent = value === 0 ? 0 : Number(value.toExponential(significant - 1).split('e')[1])
+  const exponent = Number(exponential(value, significant - 1).split('e')[1])
   const text =
     exponent < -4 || exponent >= significant
       ? exponential(value, significant - 1)
-      : value.toFixed(Math.max(significant - 1 - exponent, 0))
+      : fixed(value, Math.max(significant - 1 - exponent, 0))
   return alternate ? text : stripZeros(text)
 }
 
-const pad = (text: string, width: number | undefined, left: boolean): string =>
-  width === undefined ? text : left ? text.padEnd(width) : text.padStart(width)
+const pad = (text: string, width: number | undefined, left: boolean): string => {
+  const fill = ' '.repeat(Math.max((width ?? 0) - [...text].length, 0))
+  return left ? `${text}${fill}` : `${fill}${text}`
+}
 
 const padNumber = (sign: string, prefix: string, body: string, flags: string, width: number | undefined, zeroAllowed: boolean): string => {
   const left = flags.includes('-')
@@ -786,7 +976,7 @@ const formatConversion = (
     return pad(precision === undefined ? text : [...text].slice(0, precision).join(''), width, left)
   }
   if (conversion === 'b') {
-    const expanded = expandEscapes(arg ?? '', 'echo')
+    const expanded = expandEscapes(arg ?? '', 'argument')
     if (expanded.stop) state.stop = true
     return pad(expanded.text, width, left)
   }
@@ -799,14 +989,15 @@ const formatConversion = (
     let body = magnitude.toString(conversion === 'o' ? 8 : 'xX'.includes(conversion) ? 16 : 10)
     if (conversion === 'X') body = body.toUpperCase()
     if (precision !== undefined) body = body.padStart(precision, '0')
-    const prefix = flags.includes('#') && magnitude !== 0n ? (ALTERNATE_PREFIX[conversion] ?? '') : ''
+    const leadingZero = conversion === 'o' && body.startsWith('0')
+    const prefix = flags.includes('#') && magnitude !== 0n && !leadingZero ? (ALTERNATE_PREFIX[conversion] ?? '') : ''
     const sign = signed ? signOf(value < 0n, flags) : ''
     return padNumber(sign, prefix, body, flags, width, precision === undefined)
   }
   const value = toNumber(arg, state, false)
   let body = formatFloat(Math.abs(value), conversion, precision ?? 6, flags.includes('#'))
   if (conversion === conversion.toUpperCase()) body = body.toUpperCase()
-  return padNumber(signOf(value < 0 || Object.is(value, -0), flags), '', body, flags, width, true)
+  return padNumber(signOf(value < 0 || Object.is(value, -0), flags), '', body, flags, width, Number.isFinite(value))
 }
 
 const formatOnce = (format: string, state: PrintfState): void => {
@@ -830,13 +1021,14 @@ const formatOnce = (format: string, state: PrintfState): void => {
     }
     CONVERSION.lastIndex = index
     const match = CONVERSION.exec(format) as RegExpExecArray
-    const [whole, flags = '', widthRaw, precisionRaw, conversion] = match
+    const [whole, flags = '', widthRaw, precisionRaw, modifier, conversion] = match
     index += whole.length
-    if (conversion === '%') {
+    if (whole === '%%') {
       state.output += '%'
       continue
     }
-    if (conversion === undefined || !'diouxXfFeEgGcsb'.includes(conversion)) {
+    const known = conversion !== undefined && 'diouxXfFeEgGcsb'.includes(conversion)
+    if (!known || (modifier && conversion === 'b')) {
       printfError(state, `printf: ${whole}: invalid conversion specification\n`)
       state.stop = true
       break
@@ -847,8 +1039,13 @@ const formatOnce = (format: string, state: PrintfState): void => {
       return value
     }
     const width = widthRaw === '*' ? starValue() : widthRaw === undefined ? undefined : Number(widthRaw)
-    const precision =
-      precisionRaw === undefined ? undefined : precisionRaw === '*' ? starValue() : Number(precisionRaw || 0)
+    const given = precisionRaw === undefined ? undefined : precisionRaw === '*' ? starValue() : Number(precisionRaw || 0)
+    const precision = given !== undefined && given < 0 ? undefined : given
+    if (Math.abs(width ?? 0) > MAX_FIELD || (precision ?? 0) > MAX_FIELD) {
+      printfError(state, `printf: ${whole}: Numerical result out of range\n`)
+      state.stop = true
+      break
+    }
     const leftFromWidth = width !== undefined && width < 0
     const text = formatConversion(
       conversion,
@@ -891,13 +1088,27 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
     io.err('touch: missing file operand\n')
     return io.result()
   }
+  const noCreate = options.flags.has('c')
+  const unset = (operand: string, reason: string): void => {
+    if (!noCreate || reason !== ENOENT) io.err(`touch: setting times of '${operand}': ${reason}\n`)
+  }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
-    if (operand.endsWith('/') && !ctx.fs.isDir(path)) {
-      io.err(`touch: setting times of '${operand}': ${ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path)}\n`)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      if (noCreate) unset(operand, located.error)
+      else io.err(`touch: cannot touch '${operand}': ${located.error}\n`)
       continue
     }
-    if (ctx.fs.exists(path) || options.flags.has('c')) continue
+    const { path } = located
+    if (operand.endsWith('/') && !ctx.fs.isDir(path)) {
+      unset(operand, ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path))
+      continue
+    }
+    if (ctx.fs.exists(path)) continue
+    if (noCreate) {
+      unset(operand, missingReason(ctx, path))
+      continue
+    }
     try {
       ctx.fs.write(path, '')
     } catch (error) {
@@ -909,17 +1120,51 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
 
 const MKDIR_SPEC: OptionSpec = { flags: 'pv', values: 'm', long: { mode: 'm', parents: 'p', verbose: 'v' } }
 
+const makeParents = (ctx: CommandContext, operand: string, io: Streams, verbose: boolean): void => {
+  let current = operand.startsWith('/') ? '/' : ctx.cwd
+  const components = [...operand.matchAll(/[^/]+/g)]
+  for (const [position, match] of components.entries()) {
+    const name = match[0]
+    const last = position === components.length - 1
+    const shown = last ? operand : operand.slice(0, match.index + name.length)
+    if (name === '.' || name === '..') {
+      if (name === '..') current = dirnameOf(current)
+      continue
+    }
+    current = joinPath(current, name)
+    if (ctx.fs.isDir(current)) continue
+    if (ctx.fs.exists(current)) {
+      io.err(`mkdir: cannot create directory '${shown}': ${last ? 'File exists' : ENOTDIR}\n`)
+      return
+    }
+    try {
+      ctx.fs.mkdir(current)
+    } catch (error) {
+      io.err(`mkdir: cannot create directory '${shown}': ${errorMessage(error)}\n`)
+      return
+    }
+    if (verbose) io.out(`mkdir: created directory '${shown}'\n`)
+  }
+}
+
 const mkdir = withOptions(MKDIR_SPEC, (ctx, options, io) => {
   if (options.operands.length === 0) {
     io.err('mkdir: missing operand\n')
     return io.result()
   }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
-    const existed = ctx.fs.exists(path)
+    if (options.flags.has('p') && operand !== '') {
+      makeParents(ctx, operand, io, options.flags.has('v'))
+      continue
+    }
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      io.err(`mkdir: cannot create directory '${operand}': ${located.error}\n`)
+      continue
+    }
     try {
-      ctx.fs.mkdir(path, options.flags.has('p'))
-      if (options.flags.has('v') && !existed) io.out(`mkdir: created directory '${operand}'\n`)
+      ctx.fs.mkdir(located.path)
+      if (options.flags.has('v')) io.out(`mkdir: created directory '${operand}'\n`)
     } catch (error) {
       io.err(`mkdir: cannot create directory '${operand}': ${errorMessage(error)}\n`)
     }
@@ -945,6 +1190,15 @@ const isDotOperand = (operand: string): boolean => {
   return last === '.' || last === '..'
 }
 
+const DEVICE_DIR = '/dev'
+
+const removals = (ctx: CommandContext, path: string, display: string): string => {
+  if (ctx.fs.isDevice(path)) return ''
+  if (!ctx.fs.isDir(path)) return `removed '${display}'\n`
+  const children = (ctx.fs.list(path) ?? []).map((name) => removals(ctx, joinPath(path, name), joinDisplay(display, name)))
+  return path === DEVICE_DIR ? children.join('') : `${children.join('')}removed directory '${display}'\n`
+}
+
 const rm = withOptions(RM_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
   const recursive = has('r') || has('R')
@@ -953,7 +1207,12 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
     return io.result()
   }
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
+    const located = locate(ctx, operand)
+    if ('error' in located) {
+      if (!has('f')) io.err(`rm: cannot remove '${operand}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       if (!has('f')) io.err(`rm: cannot remove '${operand}': ${missingReason(ctx, path)}\n`)
       continue
@@ -982,12 +1241,23 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
       io.err(`rm: it is dangerous to operate recursively on ${same}\nrm: use --no-preserve-root to override this failsafe\n`)
       continue
     }
-    try {
-      if (path === '/') for (const name of ctx.fs.list('/') ?? []) ctx.fs.remove(joinPath('/', name), true)
-      else ctx.fs.remove(path, recursive)
-      if (has('v')) io.out(isDir ? `removed directory '${operand}'\n` : `removed '${operand}'\n`)
-    } catch (error) {
-      io.err(`rm: cannot remove '${operand}': ${errorMessage(error)}\n`)
+    const targets = path === '/' ? (ctx.fs.list('/') ?? []).map((name) => joinPath('/', name)) : [path]
+    for (const target of targets) {
+      const display = target === path ? operand : target
+      const report = has('v') ? removals(ctx, target, display) : ''
+      try {
+        ctx.fs.remove(target, recursive)
+        io.out(report)
+      } catch (error) {
+        if (target !== DEVICE_DIR || !recursive) {
+          io.err(`rm: cannot remove '${display}': ${errorMessage(error)}\n`)
+          continue
+        }
+        io.out(report)
+        for (const name of ctx.fs.list(target) ?? []) {
+          io.err(`rm: cannot remove '${joinDisplay(display, name)}': ${errorMessage(error)}\n`)
+        }
+      }
     }
   }
   return io.result()
@@ -996,8 +1266,10 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
 interface Transfer {
   source: string
   sourcePath: string
+  sourceError?: string
   target: string
   targetPath: string
+  targetError?: string
 }
 
 const planTransfers = (ctx: CommandContext, command: string, operands: readonly string[], io: Streams): Transfer[] => {
@@ -1010,32 +1282,63 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
     return []
   }
   const destination = operands[operands.length - 1] as string
-  const destinationPath = resolve(ctx, destination)
-  const intoDirectory = ctx.fs.isDir(destinationPath)
+  const located = locate(ctx, destination)
+  const destinationPath = 'path' in located ? located.path : ''
+  const targetError = 'error' in located ? located.error : undefined
+  const intoDirectory = targetError === undefined && ctx.fs.isDir(destinationPath)
   const sources = operands.slice(0, -1)
   if (sources.length > 1 && !intoDirectory) {
-    io.err(`${command}: target '${destination}' is not a directory\n`)
+    const reason =
+      targetError ?? (ctx.fs.exists(destinationPath) ? ENOTDIR : missingReason(ctx, destinationPath))
+    io.err(`${command}: target '${destination}': ${reason}\n`)
     return []
   }
   return sources.map((source) => {
-    const sourcePath = resolve(ctx, source)
-    if (!intoDirectory) return { source, sourcePath, target: destination, targetPath: destinationPath }
-    const name = basenameOf(sourcePath)
-    return { source, sourcePath, target: joinDisplay(destination, name), targetPath: joinPath(destinationPath, name) }
+    const from = locate(ctx, source)
+    const sourcePath = 'path' in from ? from.path : ''
+    const sourceError = 'error' in from ? from.error : undefined
+    if (!intoDirectory) {
+      return { source, sourcePath, sourceError, target: destination, targetPath: destinationPath, targetError }
+    }
+    const dot = isDotOperand(source)
+    const name = dot ? '.' : basenameOf(sourcePath)
+    return {
+      source,
+      sourcePath,
+      sourceError,
+      target: joinDisplay(destination, name),
+      targetPath: dot ? destinationPath : joinPath(destinationPath, name),
+    }
   })
 }
 
-const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null => {
-  if (!ctx.fs.exists(transfer.sourcePath)) return missingReason(ctx, transfer.sourcePath)
-  return transfer.source.endsWith('/') && ctx.fs.isFile(transfer.sourcePath) ? ENOTDIR : null
+const sourceMissing = (ctx: CommandContext, transfer: Transfer, readsStdin: boolean): string | null => {
+  if (transfer.sourceError !== undefined) return transfer.sourceError
+  const stdin = standardStream(transfer.sourcePath) === 0
+  if (transfer.source.endsWith('/') && (stdin || ctx.fs.isFile(transfer.sourcePath))) return ENOTDIR
+  if (readsStdin && stdin) return null
+  return ctx.fs.exists(transfer.sourcePath) ? null : missingReason(ctx, transfer.sourcePath)
 }
 
 const isInside = (path: string, ancestor: string): boolean =>
   ancestor === '/' || path === ancestor || path.startsWith(`${ancestor}/`)
 
+const copies = (ctx: CommandContext, transfer: Transfer, noClobber: boolean): string => {
+  const { source, sourcePath, target, targetPath } = transfer
+  let report = ''
+  walk(ctx, { path: sourcePath, display: source, depth: 0 }, Infinity, (entry) => {
+    const relative = entry.path.slice(sourcePath.length).replace(/^\//, '')
+    const destination = relative === '' ? targetPath : joinPath(targetPath, relative)
+    if (ctx.fs.isDevice(entry.path)) return
+    if (ctx.fs.isDir(entry.path) ? ctx.fs.isDir(destination) : noClobber && ctx.fs.exists(destination)) return
+    report += `'${entry.display}' -> '${relative === '' ? target : joinDisplay(target, relative)}'\n`
+  })
+  return report
+}
+
 const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions, io: Streams): void => {
   const { source, sourcePath, target, targetPath } = transfer
-  const missing = sourceMissing(ctx, transfer)
+  const missing = sourceMissing(ctx, transfer, true)
   if (missing) {
     io.err(`cp: cannot stat '${source}': ${missing}\n`)
     return
@@ -1043,6 +1346,14 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
   if (ctx.fs.isDir(sourcePath)) {
     if (!['r', 'R', 'a'].some((flag) => options.flags.has(flag))) {
       io.err(`cp: -r not specified; omitting directory '${source}'\n`)
+      return
+    }
+    if (transfer.targetError !== undefined) {
+      io.err(`cp: cannot create directory '${target}': ${transfer.targetError}\n`)
+      return
+    }
+    if (targetPath === sourcePath) {
+      io.err(`cp: '${source}' and '${target}' are the same file\n`)
       return
     }
     if (isInside(targetPath, sourcePath)) {
@@ -1053,13 +1364,30 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: cannot overwrite non-directory '${target}' with directory '${source}'\n`)
       return
     }
+    const noClobber = options.flags.has('n')
+    const report = options.flags.has('v') ? copies(ctx, transfer, noClobber) : ''
     try {
-      ctx.fs.copy(sourcePath, targetPath, true)
+      ctx.fs.copy(sourcePath, targetPath, true, noClobber)
     } catch (error) {
-      io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
+      const clash =
+        error instanceof FsError && (error.code === 'EISDIR' || error.code === 'ENOTDIR') ? error.path : ''
+      const within = targetPath === '/' ? '/' : `${targetPath}/`
+      if (clash.startsWith(within) && clash !== targetPath) {
+        const relative = clash.slice(within.length)
+        const [kept, given] = (error as FsError).code === 'EISDIR' ? ['directory', 'non-directory'] : ['non-directory', 'directory']
+        io.err(`cp: cannot overwrite ${kept} '${joinDisplay(target, relative)}' with ${given} '${joinDisplay(source, relative)}'\n`)
+      } else {
+        io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
+      }
       return
     }
+    io.out(report)
+    return
   } else {
+    if (transfer.targetError !== undefined) {
+      io.err(`cp: cannot create regular file '${target}': ${transfer.targetError}\n`)
+      return
+    }
     if (targetPath === sourcePath) {
       io.err(`cp: '${source}' and '${target}' are the same file\n`)
       return
@@ -1073,8 +1401,14 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       return
     }
     if (options.flags.has('n') && ctx.fs.exists(targetPath)) return
+    const fromStdin = standardStream(sourcePath) === 0
+    const stream = standardStream(targetPath)
     try {
-      ctx.fs.copy(sourcePath, targetPath)
+      const text = fromStdin ? takeStdin(ctx) : (ctx.fs.read(sourcePath) ?? '')
+      if (stream === 1) io.out(text)
+      else if (stream === 2) io.note(text)
+      else if (fromStdin) ctx.fs.write(targetPath, text)
+      else ctx.fs.copy(sourcePath, targetPath)
     } catch (error) {
       io.err(`cp: cannot create regular file '${target}': ${errorMessage(error)}\n`)
       return
@@ -1085,9 +1419,17 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
 
 const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions, io: Streams): void => {
   const { source, sourcePath, target, targetPath } = transfer
-  const missing = sourceMissing(ctx, transfer)
+  const missing = sourceMissing(ctx, transfer, false)
   if (missing) {
     io.err(`mv: cannot stat '${source}': ${missing}\n`)
+    return
+  }
+  if (transfer.targetError !== undefined) {
+    io.err(`mv: cannot move '${source}' to '${target}': ${transfer.targetError}\n`)
+    return
+  }
+  if (isDotOperand(source)) {
+    io.err(`mv: cannot move '${source}' to '${target}': ${EBUSY}\n`)
     return
   }
   const sourceIsDir = ctx.fs.isDir(sourcePath)
@@ -1115,7 +1457,8 @@ const moveOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
   try {
     ctx.fs.rename(sourcePath, targetPath)
   } catch (error) {
-    io.err(`mv: cannot move '${source}' to '${target}': ${errorMessage(error)}\n`)
+    if (error instanceof FsError && error.code === 'ENOTEMPTY') io.err(`mv: cannot overwrite '${target}': ${error.message}\n`)
+    else io.err(`mv: cannot move '${source}' to '${target}': ${errorMessage(error)}\n`)
     return
   }
   if (options.flags.has('v')) io.out(`renamed '${source}' -> '${target}'\n`)
@@ -1144,9 +1487,21 @@ interface Count {
 
 type Range = (length: number, count: Count) => [number, number]
 
+const SIZE_POWERS = 'KMGTPEZYRQ'
+
+const sizeMultiplier = (suffix: string): number | null => {
+  if (suffix === '') return 1
+  if (suffix === 'b') return 512
+  const match = /^([kKmMGTPEZYRQ])(B|iB)?$/.exec(suffix)
+  if (!match) return null
+  return (match[2] === 'B' ? 1000 : 1024) ** (SIZE_POWERS.indexOf((match[1] as string).toUpperCase()) + 1)
+}
+
 const parseCount = (raw: string): Count | null => {
-  const match = /^([+-]?)(\d+)$/.exec(raw)
-  return match ? { value: Number(match[2]), fromStart: match[1] === '+', negative: match[1] === '-' } : null
+  const match = /^([+-]?)(\d+)([a-zA-Z]*)$/.exec(raw)
+  const multiplier = match ? sizeMultiplier(match[3] as string) : null
+  if (!match || multiplier === null) return null
+  return { value: Number(match[2]) * multiplier, fromStart: match[1] === '+', negative: match[1] === '-' }
 }
 
 const headRange: Range = (length, count) => [
@@ -1185,9 +1540,13 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
       return io.result()
     }
     const operands = options.operands.length > 0 ? options.operands : ['-']
-    const headers = options.flags.has('v') || (operands.length > 1 && !options.flags.has('q'))
+    const verbosity = lastOf(options, ['q', 'v'])
+    const headers = verbosity === 'v' || (operands.length > 1 && verbosity !== 'q')
     const range = command === 'head' ? headRange : tailRange
+    const retry = options.flags.has('F')
+    const follow = options.flags.has('f') || retry
     let first = true
+    let followed = 0
     for (const operand of operands) {
       const input = readOperand(ctx, operand)
       if ('error' in input && input.error !== EISDIR) {
@@ -1196,25 +1555,51 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
       }
       if (headers) io.out(`${first ? '' : '\n'}==> ${operand === '-' ? 'standard input' : operand} <==\n`)
       first = false
-      if ('error' in input) io.err(`${command}: error reading '${operand}': ${EISDIR}\n`)
-      else io.out(sliceText(input.text, count, range, mode === 'c'))
+      if ('text' in input) {
+        io.out(sliceText(input.text, count, range, mode === 'c'))
+        if (operand !== '-') followed += 1
+        continue
+      }
+      io.err(`${command}: error reading '${operand}': ${EISDIR}\n`)
+      if (follow && !retry) io.err(`${command}: ${operand}: cannot follow end of this type of file; giving up on this name\n`)
     }
-    const follow = options.flags.has('f') || options.flags.has('F')
-    if (follow && ctx.signal && operands.some((operand) => operand !== '-') && (await delay(Infinity, ctx.signal))) {
-      return io.result(130)
+    if (!follow || !operands.some((operand) => operand !== '-')) return io.result()
+    if (followed === 0 && !retry) {
+      io.err(`${command}: no files remaining\n`)
+      return io.result()
     }
+    if (ctx.signal && (await delay(Infinity, ctx.signal))) return io.result(130)
     return io.result()
   })
 
-const obsoleteTail = (argv: readonly string[]): string[] => {
-  const first = argv[1]
-  return first !== undefined && /^\+\d+$/.test(first) && argv.length <= 3
-    ? [argv[0] as string, '-n', first, ...argv.slice(2)]
-    : [...argv]
+const obsoleteHead = (argv: readonly string[]): string[] => {
+  const match = /^-(\d+)([bcklmqv]+)$/.exec(argv[1] ?? '')
+  if (!match) return [...argv]
+  let mode = '-n'
+  let suffix = ''
+  const flags: string[] = []
+  for (const letter of match[2] as string) {
+    if (letter === 'l') mode = '-n'
+    else if (letter === 'q' || letter === 'v') flags.push(`-${letter}`)
+    else {
+      mode = '-c'
+      suffix = letter === 'c' ? '' : letter
+    }
+  }
+  return [argv[0] as string, ...flags, mode, `${match[1]}${suffix}`, ...argv.slice(2)]
 }
 
-const head = sliceFiles('head')
+const obsoleteTail = (argv: readonly string[]): string[] => {
+  const match = /^([+-])(\d+)([bcl]?)(f?)$/.exec(argv[1] ?? '')
+  if (!match || argv.length > 3 || (match[1] === '-' && match[3] === '' && match[4] === '')) return [...argv]
+  const [, sign, digits, unit, follow] = match
+  const count = `${sign === '+' ? '+' : ''}${digits}${unit === 'b' ? 'b' : ''}`
+  return [argv[0] as string, unit === 'b' || unit === 'c' ? '-c' : '-n', count, ...(follow ? ['-f'] : []), ...argv.slice(2)]
+}
+
+const headFiles = sliceFiles('head')
 const tailFiles = sliceFiles('tail')
+const head: ShellCommand = (ctx) => headFiles({ ...ctx, argv: obsoleteHead(ctx.argv) })
 const tail: ShellCommand = (ctx) => tailFiles({ ...ctx, argv: obsoleteTail(ctx.argv) })
 
 const WC_FIELDS = ['l', 'w', 'm', 'c'] as const
@@ -1237,7 +1622,7 @@ const unreadable = (input: Input): boolean => 'error' in input && input.error !=
 
 const wcWidth = (inputs: readonly WcInput[], fieldCount: number): number => {
   const first = inputs[0]
-  if (!first || (inputs.length === 1 && fieldCount === 1) || unreadable(first.input)) return 1
+  if (!first || (inputs.length === 1 && fieldCount === 1)) return 1
   let minimum = 1
   let total = 0
   for (const { input, regular } of inputs) {
@@ -1257,14 +1642,16 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
   const inputs: WcInput[] =
     options.operands.length > 0
       ? options.operands.map((name) => {
-          const path = resolve(ctx, name)
-          return { name, input: readOperand(ctx, name), regular: name !== '-' && path !== DEV_NULL && ctx.fs.isFile(path) }
+          const located = locate(ctx, name)
+          const regular =
+            name !== '-' && 'path' in located && !ctx.fs.isDevice(located.path) && ctx.fs.isFile(located.path)
+          return { name, input: readOperand(ctx, name), regular }
         })
       : [{ name: '', input: { text: ctx.stdin }, regular: false }]
   const width = wcWidth(inputs, fields.length)
   const totals: Record<WcField, number> = { l: 0, w: 0, m: 0, c: 0 }
   for (const { name, input } of inputs) {
-    if ('error' in input) io.err(`wc: ${name}: ${input.error}\n`)
+    if ('error' in input) io.err(name === '' ? 'wc: invalid zero-length file name\n' : `wc: ${name}: ${input.error}\n`)
     if (unreadable(input)) continue
     const counts = countText('text' in input ? input.text : '')
     for (const field of WC_FIELDS) totals[field] += counts[field]
@@ -1275,7 +1662,7 @@ const wc = withOptions({ flags: 'clmw', long: { bytes: 'c', chars: 'm', lines: '
 })
 
 const GREP_SPEC: OptionSpec = {
-  flags: 'cEFGHhIiLlnoPqRrsvwxy',
+  flags: 'acEFGHhIiLlnoPqRrsvwxy',
   values: 'ABCem',
   numeric: 'C',
   long: {
@@ -1307,6 +1694,7 @@ const GREP_SPEC: OptionSpec = {
     recursive: 'r',
     regexp: 'e',
     silent: 'q',
+    text: 'a',
     'with-filename': 'H',
     'word-regexp': 'w',
   },
@@ -1319,17 +1707,102 @@ interface GrepTarget {
 
 type Compiled = { matcher: RegExp | null; warnings: string[] } | { error: string }
 
-const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolean): Compiled => {
+const PERL_FLAGS = /^\(\?([ims]+)\)/
+const SHARED_ESCAPES = 'bBcdDfknrsStuvwWx'
+
+const keepOut = (pattern: string): string | null => {
+  const alternatives: string[] = []
+  let depth = 0
+  let start = 0
+  let keeps: number[] = []
+  const close = (end: number): void => {
+    const last = keeps.at(-1)
+    if (last === undefined) {
+      alternatives.push(pattern.slice(start, end))
+      return
+    }
+    let behind = ''
+    let from = start
+    for (const position of keeps.slice(0, -1)) {
+      behind += pattern.slice(from, position)
+      from = position + 2
+    }
+    alternatives.push(`(?<=${behind}${pattern.slice(from, last)})${pattern.slice(last + 2, end)}`)
+  }
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index] as string
+    if (char === '\\') {
+      if (pattern[index + 1] === 'K') {
+        if (depth > 0) return null
+        keeps.push(index)
+      }
+      index += 1
+    } else if (char === '[') {
+      const end = bracketEnd(pattern, index, '^')
+      if (end !== -1) index = end
+    } else if (char === '(') {
+      depth += 1
+    } else if (char === ')') {
+      depth -= 1
+    } else if (char === '|' && depth === 0) {
+      close(index)
+      start = index + 1
+      keeps = []
+    }
+  }
+  close(pattern.length)
+  return alternatives.join('|')
+}
+
+const foreignEscape = (pattern: string): string | null => {
+  for (const [, letter] of pattern.matchAll(/\\([\s\S])/g)) {
+    if (/[A-Za-z]/.test(letter as string) && !SHARED_ESCAPES.includes(letter as string)) return `\\${letter}`
+  }
+  return null
+}
+
+const countGroups = (source: string): number => {
+  let count = 0
+  let inClass = false
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    if (char === '\\') index += 1
+    else if (inClass) inClass = char !== ']'
+    else if (char === '[') inClass = true
+    else if (char === '(' && source[index + 1] !== '?') count += 1
+  }
+  return count
+}
+
+const shiftReferences = (source: string, offset: number): string =>
+  source.replace(/\\([\s\S])/g, (escape, char: string) =>
+    char >= '1' && char <= '9' ? `(?:\\${Number(char) + offset})` : escape,
+  )
+
+const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolean, locale: Locale): Compiled => {
   const sources: string[] = []
   const warnings: string[] = []
-  for (const part of patterns.flatMap((pattern) => pattern.split('\n'))) {
-    if (has('F') || has('P')) {
-      sources.push(has('F') ? escapeRegExp(part) : part)
+  let foldCase = has('i') || has('y')
+  let groups = 0
+  const parts = patterns.flatMap((pattern) => pattern.split('\n'))
+  if (has('P') && !has('F') && parts.length > 1) return { error: 'the -P option only supports a single pattern' }
+  for (const part of parts) {
+    if (has('F')) {
+      sources.push(escapeRegExp(part))
+      continue
+    }
+    if (has('P')) {
+      const flags = PERL_FLAGS.exec(part)
+      if (flags?.[1]?.includes('i')) foldCase = true
+      const kept = keepOut(flags ? part.slice(flags[0].length) : part)
+      if (kept === null) return { error: getMessages(locale).shellPerlKeepInGroup }
+      sources.push(kept)
       continue
     }
     const translated = translateRegex(part, has('E'))
     if ('error' in translated) return translated
-    sources.push(translated.source)
+    sources.push(shiftReferences(translated.source, groups))
+    groups += countGroups(translated.source)
     for (const warning of translated.warnings) warnings.push(warning)
   }
   const compile = (unicode: boolean): RegExp | null => {
@@ -1338,12 +1811,16 @@ const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolea
     if (has('x')) source = `^(?:${source})$`
     else if (has('w')) source = `(?<!${word})(?:${source})(?!${word})`
     try {
-      return new RegExp(source, `g${has('i') || has('y') ? 'i' : ''}${unicode ? 'u' : ''}`)
+      return new RegExp(source, `g${foldCase ? 'i' : ''}${unicode ? 'u' : ''}`)
     } catch {
       return null
     }
   }
-  return { matcher: compile(true) ?? (has('P') ? compile(false) : null), warnings }
+  const matcher = compile(true)
+  if (matcher || !has('P')) return { matcher, warnings }
+  const foreign = sources.map(foreignEscape).find((escape) => escape !== null)
+  if (foreign) return { error: formatMessage(getMessages(locale).shellPerlEscape, { escape: foreign }) }
+  return { matcher: compile(false), warnings }
 }
 
 interface NameRule {
@@ -1390,7 +1867,8 @@ const grepTargets = (
   const collect = (root: string, display: string): GrepTarget[] => {
     const found: GrepTarget[] = []
     const visit = (entry: WalkEntry): void => {
-      if (entry.depth > 0 && ctx.fs.isFile(entry.path) && filter([basenameOf(entry.path)])) {
+      const regular = ctx.fs.isFile(entry.path) && !ctx.fs.isDevice(entry.path)
+      if (entry.depth > 0 && regular && filter([basenameOf(entry.path)])) {
         found.push({ name: entry.display, input: { text: ctx.fs.read(entry.path) ?? '' } })
       }
     }
@@ -1401,8 +1879,10 @@ const grepTargets = (
     return recursive ? collect(ctx.cwd, '') : [{ name: '(standard input)', input: { text: ctx.stdin } }]
   }
   return operands.flatMap((operand) => {
-    if (operand === '-') return [{ name: '(standard input)', input: { text: ctx.stdin } }]
-    const path = resolve(ctx, operand)
+    if (operand === '-') return [{ name: '(standard input)', input: readOperand(ctx, operand) }]
+    const located = locate(ctx, operand)
+    if ('error' in located) return [{ name: operand, input: located }]
+    const { path } = located
     const directory = ctx.fs.isDir(path)
     if (recursive && directory) {
       return isDotOperand(operand) || enter(displayBase(operand)) ? collect(path, operand) : []
@@ -1442,12 +1922,12 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     return io.result()
   }
   const maxRaw = lastValue(options, 'm')
-  if (maxRaw !== undefined && !/^\d+$/.test(maxRaw)) {
+  if (maxRaw !== undefined && !/^-?\d+$/.test(maxRaw)) {
     io.err('grep: invalid max count\n', 2)
     return io.result()
   }
-  const max = maxRaw === undefined ? Infinity : Number(maxRaw)
-  const compiled = buildMatcher(patterns, has)
+  const max = maxRaw === undefined || maxRaw.startsWith('-') ? Infinity : Number(maxRaw)
+  const compiled = buildMatcher(patterns, has, ctx.locale ?? 'en')
   if ('error' in compiled) {
     io.err(`grep: ${compiled.error}\n`, 2)
     return io.result()
@@ -1475,10 +1955,12 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     ? true
     : has('h')
       ? false
-      : operands.length > 1 || (recursive && (operands.length === 0 || ctx.fs.isDir(resolve(ctx, operands[0] as string))))
+      : operands.length > 1 || (recursive && (operands.length === 0 || isDirOperand(ctx, operands[0] as string)))
   const invert = has('v')
-  const printing = !has('c') && !has('l') && !has('L') && !has('q')
-  const contextual = printing && !has('o') && (context.before > 0 || context.after > 0)
+  const binaries = lastOf(options, ['a', 'I'])
+  const listing = lastOf(options, ['l', 'L'])
+  const printing = !has('c') && listing === undefined && !has('q')
+  const contextual = printing && !has('o') && ['A', 'B', 'C'].some((key) => options.values.has(key))
   const selects = (line: string): boolean => {
     matcher.lastIndex = 0
     return matcher.test(line) !== invert
@@ -1487,6 +1969,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     highlight && !invert
       ? line.replace(matcher, (found) => (found === '' ? found : `${MATCH_START}${found}${MATCH_END}`))
       : line
+  const tint = (start: string, text: string): string => (highlight ? `${start}${text}${MATCH_END}` : text)
 
   let errored = false
   let succeeded = false
@@ -1497,10 +1980,12 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       if (!has('s')) io.err(`grep: ${target.name}: ${target.input.error}\n`, 2)
       continue
     }
-    const fileLines = has('I') && target.input.text.includes('\0') ? [] : lines(target.input.text)
+    const binary = binaries !== 'a' && target.input.text.includes('\0')
+    const fileLines = binary && binaries === 'I' ? [] : lines(target.input.text)
     const output: string[] = []
+    const named = (separator: string): string => `${tint(FILE_NAME, target.name)}${tint(SEPARATOR, separator)}`
     const prefix = (index: number, separator: string): string =>
-      `${withNames ? `${target.name}${separator}` : ''}${has('n') ? `${index + 1}${separator}` : ''}`
+      `${withNames ? named(separator) : ''}${has('n') ? `${tint(LINE_NUMBER, String(index + 1))}${tint(SEPARATOR, separator)}` : ''}`
     let count = 0
     let lastPrinted = -1
     let afterLeft = 0
@@ -1524,9 +2009,13 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       count += 1
       if (has('q')) break
       if (!printing) continue
+      if (binary) {
+        io.note(`grep: ${target.name}: binary file matches\n`)
+        break
+      }
       if (contextual) {
         const start = Math.max(index - context.before, lastPrinted + 1)
-        if (printedGroup && (lastPrinted === -1 || start > lastPrinted + 1)) output.push('--')
+        if (printedGroup && (lastPrinted === -1 || start > lastPrinted + 1)) output.push(tint(SEPARATOR, '--'))
         for (let before = start; before < index; before += 1) output.push(prefix(before, '-') + fileLines[before])
       }
       if (has('o')) {
@@ -1544,11 +2033,14 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
       printedGroup = true
     }
     if (has('q') && count > 0) return io.result(0)
-    if (has('c')) io.out(`${withNames ? `${target.name}:` : ''}${count}\n`)
-    else if (has('l') && count > 0) io.out(`${target.name}\n`)
-    else if (has('L') && count === 0) io.out(`${target.name}\n`)
-    else io.out(joinLines(output))
-    if (has('L') ? count === 0 : count > 0) succeeded = true
+    if (listing !== undefined) {
+      if ((listing === 'l') === count > 0) io.out(`${tint(FILE_NAME, target.name)}\n`)
+    } else if (has('c')) {
+      io.out(`${withNames ? named(':') : ''}${count}\n`)
+    } else {
+      io.out(joinLines(output))
+    }
+    if (count > 0) succeeded = true
   }
   return io.result(errored ? 2 : succeeded ? 0 : 1)
 })
@@ -1575,7 +2067,8 @@ const parseKey = (raw: string): SortKey | string => {
       : `sort: invalid number at field start: invalid count at start of '${raw}'`
   }
   const startField = Number(match[1])
-  if (startField === 0) return `sort: field number is zero: invalid field specification '${raw}'`
+  if (startField === 0 || Number(match[4] ?? 1) === 0) return `sort: field number is zero: invalid field specification '${raw}'`
+  if (Number(match[2] ?? 1) === 0) return `sort: character offset is zero: invalid field specification '${raw}'`
   const letters = `${match[3] ?? ''}${match[6] ?? ''}`
   return {
     startField,
@@ -1696,7 +2189,7 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
   for (const operand of options.operands.length > 0 ? options.operands : ['-']) {
     const input = readOperand(ctx, operand)
     if ('error' in input) {
-      const reason = input.error === EISDIR ? `read failed: ${operand}` : `cannot read: ${operand}`
+      const reason = `${input.error === EISDIR ? 'read failed' : 'cannot read'}: ${quoteEmpty(operand)}`
       io.err(`sort: ${reason}: ${input.error}\n`, 2)
       return io.result()
     }
@@ -1721,11 +2214,8 @@ const sort = withOptions(SORT_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  try {
-    ctx.fs.write(resolve(ctx, output), text)
-  } catch (error) {
-    io.err(`sort: open failed: ${output}: ${errorMessage(error)}\n`, 2)
-  }
+  const failure = writeOperand(ctx, io, output, text, false)
+  if (failure !== null) io.err(`sort: open failed: ${quoteEmpty(output)}: ${failure}\n`, 2)
   return io.result()
 })
 
@@ -1733,6 +2223,10 @@ const UNIQ_SPEC: OptionSpec = {
   flags: 'cdiu',
   long: { count: 'c', 'ignore-case': 'i', repeated: 'd', unique: 'u' },
 }
+
+const simpleFold = (line: string): string =>
+  (line.includes('İ') ? line.split('İ').map((part) => part.toLowerCase()).join('İ') : line.toLowerCase())
+    .replaceAll('ς', 'σ')
 
 const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
@@ -1743,15 +2237,21 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   }
   const input = readOperand(ctx, inputName)
   if ('error' in input) {
-    io.err(`uniq: ${inputName}: ${input.error}\n`)
+    io.err(
+      input.error === EISDIR
+        ? `uniq: error reading '${inputName}': ${EISDIR}\n`
+        : `uniq: ${quoteEmpty(inputName)}: ${input.error}\n`,
+    )
     return io.result()
   }
-  const key = (line: string): string => (has('i') ? line.toLowerCase() : line)
   const groups: Array<{ line: string; count: number }> = []
+  let lastKey: string | undefined
   for (const line of lines(input.text)) {
+    const key = has('i') ? simpleFold(line) : line
     const last = groups[groups.length - 1]
-    if (last && key(last.line) === key(line)) last.count += 1
+    if (last && lastKey === key) last.count += 1
     else groups.push({ line, count: 1 })
+    lastKey = key
   }
   const text = groups
     .filter((group) => (!has('d') || group.count > 1) && (!has('u') || group.count === 1))
@@ -1761,25 +2261,24 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     io.out(text)
     return io.result()
   }
-  try {
-    ctx.fs.write(resolve(ctx, outputName), text)
-  } catch (error) {
-    io.err(`uniq: ${outputName}: ${errorMessage(error)}\n`)
-  }
+  const failure = writeOperand(ctx, io, outputName, text, false)
+  if (failure !== null) io.err(`uniq: ${quoteEmpty(outputName)}: ${failure}\n`)
   return io.result()
 })
 
 type FindTest = (entry: WalkEntry) => boolean
 
-type FindStep = FindTest | { print: true; result: boolean }
-
 interface FindPlan {
   roots: string[]
-  alternatives: FindStep[][]
+  expression: FindTest
   minDepth: number
   maxDepth: number
   prints: boolean
 }
+
+class FindSyntaxError extends Error {}
+
+const FIND_BINARY = new Set(['-o', '-or', '-a', '-and'])
 
 const FIND_VALUES = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-maxdepth', '-mindepth'])
 const FIND_TYPES = new Set(['b', 'c', 'd', 'p', 'f', 'l', 's', 'D'])
@@ -1792,91 +2291,140 @@ const displayBase = (display: string): string => {
 const findTest = (ctx: CommandContext, token: string, value: string): FindTest | string => {
   if (token === '-empty') {
     return (entry) =>
-      ctx.fs.isDir(entry.path) ? (ctx.fs.list(entry.path) ?? []).length === 0 : ctx.fs.read(entry.path) === ''
+      ctx.fs.isDir(entry.path)
+        ? (ctx.fs.list(entry.path) ?? []).length === 0
+        : !ctx.fs.isDevice(entry.path) && ctx.fs.read(entry.path) === ''
   }
   if (token === '-type') {
     if (!FIND_TYPES.has(value)) return `find: Unknown argument to -type: ${value}`
-    return (entry) => (value === 'd' ? ctx.fs.isDir(entry.path) : value === 'f' && ctx.fs.isFile(entry.path))
+    return (entry) => {
+      if (value === 'd') return ctx.fs.isDir(entry.path)
+      if (value === 'c') return ctx.fs.isDevice(entry.path)
+      return value === 'f' && ctx.fs.isFile(entry.path) && !ctx.fs.isDevice(entry.path)
+    }
   }
   const matcher = globToRegExp(value, token === '-iname' || token === '-ipath')
   const byName = token === '-name' || token === '-iname'
   return (entry) => matcher !== null && matcher.test(byName ? displayBase(entry.display) : entry.display)
 }
 
-const parseFind = (ctx: CommandContext, args: readonly string[]): FindPlan | string => {
+const parseFind = (ctx: CommandContext, args: readonly string[], print: (entry: WalkEntry) => void): FindPlan | string => {
   let index = 0
   const roots: string[] = []
-  while (index < args.length && !(args[index] as string).startsWith('-') && args[index] !== '!' && args[index] !== '(') {
+  while (index < args.length && !(args[index] as string).startsWith('-') && !['!', '(', ')'].includes(args[index] as string)) {
     roots.push(args[index] as string)
     index += 1
   }
   const plan: FindPlan = {
     roots: roots.length > 0 ? roots : ['.'],
-    alternatives: [[]],
+    expression: () => true,
     minDepth: 0,
     maxDepth: Infinity,
     prints: false,
   }
-  let negate = false
-  while (index < args.length) {
+  const fail = (message: string): never => {
+    throw new FindSyntaxError(message)
+  }
+  const expectMore = (operator: string): void => {
+    if (index >= args.length || args[index] === ')') fail(`find: expected an expression after '${operator}'`)
+  }
+  const primary = (): FindTest => {
     const token = args[index] as string
     index += 1
-    if (token === '!' || token === '-not') {
-      negate = !negate
-      continue
+    if (token === '(') {
+      if (args[index] === ')') fail('find: invalid expression; empty parentheses are not allowed.')
+      const inner = either()
+      if (args[index] !== ')') fail("find: invalid expression; I was expecting to find a ')' somewhere but did not see one.")
+      index += 1
+      return inner
     }
-    if (token === '-a' || token === '-and') continue
+    if (token === ')') fail("find: you have too many ')'")
+    if (FIND_BINARY.has(token)) {
+      fail(`find: invalid expression; you have used a binary operator '${token}' with nothing before it.`)
+    }
     if (token === '-print') {
-      plan.alternatives[plan.alternatives.length - 1]?.push({ print: true, result: !negate })
       plan.prints = true
-      negate = false
-      continue
+      return (entry) => {
+        print(entry)
+        return true
+      }
     }
-    if (token === '-o' || token === '-or') {
-      plan.alternatives.push([])
-      continue
-    }
-    if (!FIND_VALUES.has(token) && token !== '-empty') return `find: unknown predicate '${token}'`
+    if (!FIND_VALUES.has(token) && token !== '-empty') fail(`find: unknown predicate '${token}'`)
     let value = ''
     if (FIND_VALUES.has(token)) {
-      const next = args[index]
-      if (next === undefined) return `find: missing argument to '${token}'`
-      value = next
+      if (index >= args.length) fail(`find: missing argument to '${token}'`)
+      value = args[index] as string
       index += 1
     }
     if (token === '-maxdepth' || token === '-mindepth') {
-      if (!/^\d+$/.test(value)) return `find: Expected a positive decimal integer argument to ${token}, but got '${value}'`
+      if (!/^\d+$/.test(value)) fail(`find: Expected a positive decimal integer argument to ${token}, but got '${value}'`)
       if (token === '-maxdepth') plan.maxDepth = Number(value)
       else plan.minDepth = Number(value)
-      continue
+      return () => true
     }
     const test = findTest(ctx, token, value)
-    if (typeof test === 'string') return test
-    const negated = negate
-    negate = false
-    plan.alternatives[plan.alternatives.length - 1]?.push(negated ? (entry) => !test(entry) : test)
+    return typeof test === 'string' ? fail(test) : test
+  }
+  const negation = (): FindTest => {
+    const token = args[index] as string
+    if (token !== '!' && token !== '-not') return primary()
+    index += 1
+    expectMore(token)
+    const inner = negation()
+    return (entry) => !inner(entry)
+  }
+  const both = (): FindTest => {
+    let left = negation()
+    for (;;) {
+      const token = args[index]
+      if (token === undefined || token === ')' || token === '-o' || token === '-or') return left
+      if (token === '-a' || token === '-and') {
+        index += 1
+        expectMore(token)
+      }
+      const first = left
+      const second = negation()
+      left = (entry) => first(entry) && second(entry)
+    }
+  }
+  const either = (): FindTest => {
+    let left = both()
+    while (args[index] === '-o' || args[index] === '-or') {
+      index += 1
+      expectMore(args[index - 1] as string)
+      const first = left
+      const second = both()
+      left = (entry) => first(entry) || second(entry)
+    }
+    return left
+  }
+  try {
+    if (index < args.length) plan.expression = either()
+    if (index < args.length) fail("find: you have too many ')'")
+  } catch (error) {
+    if (error instanceof FindSyntaxError) return error.message
+    throw error
   }
   return plan
 }
 
 const find: ShellCommand = (ctx) => {
   const io = new Streams(ctx)
-  const plan = parseFind(ctx, ctx.argv.slice(1))
+  const plan = parseFind(ctx, ctx.argv.slice(1), (entry) => io.out(`${entry.display}\n`))
   if (typeof plan === 'string') {
     io.err(`${plan}\n`)
     return io.result()
   }
-  const passes = (group: readonly FindStep[], entry: WalkEntry): boolean =>
-    group.every((step) => {
-      if (typeof step === 'function') return step(entry)
-      io.out(`${entry.display}\n`)
-      return step.result
-    })
   const evaluate = (entry: WalkEntry): void => {
-    if (plan.alternatives.some((group) => passes(group, entry)) && !plan.prints) io.out(`${entry.display}\n`)
+    if (plan.expression(entry) && !plan.prints) io.out(`${entry.display}\n`)
   }
   for (const root of plan.roots) {
-    const path = resolve(ctx, root)
+    const located = locate(ctx, root)
+    if ('error' in located) {
+      io.err(`find: '${root}': ${located.error}\n`)
+      continue
+    }
+    const { path } = located
     if (!ctx.fs.exists(path)) {
       io.err(`find: '${root}': ${missingReason(ctx, path)}\n`)
       continue
@@ -1888,19 +2436,30 @@ const find: ShellCommand = (ctx) => {
   return io.result()
 }
 
-const env = withOptions({ flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' } }, (ctx, options, io) => {
+const SHELL_ONLY = new Set(['cd', 'export', 'unset', 'type', 'help'])
+
+const ENV_SPEC: OptionSpec = { flags: 'i', values: 'u', long: { 'ignore-environment': 'i', unset: 'u' }, ordered: true }
+
+const env = withOptions(ENV_SPEC, async (ctx, options, io) => {
   const listed: Record<string, string> = options.flags.has('i') ? {} : { ...ctx.env }
   for (const name of options.values.get('u') ?? []) delete listed[name]
-  for (const operand of options.operands) {
+  const command = [...options.operands]
+  while (command.length > 0 && (command[0] as string).indexOf('=') > 0) {
+    const operand = command.shift() as string
     const equals = operand.indexOf('=')
-    if (equals <= 0) {
-      io.err(`env: '${operand}': ${ENOENT}\n`, 127)
-      return io.result()
-    }
     listed[operand.slice(0, equals)] = operand.slice(equals + 1)
   }
-  io.out(joinLines(Object.keys(listed).sort().map((name) => `${name}=${listed[name]}`)))
-  return io.result()
+  const name = command[0]
+  if (name === undefined) {
+    io.out(joinLines(Object.keys(listed).sort().map((key) => `${key}=${listed[key]}`)))
+    return io.result()
+  }
+  const shellOnly = SHELL_ONLY.has(name) && !(ctx.customCommands ?? []).includes(name)
+  if (!ctx.exec || shellOnly || (ctx.commands !== undefined && !ctx.commands.includes(name))) {
+    io.err(`env: '${name}': ${ENOENT}\n`, 127)
+    return io.result()
+  }
+  return io.result(await ctx.exec(command, { env: listed, stdin: ctx.stdin }))
 })
 
 const exportCommand = withOptions({ flags: 'p' }, (ctx, options, io) => {
@@ -1983,13 +2542,8 @@ const sleep = withOptions({}, async (ctx, options, io) => {
 
 const tee = withOptions({ flags: 'ai', long: { append: 'a', 'ignore-interrupts': 'i' } }, (ctx, options, io) => {
   for (const operand of options.operands) {
-    const path = resolve(ctx, operand)
-    try {
-      if (options.flags.has('a')) ctx.fs.append(path, ctx.stdin)
-      else ctx.fs.write(path, ctx.stdin)
-    } catch (error) {
-      io.err(`tee: ${operand}: ${errorMessage(error)}\n`)
-    }
+    const failure = writeOperand(ctx, io, operand, ctx.stdin, options.flags.has('a'))
+    if (failure !== null) io.err(`tee: ${quoteEmpty(operand)}: ${failure}\n`)
   }
   io.out(ctx.stdin)
   return io.result()
