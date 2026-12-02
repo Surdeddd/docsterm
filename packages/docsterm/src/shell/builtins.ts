@@ -1400,9 +1400,21 @@ interface Count {
 
 type Range = (length: number, count: Count) => [number, number]
 
+const SIZE_POWERS = 'KMGTPEZYRQ'
+
+const sizeMultiplier = (suffix: string): number | null => {
+  if (suffix === '') return 1
+  if (suffix === 'b') return 512
+  const match = /^([kKmMGTPEZYRQ])(B|iB)?$/.exec(suffix)
+  if (!match) return null
+  return (match[2] === 'B' ? 1000 : 1024) ** (SIZE_POWERS.indexOf((match[1] as string).toUpperCase()) + 1)
+}
+
 const parseCount = (raw: string): Count | null => {
-  const match = /^([+-]?)(\d+)$/.exec(raw)
-  return match ? { value: Number(match[2]), fromStart: match[1] === '+', negative: match[1] === '-' } : null
+  const match = /^([+-]?)(\d+)([a-zA-Z]*)$/.exec(raw)
+  const multiplier = match ? sizeMultiplier(match[3] as string) : null
+  if (!match || multiplier === null) return null
+  return { value: Number(match[2]) * multiplier, fromStart: match[1] === '+', negative: match[1] === '-' }
 }
 
 const headRange: Range = (length, count) => [
@@ -1463,15 +1475,34 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
     return io.result()
   })
 
-const obsoleteTail = (argv: readonly string[]): string[] => {
-  const first = argv[1]
-  return first !== undefined && /^\+\d+$/.test(first) && argv.length <= 3
-    ? [argv[0] as string, '-n', first, ...argv.slice(2)]
-    : [...argv]
+const obsoleteHead = (argv: readonly string[]): string[] => {
+  const match = /^-(\d+)([bcklmqv]+)$/.exec(argv[1] ?? '')
+  if (!match) return [...argv]
+  let mode = '-n'
+  let suffix = ''
+  const flags: string[] = []
+  for (const letter of match[2] as string) {
+    if (letter === 'l') mode = '-n'
+    else if (letter === 'q' || letter === 'v') flags.push(`-${letter}`)
+    else {
+      mode = '-c'
+      suffix = letter === 'c' ? '' : letter
+    }
+  }
+  return [argv[0] as string, ...flags, mode, `${match[1]}${suffix}`, ...argv.slice(2)]
 }
 
-const head = sliceFiles('head')
+const obsoleteTail = (argv: readonly string[]): string[] => {
+  const match = /^([+-])(\d+)([bcl]?)(f?)$/.exec(argv[1] ?? '')
+  if (!match || argv.length > 3 || (match[1] === '-' && match[3] === '' && match[4] === '')) return [...argv]
+  const [, sign, digits, unit, follow] = match
+  const count = `${sign === '+' ? '+' : ''}${digits}${unit === 'b' ? 'b' : ''}`
+  return [argv[0] as string, unit === 'b' || unit === 'c' ? '-c' : '-n', count, ...(follow ? ['-f'] : []), ...argv.slice(2)]
+}
+
+const headFiles = sliceFiles('head')
 const tailFiles = sliceFiles('tail')
+const head: ShellCommand = (ctx) => headFiles({ ...ctx, argv: obsoleteHead(ctx.argv) })
 const tail: ShellCommand = (ctx) => tailFiles({ ...ctx, argv: obsoleteTail(ctx.argv) })
 
 const WC_FIELDS = ['l', 'w', 'm', 'c'] as const

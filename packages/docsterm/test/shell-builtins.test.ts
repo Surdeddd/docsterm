@@ -1776,6 +1776,20 @@ describe('option order [SB-29]', () => {
   })
 })
 
+describe('head and tail counts [SB-30]', () => {
+  it('head/tail accept 1k and the obsolete -5c', async () => {
+    expect(await sb.sh('head -n 1k nums.txt')).toEqual(ok(NUMS))
+    expect(await sb.sh('head -c 1kB regions.csv')).toEqual(ok(REGIONS))
+    expect(await sb.sh('tail -c 1KiB nums.txt')).toEqual(ok(NUMS))
+    expect(await sb.sh('head -5c regions.csv')).toEqual(ok('name,'))
+    expect(await sb.sh('head -1l nums.txt')).toEqual(ok('10\n'))
+    expect(await sb.sh('head -1vc nums.txt')).toEqual(ok('==> nums.txt <==\n1'))
+    expect(await sb.sh('tail -3c nums.txt')).toEqual(ok('10\n'))
+    expect(await sb.sh('tail +3c nums.txt')).toEqual(ok('\n9\n2\n10\n'))
+    expect(await sb.sh('head -n 1x nums.txt')).toEqual(failed("head: invalid number of lines: '1x'\n"))
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
