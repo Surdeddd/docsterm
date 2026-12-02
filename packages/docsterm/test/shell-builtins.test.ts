@@ -2171,6 +2171,10 @@ describe('review round 2', () => {
     )
   })
 
+  it('cp reads /dev/fd/0 like /dev/stdin [R-4 leftover]', async () => {
+    expect(await sb.sh('echo hi | cp /dev/fd/0 f.txt | cat f.txt')).toEqual(ok('hi\n'))
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })

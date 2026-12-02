@@ -1338,6 +1338,7 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
 
 const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null => {
   if (transfer.sourceError !== undefined) return transfer.sourceError
+  if (standardStream(transfer.sourcePath) === 0) return null
   if (!ctx.fs.exists(transfer.sourcePath)) return missingReason(ctx, transfer.sourcePath)
   return transfer.source.endsWith('/') && ctx.fs.isFile(transfer.sourcePath) ? ENOTDIR : null
 }
