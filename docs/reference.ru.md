@@ -632,7 +632,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 ```vue
 <script setup lang="ts">
 import '@xterm/xterm/css/xterm.css'
-import { useTemplateRef } from 'vue'
+import { ref } from 'vue'
 import type { DocsTerminalEvent } from 'docsterm'
 import { DocsTerminal } from 'docsterm/vue'
 import { createShellBackend } from 'docsterm/shell'
@@ -640,7 +640,7 @@ import { createShellBackend } from 'docsterm/shell'
 defineProps<{ dark: boolean }>()
 
 const backend = createShellBackend({ cwd: '/project' })
-const terminal = useTemplateRef('shell')
+const terminal = ref<InstanceType<typeof DocsTerminal>>()
 const listFiles = () => void terminal.value?.run('ls -la')
 const track = (event: DocsTerminalEvent) => {
   if (event.type === 'error') console.warn(event.message)
@@ -650,7 +650,7 @@ const track = (event: DocsTerminalEvent) => {
 <template>
   <button type="button" @click="listFiles">list files</button>
   <DocsTerminal
-    ref="shell"
+    ref="terminal"
     :backend="backend"
     :theme="dark ? 'dark' : 'light'"
     aria-label="Project shell"
@@ -693,7 +693,7 @@ npm install docsterm @xterm/xterm vue
 | `element` | Собственный элемент терминала, а без него — `div`-хост; `null` после размонтирования (только чтение) |
 
 - Пропсы — это [опции виджета](#опции-виджета), кроме `onEvent`: он стал уведомлением `event`. Проп, который убрали или задали как `undefined`, уходит в терминал как `undefined`, и значение возвращается к умолчанию.
-- Типы: `DocsTerminalProps` перечисляет пропсы, `DocsTerminalHandle` — хэндл, а `DocsTerminalComponent` — тип самого компонента, написанный вручную, так что он одинаков на любой поддерживаемой версии Vue; `InstanceType<typeof DocsTerminal>` — это ровно хэндл (плюс собственные `$props` и подобное из Vue), так что `useTemplateRef` и `ref<InstanceType<typeof DocsTerminal>>()` типизированы. `vue-tsc` проверяет в шаблоне каждый проп и данные каждого уведомления.
+- Типы: `DocsTerminalProps` перечисляет пропсы, `DocsTerminalHandle` — хэндл, а `DocsTerminalComponent` — тип самого компонента, написанный вручную, так что он одинаков на любой поддерживаемой версии Vue; `InstanceType<typeof DocsTerminal>` — это ровно хэндл (плюс собственные `$props` и подобное из Vue), так что `ref<InstanceType<typeof DocsTerminal>>()` и, начиная с Vue 3.5, `useTemplateRef` типизированы. `vue-tsc` проверяет в шаблоне каждый проп и данные каждого уведомления.
 - Новый объект `backend` перемонтирует терминал и стирает сеанс, поэтому создавайте его один раз: `const` в `<script setup>` или уровень модуля. Бэкенд, созданный прямо в шаблоне, перемонтируется при каждой перерисовке. Ошибка, брошенная из `dispose()` бэкенда, пишется в `console.error` и никогда не размонтирует вашу страницу.
 - `backend`, `ai`, `theme` и `pageContext` доходят до терминала «сырыми» (через `toRaw`), даже если вы передали прокси из `ref()` или `reactive()`. `reactive`-объекты `theme` и `pageContext`, изменённые на месте, замечаются. Свою ссылку на бэкенд держите в `shallowRef` или помечайте `markRaw`: глубокий `ref` отдаёт вашему коду прокси, и бэкенд с `#private`-состоянием бросает `TypeError`, если вызвать его через прокси.
 - `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` и нативные слушатели достаются `div`-хосту. `aria-label` подписывает вместо этого сам терминал; если записаны и `aria-label`, и `ariaLabel`, побеждает `ariaLabel` в любом порядке, как у React-компонента.

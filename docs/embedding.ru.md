@@ -187,19 +187,19 @@ npm install docsterm @xterm/xterm vue
 ```vue
 <script setup lang="ts">
 import '@xterm/xterm/css/xterm.css'
-import { useTemplateRef } from 'vue'
+import { ref } from 'vue'
 import { createPyodideBackend } from 'docsterm/pyodide'
 import { DocsTerminal } from 'docsterm/vue'
 
 const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
-const terminal = useTemplateRef('shell')
+const terminal = ref<InstanceType<typeof DocsTerminal>>()
 const report = (error: unknown) => console.error(error)
 </script>
 
 <template>
   <button type="button" @click="terminal?.insert('import numpy as np')">prefill an import</button>
   <DocsTerminal
-    ref="shell"
+    ref="terminal"
     :backend="backend"
     theme="auto"
     aria-label="Python playground"
@@ -240,7 +240,7 @@ const report = (error: unknown) => console.error(error)
 
 - **Постоянный бэкенд.** `<script setup>` выполняется один раз на экземпляр компонента, так что `const` там достаточно; подойдёт и уровень модуля. Компонент перемонтирует терминал, как только проп `backend` становится другим объектом, так что `:backend="createPyodideBackend()"` прямо в шаблоне перезапускал бы Python при каждой перерисовке. `backend` может быть `undefined`, пока он загружается через `import()`: до его появления ничего не монтируется.
 - **Реактивные значения.** Компонент отдаёт виджету «сырые» `backend`, `ai`, `theme` и `pageContext`, даже если вы передали прокси из `ref()` или `reactive()`, так что бэкенд никогда не работает через прокси. Свою ссылку на бэкенд всё же держите в `shallowRef` или помечайте `markRaw`: глубокий `ref` отдаёт вашему коду прокси, и вызов через него бэкенда с `#private`-состоянием бросает `TypeError`. `reactive`-объекты `theme` и `pageContext`, изменённые на месте, замечаются; объект в `shallowRef` замечается, когда его заменяют.
-- **Хэндл и типы.** `ref="shell"` вместе с `useTemplateRef('shell')` или `ref<InstanceType<typeof DocsTerminal>>()` типизирован; `DocsTerminalHandle` тоже экспортируется. Вызовы до появления терминала, например из `onMounted` соседнего компонента или пока `backend` равен `undefined`, ждут его и выполняются по порядку; после размонтирования `run()` отклоняется с `AbortError`.
+- **Хэндл и типы.** `ref="terminal"` вместе с `ref<InstanceType<typeof DocsTerminal>>()` типизирован, как и `useTemplateRef` — способ Vue 3.5, которого нет во Vue 3.3 и 3.4; `DocsTerminalHandle` тоже экспортируется. Вызовы до появления терминала, например из `onMounted` соседнего компонента или пока `backend` равен `undefined`, ждут его и выполняются по порядку; после размонтирования `run()` отклоняется с `AbortError`.
 - **Атрибуты хоста.** `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` и нативные слушатели вроде `@click` достаются `div`-хосту. `aria-label` подписывает сам терминал, а не `div`; если записаны и `aria-label`, и `ariaLabel`, побеждает `ariaLabel` в любом порядке, как у React-компонента.
 - **`<KeepAlive>`.** Деактивированный терминал остаётся смонтированным и сохраняет историю экрана и сеанс. Пока он скрыт, Vue очищает template ref родителя, так что держите хэндл, если он нужен в это время: он продолжает работать.
 - **`<Transition>`.** С `v-if` терминал освобождается, как только его компонент начинает уходить, так что рамка гаснет пустой, а при возвращении монтируется новый терминал. Чтобы гас сам терминал, скрывайте его через `v-show`: он остаётся смонтированным, гаснет вместе с текстом и историей экрана и показывает тот же сеанс снова.

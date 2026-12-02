@@ -632,7 +632,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 ```vue
 <script setup lang="ts">
 import '@xterm/xterm/css/xterm.css'
-import { useTemplateRef } from 'vue'
+import { ref } from 'vue'
 import type { DocsTerminalEvent } from 'docsterm'
 import { DocsTerminal } from 'docsterm/vue'
 import { createShellBackend } from 'docsterm/shell'
@@ -640,7 +640,7 @@ import { createShellBackend } from 'docsterm/shell'
 defineProps<{ dark: boolean }>()
 
 const backend = createShellBackend({ cwd: '/project' })
-const terminal = useTemplateRef('shell')
+const terminal = ref<InstanceType<typeof DocsTerminal>>()
 const listFiles = () => void terminal.value?.run('ls -la')
 const track = (event: DocsTerminalEvent) => {
   if (event.type === 'error') console.warn(event.message)
@@ -650,7 +650,7 @@ const track = (event: DocsTerminalEvent) => {
 <template>
   <button type="button" @click="listFiles">list files</button>
   <DocsTerminal
-    ref="shell"
+    ref="terminal"
     :backend="backend"
     :theme="dark ? 'dark' : 'light'"
     aria-label="Project shell"
@@ -693,7 +693,7 @@ npm install docsterm @xterm/xterm vue
 | `element` | The terminal's own element, else the host `div`; `null` after unmount (read-only) |
 
 - The props are the [widget options](#widget-options) except `onEvent`, which is the `event` notification. A prop that is removed or set to `undefined` goes to the terminal as `undefined`, which restores its default.
-- Types: `DocsTerminalProps` lists the props, `DocsTerminalHandle` the handle and `DocsTerminalComponent` is the type of the component, written by hand so it reads the same on every supported Vue; `InstanceType<typeof DocsTerminal>` is exactly the handle (plus Vue's own `$props` and the like), so `useTemplateRef` and `ref<InstanceType<typeof DocsTerminal>>()` are typed. `vue-tsc` checks each prop and each notification payload in a template.
+- Types: `DocsTerminalProps` lists the props, `DocsTerminalHandle` the handle and `DocsTerminalComponent` is the type of the component, written by hand so it reads the same on every supported Vue; `InstanceType<typeof DocsTerminal>` is exactly the handle (plus Vue's own `$props` and the like), so `ref<InstanceType<typeof DocsTerminal>>()` and, on Vue 3.5 and newer, `useTemplateRef` are typed. `vue-tsc` checks each prop and each notification payload in a template.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: a `const` in `<script setup>` or module scope. A backend created inline in the template remounts on every render. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
 - `backend`, `ai`, `theme` and `pageContext` reach the terminal unwrapped with `toRaw`, even when you pass a `ref()` or `reactive()` proxy. A `reactive` `theme` or `pageContext` changed in place is noticed. Keep your own reference to a backend in a `shallowRef` or mark it with `markRaw`: a deep `ref` hands your code a proxy, and a backend with `#private` state throws a `TypeError` when called through it.
 - `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners go to the host `div`. `aria-label` labels the terminal instead; with both `aria-label` and `ariaLabel` written, `ariaLabel` wins in either order, as in the React component.

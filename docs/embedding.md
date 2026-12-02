@@ -187,19 +187,19 @@ npm install docsterm @xterm/xterm vue
 ```vue
 <script setup lang="ts">
 import '@xterm/xterm/css/xterm.css'
-import { useTemplateRef } from 'vue'
+import { ref } from 'vue'
 import { createPyodideBackend } from 'docsterm/pyodide'
 import { DocsTerminal } from 'docsterm/vue'
 
 const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
-const terminal = useTemplateRef('shell')
+const terminal = ref<InstanceType<typeof DocsTerminal>>()
 const report = (error: unknown) => console.error(error)
 </script>
 
 <template>
   <button type="button" @click="terminal?.insert('import numpy as np')">prefill an import</button>
   <DocsTerminal
-    ref="shell"
+    ref="terminal"
     :backend="backend"
     theme="auto"
     aria-label="Python playground"
@@ -240,7 +240,7 @@ Props are the [widget options](./reference.md#widget-options), written in kebab-
 
 - **Keep the backend stable.** `<script setup>` runs once per component instance, so a `const` there is enough; module scope works too. The component remounts the terminal whenever the `backend` prop is a different object, so `:backend="createPyodideBackend()"` written in the template would restart Python on every render. `backend` may be `undefined` while it loads through `import()`: nothing mounts until it arrives.
 - **Reactive values.** The component hands the widget the raw `backend`, `ai`, `theme` and `pageContext`, even when you pass a `ref()` or `reactive()` proxy, so a terminal never runs a backend through a proxy. Keep your own reference to a backend in a `shallowRef` or mark it with `markRaw` all the same: a deep `ref` returns a proxy to your code, and calling a backend that keeps `#private` state through it throws a `TypeError`. A `reactive` `theme` or `pageContext` changed in place is noticed; a `shallowRef` one is noticed when it is replaced.
-- **Handle and types.** `ref="shell"` with `useTemplateRef('shell')` or `ref<InstanceType<typeof DocsTerminal>>()` is typed; `DocsTerminalHandle` is exported too. Calls made before the terminal exists, for example from a sibling's `onMounted` or while `backend` is `undefined`, wait for it and run in order; after unmount `run()` rejects with an `AbortError`.
+- **Handle and types.** `ref="terminal"` with `ref<InstanceType<typeof DocsTerminal>>()` is typed, and so is `useTemplateRef`, the Vue 3.5 way, which Vue 3.3 and 3.4 do not have; `DocsTerminalHandle` is exported too. Calls made before the terminal exists, for example from a sibling's `onMounted` or while `backend` is `undefined`, wait for it and run in order; after unmount `run()` rejects with an `AbortError`.
 - **Host attributes.** `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners such as `@click` go to the host `div`. `aria-label` labels the terminal, not the `div`; if you write both `aria-label` and `ariaLabel`, `ariaLabel` wins, in either order, as in the React component.
 - **`<KeepAlive>`.** A deactivated terminal stays mounted and keeps its scrollback and session. Vue clears the parent's template ref while it is hidden, so keep the handle if you need it then; it still works.
 - **`<Transition>`.** With `v-if` the terminal is disposed as soon as its component starts to leave, so the box fades out empty, and a new terminal mounts when it comes back. To fade the terminal itself, hide it with `v-show`: it stays mounted, fades with its text and scrollback, and shows the same session again.
