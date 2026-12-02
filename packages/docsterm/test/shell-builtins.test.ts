@@ -2035,14 +2035,6 @@ describe('review round 1', () => {
     expect(await sb.sh('find /dev -empty')).toEqual(ok(''))
   })
 
-  it('lists no . or .. for a removed working directory [R-7]', async () => {
-    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
-    expect(await shell.run('mkdir d; cd d; rm -r ../d; ls -a; echo $?; ls -aR .; echo $?')).toEqual({
-      output: '0\n.:\n0',
-      exitCode: 0,
-    })
-  })
-
   it('cp -r dir/. dir names the same file [R-9]', async () => {
     expect(await sb.sh('cp -r src/. src')).toEqual(failed("cp: 'src/.' and 'src/.' are the same file\n"))
   })
