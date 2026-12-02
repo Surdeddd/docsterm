@@ -182,7 +182,115 @@ Project initialized.`}</code></pre>
 
 ## Svelte
 
-`docsterm/svelte` exports the `docsTerminal` action and a `DocsTerminal.svelte` component around it.
+`docsterm/svelte` works with Svelte 4 and 5. It exports the `DocsTerminal` component and the `docsTerminal` action the component is built on.
+
+```sh
+npm install docsterm @xterm/xterm
+```
+
+Svelte 5:
+
+```svelte
+<script lang="ts">
+  import '@xterm/xterm/css/xterm.css'
+  import { DocsTerminal } from 'docsterm/svelte'
+  import { createShellBackend } from 'docsterm/shell'
+
+  const backend = createShellBackend({ cwd: '/project', files: { project: { 'README.md': '# orbit\n' } } })
+  let terminal = $state<DocsTerminal>()
+  let dark = $state(false)
+</script>
+
+<button type="button" onclick={() => void terminal?.run('ls -la')}>list files</button>
+<button type="button" onclick={() => (dark = !dark)}>switch theme</button>
+<DocsTerminal
+  bind:this={terminal}
+  {backend}
+  theme={dark ? 'dark' : 'light'}
+  aria-label="Project shell"
+  onReady={(widget) => widget.focus()}
+  onError={(error) => console.error(error)}
+  style="height: 320px"
+/>
+```
+
+Svelte 4 listens with events instead of callback props:
+
+```svelte
+<script>
+  import '@xterm/xterm/css/xterm.css'
+  import { DocsTerminal } from 'docsterm/svelte'
+  import { createShellBackend } from 'docsterm/shell'
+
+  const backend = createShellBackend({ cwd: '/project' })
+  let terminal
+</script>
+
+<button type="button" on:click={() => terminal.run('ls -la')}>list files</button>
+<DocsTerminal
+  bind:this={terminal}
+  {backend}
+  theme="auto"
+  on:ready={(event) => event.detail.focus()}
+  on:error={(event) => console.error(event.detail)}
+  style="height: 320px"
+/>
+```
+
+The action puts the same terminal on any element you already have, in both majors:
+
+```svelte
+<script>
+  import '@xterm/xterm/css/xterm.css'
+  import { docsTerminal } from 'docsterm/svelte'
+  import { createShellBackend } from 'docsterm/shell'
+
+  const backend = createShellBackend()
+  let handle = null
+</script>
+
+<div style="height: 320px" use:docsTerminal={{ backend, theme: 'auto', handle: (value) => (handle = value) }}></div>
+<button type="button" on:click={() => handle?.run('ls')}>list files</button>
+```
+
+- **Keep the backend stable.** Create it once, as a `const` in the script or at module scope. A different `backend` object remounts the terminal and wipes the session. `backend` may be `undefined` at first, for example while it loads through `import()`: nothing mounts until it arrives.
+- **A backend in `$state` is wrapped in a proxy.** Svelte 5 proxies plain objects held in `$state`, and every backend is one. The terminal still works, but it receives the proxy, not the object you made (the `this` of the backend's methods is the proxy), Svelte reads the whole object deeply to track it, and assigning the same object to the `$state` variable again makes a new proxy, which counts as a new backend and remounts. Hold a backend that you replace in `$state.raw`, and one you never replace in a plain `const`.
+- **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal; `welcome` is read only at mount. `theme` and `pageContext` are compared by value, so inline objects are fine, and a `$state` object changed in place (`theme.background = '#000'`) is noticed too.
+- **Two ways to listen.** The callback props `onReady(terminal)`, `onError(error)` and `onEvent(event)` are the way in Svelte 5. The same three notifications are also dispatched as the events `ready`, `error` and `event`, with the payload in `event.detail`: that is the way in Svelte 4, and it keeps working in 5 with `on:ready={...}`. When you use both, each fires once. Without an `onError` prop a failed mount is logged with `console.error`, even if you listen to the `error` event.
+- **The instance.** `DocsTerminal` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the host `div`), reached with `bind:this`. Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it; once the component is destroyed `run()` rejects with an `AbortError`. A component made with Svelte 5's `mount()` has no terminal to talk to until its effects have run: call `flushSync()` before using the methods.
+- **Host attributes.** `id`, `title`, `role`, `class`, `style`, `aria-*` and `data-*` go to the host `div`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
+- **The action.** `use:docsTerminal={{ backend, theme, onReady, onError, onEvent, handle }}` takes the options of the component without the host attributes. `handle` is a callback that receives the handle (`run`, `insert`, `focus`, `clear`, `element`) when the action starts, again if you pass a different callback, and `null` when the node goes away. An action cannot return a value to the template in either major, and a callback needs no store or bound variable. Hold the received handle in a plain `let` or in `$state.raw`: a handle in `$state` is wrapped in a proxy, like a backend.
+- **Attachments.** Svelte 5.32 and later can use the same action as an attachment with Svelte's own `fromAction`, so there is no second implementation: `<div {@attach fromAction(docsTerminal, () => ({ backend, theme }))}></div>` with `import { fromAction } from 'svelte/attachments'`. An attachment does not look inside the object the function returns, so a `$state` theme changed in place is not seen; pass `$state.snapshot(theme)` or assign a new object. `docsterm/svelte` does not export an attachment of its own, because `svelte/attachments` does not exist in Svelte 4 and importing it would break the entry there.
+- **Server rendering.** Importing `docsterm/svelte` touches no DOM. The component renders only the empty host `div` with its attributes, and an action never runs on the server, so the terminal appears in the browser after hydration. The component ships as source under the `svelte` export condition, so your bundler must compile `.svelte` files from `node_modules` (Vite with `@sveltejs/vite-plugin-svelte` and SvelteKit were checked); the action alone is plain JavaScript and imports anywhere.
+- **Compiler settings.** The component is written in the syntax both majors compile, with no TypeScript, so it needs no preprocessor. If your Svelte 5 config forces `runes: true`, exclude `node_modules` as `sv create` does; a forced mode would reject its `export let`.
+- **Types.** The component's props, events, methods and the read-only `element` are typed the same in Svelte 4 and 5 (checked with `svelte-check` in both), and the component is not typed `any`. Unknown props and wrong values are reported.
+
+### SvelteKit
+
+`docsterm/svelte` needs no `browser` guard and no `ssr = false`. A prerendered page and a server-rendered page both send the empty host `div`, and the terminal mounts after hydration:
+
+```svelte
+<script>
+  import '@xterm/xterm/css/xterm.css'
+  import { onMount } from 'svelte'
+  import { DocsTerminal } from 'docsterm/svelte'
+
+  let backend = $state.raw()
+
+  onMount(async () => {
+    const { createShellBackend } = await import('docsterm/shell')
+    backend = createShellBackend({ cwd: '/project', files: { project: { 'README.md': '# orbit\n' } } })
+  })
+</script>
+
+<DocsTerminal {backend} theme="auto" style="height: 320px" />
+```
+
+- Every `docsterm` entry imports in Node, so a plain top-level `import { createShellBackend } from 'docsterm/shell'` also works on the server. Creating the backend in `onMount`, or behind a dynamic `import()` there, keeps the session out of the server: nothing is built per request, and a heavy backend (Python, WASI) is only fetched in the reader's browser. The component takes `backend` as `undefined` until it arrives.
+- Add `export const prerender = true` to a `+page.js` for a static page and leave it out for a server-rendered one; the component behaves the same.
+- The default configuration of `sv create` sets `runes: true` for your own files and leaves `node_modules` alone, which is what the component needs.
+
+For pages written with mdsvex, import the component in the `<script>` block at the top of the `.svx` file and write it as HTML between blank lines in the Markdown. It is an ordinary Svelte component there, with the same props.
 
 ## Solid
 

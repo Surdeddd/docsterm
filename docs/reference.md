@@ -633,7 +633,77 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Svelte
 
-`docsterm/svelte` exports the `docsTerminal` action and a `DocsTerminal.svelte` component around it.
+```sh
+npm install docsterm @xterm/xterm
+```
+
+```svelte
+<script lang="ts">
+  import '@xterm/xterm/css/xterm.css'
+  import { DocsTerminal } from 'docsterm/svelte'
+  import { createShellBackend } from 'docsterm/shell'
+
+  const backend = createShellBackend({ cwd: '/project' })
+  let terminal = $state<DocsTerminal>()
+</script>
+
+<button type="button" onclick={() => void terminal?.run('ls -la')}>list files</button>
+<DocsTerminal bind:this={terminal} {backend} theme="auto" aria-label="Project shell" style="height: 320px" />
+```
+
+`docsterm/svelte` works with Svelte 4 and 5 (`svelte` peer `^4.0.0 || ^5.0.0`) and exports two things: the `DocsTerminal` component, shipped as source under the `svelte` export condition, and the `docsTerminal` action it is built on, plain JavaScript that imports anywhere. For the recipes (Svelte 4, the action, SvelteKit, mdsvex) see [the embedding guide](./embedding.md#svelte).
+
+**Component props.** The [widget options](#widget-options) except `onEvent`, the three notification callbacks and the host attributes:
+
+| Prop | Type | Applied |
+| --- | --- | --- |
+| `backend` | `Backend`, may be `undefined` | at mount; another object remounts; `undefined` disposes and waits |
+| `ai` | `AIProvider` | live |
+| `locale` | `'en' \| 'ru'` | live |
+| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | live, compared by value |
+| `fontFamily`, `fontSize` | `string`, `number` | live |
+| `pageContext` | `Partial<PageContext>` | live, compared by value |
+| `welcome` | `string` | at mount |
+| `ariaLabel` | `string` | live; the attribute `aria-label` sets it unless `ariaLabel` is given |
+| `screenReaderMode` | `boolean` | live |
+| `onReady`, `onError`, `onEvent` | see the notifications | newest function is called |
+| `id`, `title`, `role`, `class`, `style`, `aria-*`, `data-*` | as on a `div` | on the host `div` |
+
+**Notifications.** Each one reaches the callback prop and is dispatched as an event, once per occurrence:
+
+| Notification | Callback prop | Event | Payload |
+| --- | --- | --- | --- |
+| ready | `onReady(terminal)` | `ready` | the `DocsTerminal`, once the first prompt is shown; the event has it in `event.detail` |
+| error | `onError(error)` | `error` | the reason a mount failed (`event.detail`); without `onError` it is logged with `console.error` |
+| event | `onEvent(event)` | `event` | each `DocsTerminalEvent` (`event.detail`) |
+
+The callback props are the main way in Svelte 5; the events (`on:ready`, `on:error`, `on:event`) are the main way in Svelte 4 and work in 5 too.
+
+**Instance**, reached with `bind:this`; its type is `DocsTerminal`, the same name as the component:
+
+| Member | Type |
+| --- | --- |
+| `run(text)` | `(text: string) => Promise<RunReport>` |
+| `insert(text)` | `(text: string) => void` |
+| `focus()` | `() => void` |
+| `clear()` | `() => void` |
+| `element` | `HTMLElement \| null`, read-only: the host `div`, `null` after destroy |
+
+Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; once the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. With Svelte 5's `mount()` call `flushSync()` before the first call.
+
+**Action.** `use:docsTerminal={params}` with `params` of type `DocsTerminalActionParams`: the props above except the host attributes, with `onEvent` as a callback, plus
+
+| Param | Type | Meaning |
+| --- | --- | --- |
+| `handle` | `(handle: DocsTerminalHandle \| null) => void` | receives the handle (`run`, `insert`, `focus`, `clear`, `element`) when the action starts and, if you pass another callback, when it changes; receives `null` when the node goes away |
+
+An action cannot return a value to the template, which is why the handle comes through a callback. The node the action is used on is the host; its `class`, `style` and the rest stay yours. Svelte calls `update` with the new params when an option changes, a `$state` object changed in place included. As an attachment in Svelte 5.32 and later: `{@attach fromAction(docsTerminal, () => params)}`, with `fromAction` from `svelte/attachments`; an attachment does not see an object changed in place, so pass `$state.snapshot(theme)` or assign a new object.
+
+- **Exports.** `DocsTerminal` (component and instance type), `docsTerminal`, and the types `DocsTerminalProps`, `DocsTerminalEvents`, `DocsTerminalExports`, `DocsTerminalInstance`, `DocsTerminalConstructorOptions`, `DocsTerminalActionParams`, `DocsTerminalActionReturn` and `DocsTerminalHandle`. The component's types do not import from `svelte`, so they read the same under Svelte 4 and 5 and an unknown prop or a wrong value is reported by `svelte-check` in both.
+- **Backends in `$state`.** Svelte 5 wraps a plain object held in `$state` in a proxy, and a backend is one. The terminal then receives the proxy (not `===` the object you made), Svelte reads it deeply to track it, and assigning the same object again makes a new proxy that remounts the terminal. Use `$state.raw` for a backend you replace, a plain `const` for one you do not.
+- **Server rendering.** The component renders only the empty host `div` with its attributes; an action never runs on the server; the module touches no DOM when imported. In a bundler without the `svelte` condition the `docsterm/svelte` import resolves to the action alone.
+- **Compiling.** `DocsTerminal.svelte` is written in the syntax Svelte 4 and 5 both compile (no TypeScript, no runes), so no preprocessor is needed. Under Svelte 5 it runs in legacy mode; if your config forces `runes: true`, exclude `node_modules`.
+- **Older versions.** Checked against Svelte 4.0.0, 4.1.2, 4.2.20, 5.0.0, 5.20.0, 5.59.2 and 5.60.0. The action and the component also run on Svelte 3.59.2, but Svelte 3 is not supported.
 
 ## Solid
 

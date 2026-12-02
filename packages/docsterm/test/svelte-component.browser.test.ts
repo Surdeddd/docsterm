@@ -429,6 +429,8 @@ describe('DocsTerminal svelte component instance', () => {
     instance.focus()
     instance.clear()
     expect(widget().calls).toEqual([['dispose', undefined]])
+    await settle()
+    expect(instance.element).toBeNull()
   })
 
   it('has the methods of the handle with the arities of the handle', () => {
