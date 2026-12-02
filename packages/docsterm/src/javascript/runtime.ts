@@ -74,6 +74,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const ObjectKeys = Object.keys
   const ObjectDefineProperty = Object.defineProperty
   const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor
+  const ObjectSetPrototypeOf = Object.setPrototypeOf
   const ObjectToString = Object.prototype.toString
   const NativeReferenceError = ReferenceError
   const NativeTypeError = TypeError
@@ -103,13 +104,15 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
 
   const listOf = (args: ArrayLike<unknown>): unknown[] => ReflectApply(ArraySlice, args, []) as unknown[]
 
+  const bare = <T extends object>(object: T): T => ObjectSetPrototypeOf(object, null) as T
+
   const defer = (callback: () => void): void => {
     ReflectApply(PromiseThen, resolved, [callback])
   }
 
   const post = (message: WorkerMessage): void => {
     try {
-      ObjectDefineProperty(message, 'token', { value: token, writable: true, enumerable: true, configurable: true })
+      ObjectDefineProperty(message, 'token', bare({ value: token, writable: true, enumerable: true, configurable: true }))
       ReflectApply(send, scope, [message])
     } catch {
       return
@@ -398,27 +401,29 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     post({ type: 'ready', evalBlocked })
   }
 
-  const constant = (value: unknown): PropertyDescriptor => ({
-    get: () => value,
-    set: () => {
-      throw new NativeTypeError('Assignment to constant variable.')
-    },
-    configurable: true,
-    enumerable: false,
-  })
+  const constant = (value: unknown): PropertyDescriptor =>
+    bare({
+      get: () => value,
+      set: () => {
+        throw new NativeTypeError('Assignment to constant variable.')
+      },
+      configurable: true,
+      enumerable: false,
+    })
 
   const define = (name: string, locked: boolean, value: unknown): void => {
-    ObjectDefineProperty(scope, name, locked ? constant(value) : { value, writable: true, configurable: true, enumerable: false })
+    ObjectDefineProperty(scope, name, locked ? constant(value) : bare({ value, writable: true, configurable: true, enumerable: false }))
   }
 
-  const uninitialized = (name: string, locked: boolean): PropertyDescriptor => ({
-    get: () => {
-      throw new NativeReferenceError("Cannot access '" + name + "' before initialization")
-    },
-    set: (value: unknown) => define(name, locked, value),
-    configurable: true,
-    enumerable: false,
-  })
+  const uninitialized = (name: string, locked: boolean): PropertyDescriptor =>
+    bare({
+      get: () => {
+        throw new NativeReferenceError("Cannot access '" + name + "' before initialization")
+      },
+      set: (value: unknown) => define(name, locked, value),
+      configurable: true,
+      enumerable: false,
+    })
 
   interface Redeclared {
     name: string
@@ -431,11 +436,12 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     if (!ArrayIsArray(names)) return
     for (let index = 0; index < names.length; index += 1) {
       const name = names[index] as string
-      const previous = ObjectGetOwnPropertyDescriptor(scope, name)
-      if (previous === undefined) {
+      const found = ObjectGetOwnPropertyDescriptor(scope, name)
+      if (found === undefined) {
         ObjectDefineProperty(scope, name, uninitialized(name, locked))
         continue
       }
+      const previous = bare(found)
       const getter = previous.get
       const record: Redeclared = {
         name,
@@ -444,15 +450,19 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         done: false,
       }
       redeclared[redeclared.length] = record
-      ObjectDefineProperty(scope, name, {
-        get: record.read,
-        set: (value: unknown) => {
-          record.done = true
-          define(name, locked, value)
-        },
-        configurable: true,
-        enumerable: false,
-      })
+      ObjectDefineProperty(
+        scope,
+        name,
+        bare({
+          get: record.read,
+          set: (value: unknown) => {
+            record.done = true
+            define(name, locked, value)
+          },
+          configurable: true,
+          enumerable: false,
+        }),
+      )
     }
   }
 

@@ -35,7 +35,7 @@ const BROWSER_WORKER_GLOBALS = `(() => {
     assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, fields)
   const defineProperty = Object.defineProperty
   const NativeEvent = Event
-  const trusted = { value: true }
+  const trusted = { __proto__: null, value: true }
   parentPort.on('message', (data) => dispatch('message', defineProperty(assign(new NativeEvent('message'), { data }), 'isTrusted', trusted)))
   process.on('uncaughtException', (error) => {
     if (!dispatch('error', cancellable({ error, message: 'Uncaught ' + String(error) }))) {
@@ -1478,6 +1478,30 @@ describe('page integration', () => {
     expect(await backend.run('2 + 2')).toEqual({ output: '4', exitCode: 0 })
     expect(host).toEqual([])
     expect(workers).toHaveLength(1)
+  })
+
+  it.each(['Object.prototype.get = function () {}', 'Object.prototype.set = 1'])(
+    'keeps answering after %s, and keeps the variables [N-1]',
+    async (pollute) => {
+      const { backend, workers } = await start({ timeoutMs: 1500 })
+      expect(await backend.run(`var kept = 1; ${pollute}; 'polluted'`)).toEqual({ output: "'polluted'", exitCode: 0 })
+      const { writes, context } = session()
+      expect(await backend.run("console.log('log'); let fresh = 2; const locked = 3; [kept, fresh, locked]", context)).toEqual({
+        output: '[ 1, 2, 3 ]',
+        exitCode: 0,
+      })
+      expect(writes).toEqual(['log\n'])
+      expect(await backend.run("let fresh = 4; boom(); let other = 5")).toEqual({ output: 'Uncaught ReferenceError: boom is not defined', exitCode: 1 })
+      expect(await backend.run('[fresh, typeof kept]')).toEqual({ output: "[ 4, 'number' ]", exitCode: 0 })
+      expect(workers).toHaveLength(1)
+    },
+  )
+
+  it('the token cannot be read through an inherited get either [N-1, R-3]', async () => {
+    const { backend } = await start()
+    const leak =
+      "var leaked = 'none'; Object.defineProperty(Object.prototype, 'get', { get() { if (typeof this.value === 'string') leaked = this.value }, configurable: true }); console.log('x'); delete Object.prototype.get; leaked"
+    expect(await backend.run(leak)).toEqual({ output: "x\n'none'", exitCode: 0 })
   })
 
   it('REPL code can neither read the token nor drive the runtime with synthetic message events [R-3]', async () => {
