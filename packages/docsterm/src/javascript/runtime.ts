@@ -48,7 +48,7 @@ type Callable = (...args: unknown[]) => unknown
 
 export interface WorkerScope {
   postMessage(message: WorkerMessage): void
-  addEventListener(type: string, listener: (event: WorkerEventLike) => void): void
+  addEventListener(type: string, listener: (event: WorkerEventLike) => void, capture?: boolean): void
   eval(code: string): unknown
   console: Record<string, unknown>
   URL: typeof URL
@@ -583,7 +583,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const next = (): Promise<void> => execute(message)
       queue = ReflectApply(PromiseThen, queue, [next, next]) as Promise<void>
     } else if (message.type === 'cancel' && running !== null && running.id === message.id) running.cancel()
-  })
+  }, true)
 
   scope.addEventListener('error', (event) => {
     if (event && typeof event.preventDefault === 'function') event.preventDefault()

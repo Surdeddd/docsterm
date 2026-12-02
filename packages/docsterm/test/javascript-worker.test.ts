@@ -13,9 +13,12 @@ const BROWSER_WORKER_GLOBALS = `(() => {
   const NativeString = String
   const assign = Object.assign
   const listeners = { message: [], error: [], unhandledrejection: [] }
+  const capturing = { message: [], error: [], unhandledrejection: [] }
   globalThis.self = globalThis
-  globalThis.addEventListener = (type, listener) => {
-    if (listeners[type]) listeners[type].push(listener)
+  globalThis.addEventListener = (type, listener, options) => {
+    const capture = options === true || (typeof options === 'object' && options !== null && options.capture === true)
+    const list = capture ? capturing[type] : listeners[type]
+    if (list) list.push(listener)
   }
   globalThis.postMessage = (message) => parentPort.postMessage(message)
   globalThis.close = () => process.exit(0)
@@ -23,7 +26,7 @@ const BROWSER_WORKER_GLOBALS = `(() => {
     globalThis.importedScripts = (globalThis.importedScripts || []).concat(urls.map((url) => NativeString(url)))
   }
   const dispatch = (type, event) => {
-    for (const listener of listeners[type]) {
+    for (const listener of capturing[type].concat(listeners[type])) {
       listener(event)
       if (event.cancelBubble === true) return event.defaultPrevented === true
     }
@@ -1518,6 +1521,20 @@ describe('page integration', () => {
     const leak =
       "var leaked = 'none'; Object.defineProperty(Object.prototype, 'get', { get() { if (typeof this.value === 'string') leaked = this.value }, configurable: true }); console.log('x'); delete Object.prototype.get; leaked"
     expect(await backend.run(leak)).toEqual({ output: "x\n'none'", exitCode: 0 })
+  })
+
+  it('a capture listener added later neither sees nor swallows host messages, whatever the engine runs first [R-3]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 1500 })
+    const watch = "var seen = []; addEventListener('message', (e) => seen.push('capture ' + e.data.type), { capture: true }); 'watching'"
+    expect(await backend.run(watch)).toEqual({ output: "'watching'", exitCode: 0 })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    expect(await backend.run('seen')).toEqual({ output: '[]', exitCode: 0 })
+    expect(await backend.run("addEventListener('message', (e) => e.stopImmediatePropagation(), true); 'swallowing'")).toEqual({
+      output: "'swallowing'",
+      exitCode: 0,
+    })
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(1)
   })
 
   it('a replaced MessageEvent.prototype.data getter neither sees nor rewrites host messages [R-3]', async () => {
