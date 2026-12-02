@@ -651,7 +651,7 @@ npm install docsterm @xterm/xterm
 <DocsTerminal bind:this={terminal} {backend} theme="auto" aria-label="Project shell" style="height: 320px" />
 ```
 
-`docsterm/svelte` works with Svelte 4 and 5 (`svelte` peer `^4.0.0 || ^5.0.0`) and exports two things: the `DocsTerminal` component, shipped as source under the `svelte` export condition, and the `docsTerminal` action it is built on, plain JavaScript that imports anywhere. For the recipes (Svelte 4, the action, SvelteKit, mdsvex) see [the embedding guide](./embedding.md#svelte).
+`docsterm/svelte` works with Svelte 4 and 5 (the optional `svelte` peer has no version range) and exports two things: the `DocsTerminal` component, shipped as source under the `svelte` export condition, and the `docsTerminal` action it is built on, plain JavaScript that imports anywhere. For the recipes (Svelte 4, the action, SvelteKit, mdsvex) see [the embedding guide](./embedding.md#svelte).
 
 **Component props.** The [widget options](#widget-options) except `onEvent`, the three notification callbacks and the host attributes:
 
@@ -703,7 +703,7 @@ An action cannot return a value to the template, which is why the handle comes t
 - **Backends in `$state`.** Svelte 5 wraps a plain object held in `$state` in a proxy, and a backend is one. The terminal then receives the proxy (not `===` the object you made), Svelte reads it deeply to track it, and assigning the same object again makes a new proxy that remounts the terminal. Use `$state.raw` for a backend you replace, a plain `const` for one you do not.
 - **Server rendering.** The component renders only the empty host `div` with its attributes; an action never runs on the server; the module touches no DOM when imported. In Node and in a bundler without the `svelte` export condition `docsterm/svelte` resolves to a module that exports the action and a `DocsTerminal` that fails with one sentence when it is used (it needs a toolchain that resolves the `svelte` condition: `@sveltejs/vite-plugin-svelte`, SvelteKit), so the import itself never fails.
 - **Compiling.** `DocsTerminal.svelte` is written in the syntax Svelte 4 and 5 both compile (no TypeScript, no runes), so no preprocessor is needed. Under Svelte 5 it runs in legacy mode; if your config forces `runes: true`, exclude `node_modules`.
-- **Older versions.** Checked against Svelte 4.0.0, 4.1.2, 4.2.20, 5.0.0, 5.20.0, 5.59.2 and 5.60.0. The action and the component also run on Svelte 3.59.2, but Svelte 3 is not supported.
+- **Supported versions.** Svelte 4.0.0 and later, and Svelte 5.0.0 and later. Run from the packed package on 2026-12-03: 4.0.0, 4.1.2, 4.2.20, 5.0.0, 5.20.0 and 5.60.0; run by this repository's tests: 4.2.20 and 5.59.2. The optional `svelte` peer has no version range, so no Svelte version keeps docsterm from installing. The action and the component also ran on Svelte 3.59.2, but Svelte 3 is not supported.
 
 ## Solid
 

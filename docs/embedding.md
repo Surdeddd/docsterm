@@ -184,6 +184,8 @@ Project initialized.`}</code></pre>
 
 `docsterm/svelte` works with Svelte 4 and 5. It exports the `DocsTerminal` component and the `docsTerminal` action the component is built on.
 
+Supported: Svelte 4.0.0 and later, and Svelte 5.0.0 and later. On 2026-12-03 the packed package mounted, updated, notified and unmounted on 4.0.0, 4.1.2, 4.2.20, 5.0.0, 5.20.0 and 5.60.0, and this repository's tests run on 4.2.20 and 5.59.2. The `svelte` peer dependency is optional and has no version range, so a site on any other Svelte can still install docsterm, for instance to use only the [`<docs-terminal>` element](#the-docs-terminal-element). Svelte 3.59.2 also passed the same run, but Svelte 3 is not supported.
+
 ```sh
 npm install docsterm @xterm/xterm
 ```
