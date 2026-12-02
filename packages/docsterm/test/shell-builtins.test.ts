@@ -1620,6 +1620,19 @@ describe('standard stream paths as operands [SB-6]', () => {
   })
 })
 
+describe('stdin as an operand [SB-17]', () => {
+  it('stdin is consumed once across repeated - operands', async () => {
+    expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
+    expect(await sb.sh('cat - /dev/stdin', { stdin: NUMS })).toEqual(ok(NUMS))
+    expect(await sb.sh('wc -l - -', { stdin: NUMS })).toEqual(ok('      4 -\n      0 -\n      4 total\n'))
+    expect(await sb.sh('grep -c 1 - -', { stdin: NUMS })).toEqual(ok('(standard input):2\n(standard input):0\n'))
+    expect(await sb.sh('head -n 1 - -', { stdin: NUMS })).toEqual(
+      ok('==> standard input <==\n10\n\n==> standard input <==\n'),
+    )
+    expect(await sb.sh('sort - -', { stdin: NUMS })).toEqual(ok('10\n10\n2\n9\n'))
+  })
+})
+
 describe('env runs a command [SB-7]', () => {
   it('env A=1 cmd runs cmd with the extra variable and leaves the shell environment unchanged', async () => {
     const shell = createShellBackend({

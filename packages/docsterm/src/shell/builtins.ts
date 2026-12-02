@@ -102,12 +102,20 @@ const isDirOperand = (ctx: CommandContext, operand: string): boolean => {
 
 type Input = { text: string } | { error: string }
 
+const drained = new WeakSet<CommandContext>()
+
+const takeStdin = (ctx: CommandContext): string => {
+  if (drained.has(ctx)) return ''
+  drained.add(ctx)
+  return ctx.stdin
+}
+
 export const readOperand = (ctx: CommandContext, operand: string): Input => {
-  if (operand === '-') return { text: ctx.stdin }
+  if (operand === '-') return { text: takeStdin(ctx) }
   const located = locate(ctx, operand)
   if ('error' in located) return located
   const { path } = located
-  if (standardStream(path) === 0) return { text: ctx.stdin }
+  if (standardStream(path) === 0) return { text: takeStdin(ctx) }
   if (ctx.fs.isDir(path)) return { error: EISDIR }
   if (operand.endsWith('/') && ctx.fs.isFile(path)) return { error: ENOTDIR }
   const text = ctx.fs.read(path)
@@ -1590,7 +1598,7 @@ const grepTargets = (
     return recursive ? collect(ctx.cwd, '') : [{ name: '(standard input)', input: { text: ctx.stdin } }]
   }
   return operands.flatMap((operand) => {
-    if (operand === '-') return [{ name: '(standard input)', input: { text: ctx.stdin } }]
+    if (operand === '-') return [{ name: '(standard input)', input: readOperand(ctx, operand) }]
     const located = locate(ctx, operand)
     if ('error' in located) return [{ name: operand, input: located }]
     const { path } = located
