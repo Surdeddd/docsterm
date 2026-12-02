@@ -13,6 +13,7 @@ export interface RunMessage {
   declarations: string
   lets?: string[]
   consts?: string[]
+  async?: boolean
   columns: number
   outputLimit?: number | null
 }
@@ -398,27 +399,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     }
   }
 
-  const settle = (value: unknown, succeed: (value: unknown) => void, fail: (error: unknown) => void): void => {
-    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
-      succeed(value)
-      return
-    }
-    if (subscribe(value, succeed, fail)) return
-    let then: unknown
-    try {
-      then = (value as { then?: unknown }).then
-    } catch {
-      then = undefined
-    }
-    if (typeof then !== 'function') {
-      succeed(value)
-      return
-    }
-    const adopted = new NativePromise<unknown>((resolve, reject) => {
-      ReflectApply(then as Callable, value, [resolve, reject])
-    })
-    ReflectApply(PromiseThen, adopted, [succeed, fail])
-  }
+  const isObject = (value: unknown): value is object => value !== null && (typeof value === 'object' || typeof value === 'function')
 
   const execute = (message: RunMessage): Promise<void> =>
     new NativePromise<void>((done) => {
@@ -439,7 +420,16 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const succeed = (value: unknown): void =>
         reply(value === undefined ? { type: 'result', id } : { type: 'result', id, value: show(value) })
       const fail = (error: unknown): void => reply({ type: 'result', id, error: describeThrown(error) })
-      running = { id, cancel: () => reply({ type: 'result', id, cancelled: true }) }
+      let awaitingValue = false
+      const settle = (value: unknown): void => {
+        awaitingValue = true
+        if (!isObject(value) || !subscribe(value, succeed, fail)) succeed(value)
+      }
+      const unbox = (box: unknown): void => settle(isObject(box) ? (box as { value?: unknown }).value : undefined)
+      running = {
+        id,
+        cancel: () => reply(awaitingValue ? { type: 'result', id, value: 'Promise { <pending> }' } : { type: 'result', id, cancelled: true }),
+      }
       try {
         current = id
         sent = 0
@@ -448,7 +438,8 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
         bind(message.lets, false)
         bind(message.consts, true)
-        settle(ReflectApply(evaluate, scope, [message.code]), succeed, fail)
+        const completion = ReflectApply(evaluate, scope, [message.code])
+        if (message.async !== true || !subscribe(completion, unbox, fail)) settle(completion)
       } catch (error) {
         fail(error)
       }

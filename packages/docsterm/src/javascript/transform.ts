@@ -126,8 +126,8 @@ function returnLastExpression(program: Program, source: string, edits: Edit[]): 
   const last = program.body[lastIndex]
   if (!last || last.type !== 'ExpressionStatement') return
   const close = source[last.end - 1] === ';' ? last.end - 1 : last.end
-  edits.push({ start: last.start, end: last.start, text: 'return (' })
-  edits.push({ start: close, end: close, text: ')' })
+  edits.push({ start: last.start, end: last.start, text: 'return { value: (' })
+  edits.push({ start: close, end: close, text: ') }' })
 }
 
 function lexicalNames(statements: readonly AnyNode[]): string[] {

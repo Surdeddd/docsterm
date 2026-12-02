@@ -8,7 +8,9 @@ async function repl() {
     const result = await transformSource(source)
     if (!result.ok) throw new Error(result.error)
     if (result.declarations !== '') evaluate(result.declarations)
-    return await evaluate(result.code)
+    if (!result.async) return await evaluate(result.code)
+    const box = (await evaluate(result.code)) as { value: unknown } | undefined
+    return await box?.value
   }
 }
 
@@ -116,13 +118,13 @@ describe('transformSource', () => {
   it('wraps code with top-level await and returns its last expression statement', async () => {
     expect(await transformSource('const v = await p; v')).toEqual({
       ok: true,
-      code: '(async () => {\nvar {} = [ (v = await p)]; return (v)\n})()',
+      code: '(async () => {\nvar {} = [ (v = await p)]; return { value: (v) }\n})()',
       declarations: 'var v;', lets: [], consts: ['v'],
       async: true,
     })
     expect(await transformSource('#!/usr/bin/env node\nawait 1')).toEqual({
       ok: true,
-      code: '(async () => {\n///usr/bin/env node\nreturn (await 1)\n})()',
+      code: '(async () => {\n///usr/bin/env node\nreturn { value: (await 1) }\n})()',
       declarations: '', lets: [], consts: [],
       async: true,
     })

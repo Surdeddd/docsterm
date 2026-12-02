@@ -127,7 +127,7 @@ const backend = createJavaScriptBackend({
 })
 ```
 
-- The value of the last expression prints with Node-like formatting (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, quoted strings); a returned promise is awaited.
+- The value of the last expression prints with Node-like formatting (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, quoted strings). A returned `Promise` is awaited; when the command is stopped before it settles (Ctrl+C or `timeoutMs`), `Promise { <pending> }` prints and the variables stay. Other thenables print as objects, so showing a query builder never runs it.
 - `const`, `let`, `class` and `function` declarations persist between commands, also with top-level `await`; running `const x = …` twice is allowed, as in DevTools. Assigning to a `const` throws `TypeError: Assignment to constant variable.`, and reading a `let`, `const` or `class` before its declaration in the same command throws `ReferenceError`. These bindings live on the worker's global object as non-enumerable properties, so `'x' in globalThis` is `true` and `let JSON = …` replaces the global `JSON`.
 - `console.log`, `info`, `warn`, `error`, `debug`, `table`, `dir`, `assert`, `count`, `countReset`, `time`, `timeEnd`, `group`, `groupEnd`, `trace` and the `%s %d %i %f %o %O %c` specifiers print to the terminal as they happen.
 - Incomplete code continues with the `'... '` prompt (parsed with acorn, which loads when the backend starts).
@@ -146,7 +146,7 @@ const backend = createJavaScriptBackend({
 | `banner` | none | Printed once the worker is ready |
 | `createWorker` | a `blob:` worker running `WORKER_SOURCE` | Your own worker |
 
-A custom `createWorker` must speak the 0.9 protocol: the host posts `{ type: 'init', globals, baseURL }` and then `{ type: 'run', id, code, declarations, lets, consts, columns, outputLimit }` and, on Ctrl+C or the time limit, `{ type: 'cancel', id }`; the worker answers `{ type: 'ready', evalBlocked }`, `{ type: 'log', id, text }` and `{ type: 'result', id, value?, error?, cancelled? }`, and a worker that does not answer a cancel within 0.3 s is terminated (types `HostMessage` and `WorkerMessage`). The simplest custom worker runs the exported `WORKER_SOURCE`, for example served as a file from your origin instead of a `blob:` URL; a worker loaded from a URL follows the CSP of its own HTTP response. The worker type is the shared, DOM-free `WorkerLike`, so a real `Worker` fits without a cast.
+A custom `createWorker` must speak the 0.9 protocol: the host posts `{ type: 'init', globals, baseURL }` and then `{ type: 'run', id, code, declarations, lets, consts, async, columns, outputLimit }` and, on Ctrl+C or the time limit, `{ type: 'cancel', id }`; the worker answers `{ type: 'ready', evalBlocked }`, `{ type: 'log', id, text }` and `{ type: 'result', id, value?, error?, cancelled? }`, and a worker that does not answer a cancel within 0.3 s is terminated (types `HostMessage` and `WorkerMessage`). The simplest custom worker runs the exported `WORKER_SOURCE`, for example served as a file from your origin instead of a `blob:` URL; a worker loaded from a URL follows the CSP of its own HTTP response. The worker type is the shared, DOM-free `WorkerLike`, so a real `Worker` fits without a cast.
 
 ### `docsterm/pyodide`
 

@@ -544,7 +544,7 @@ describe('evaluation', () => {
       ['throw gone', 'Uncaught <Revoked Proxy>', 1],
       ['[gone, { inner: gone }]', '[ <Revoked Proxy>, { inner: <Revoked Proxy> } ]', 0],
       ['await Promise.reject(gone)', 'Uncaught <Revoked Proxy>', 1],
-      ['await null; gone', "TypeError: Cannot perform 'get' on a proxy that has been revoked", 1],
+      ['await null; gone', '<Revoked Proxy>', 0],
       ['hostile', '[object Unknown]', 0],
       ['throw hostile', 'Uncaught [object Unknown]', 1],
       ['await Promise.reject(hostile)', 'Uncaught [object Unknown]', 1],
@@ -961,6 +961,28 @@ describe('cancellation and timeouts', () => {
     expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
     expect(workers).toHaveLength(2)
     expect(host).toEqual([])
+  })
+
+  it('a pending promise value prints Promise { <pending> } and keeps variables; a thenable value is not invoked [JS-4]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 300 })
+    await backend.run('var kept = 1')
+    fakeTimers()
+    for (const source of ['new Promise(() => {})', 'await null; new Promise(() => {})']) {
+      const pending = backend.run(source)
+      await dispatched()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(await pending, source).toEqual({ output: 'Promise { <pending> }', exitCode: 0 })
+    }
+    vi.useRealTimers()
+    expect(await backend.run('typeof kept')).toEqual({ output: "'number'", exitCode: 0 })
+    const thenable = { output: '{ then: [Function: then] }', exitCode: 0 }
+    expect(await backend.run('const lazy = { then() {} }; lazy')).toEqual(thenable)
+    expect(await backend.run("let calls = 0; const query = { then(resolve) { calls++; resolve('rows') } }; query")).toEqual(thenable)
+    expect(await backend.run('await null; query')).toEqual(thenable)
+    expect(await backend.run('calls')).toEqual({ output: '0', exitCode: 0 })
+    expect(await backend.run('await query')).toEqual({ output: "'rows'", exitCode: 0 })
+    expect(await backend.run('[Promise.resolve(8), await null]')).toEqual({ output: '[ Promise {}, null ]', exitCode: 0 })
+    expect(workers).toHaveLength(1)
   })
 
   it('abandons an await that never settles on Ctrl+C [js-3]', async () => {

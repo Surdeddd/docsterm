@@ -64,6 +64,7 @@ interface PendingRun {
   declarations: string
   lets: string[]
   consts: string[]
+  async: boolean
   context?: RunContext
   logs: string[]
   budget: Budget
@@ -412,6 +413,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       declarations: run.declarations,
       lets: run.lets,
       consts: run.consts,
+      async: run.async,
       columns: run.context?.columns ?? 80,
       outputLimit,
     }
@@ -502,6 +504,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
           declarations: transformed.declarations,
           lets: transformed.lets,
           consts: transformed.consts,
+          async: transformed.async,
           context,
           logs: [],
           budget: { used: 0, full: false },

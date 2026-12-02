@@ -127,7 +127,7 @@ const backend = createJavaScriptBackend({
 })
 ```
 
-- Значение последнего выражения печатается в стиле Node (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, строки в кавычках); возвращённый промис дожидается результата.
+- Значение последнего выражения печатается в стиле Node (`Map(1) { 'a' => 1 }`, `[ 1, 2 ]`, строки в кавычках). Возвращённый `Promise` дожидается результата; если команду остановили раньше (Ctrl+C или `timeoutMs`), печатается `Promise { <pending> }`, а переменные остаются. Прочие thenable печатаются как объекты, поэтому показ построителя запроса его не запускает.
 - Объявления `const`, `let`, `class` и `function` живут между командами, в том числе вместе с `await` верхнего уровня; повторный `const x = …` разрешён, как в DevTools. Присваивание `const` бросает `TypeError: Assignment to constant variable.`, а чтение `let`, `const` или `class` до объявления в той же команде бросает `ReferenceError`. Такие привязки живут неперечисляемыми свойствами глобального объекта воркера, поэтому `'x' in globalThis` даёт `true`, а `let JSON = …` заменяет глобальный `JSON`.
 - `console.log`, `info`, `warn`, `error`, `debug`, `table`, `dir`, `assert`, `count`, `countReset`, `time`, `timeEnd`, `group`, `groupEnd`, `trace` и спецификаторы `%s %d %i %f %o %O %c` печатают в терминал по ходу работы.
 - Незаконченный код продолжается с приглашением `'... '` (разбор через acorn, он загружается при старте бэкенда).
@@ -146,7 +146,7 @@ const backend = createJavaScriptBackend({
 | `banner` | нет | Печатается, когда воркер готов |
 | `createWorker` | воркер по `blob:`-адресу с `WORKER_SOURCE` | Ваш собственный воркер |
 
-Свой `createWorker` должен говорить на протоколе 0.9: хост отправляет `{ type: 'init', globals, baseURL }`, затем `{ type: 'run', id, code, declarations, lets, consts, columns, outputLimit }` и, по Ctrl+C или по истечении времени, `{ type: 'cancel', id }`; воркер отвечает `{ type: 'ready', evalBlocked }`, `{ type: 'log', id, text }` и `{ type: 'result', id, value?, error?, cancelled? }`, а воркер, не ответивший на отмену за 0,3 с, завершается (типы `HostMessage` и `WorkerMessage`). Проще всего запустить в своём воркере экспортированный `WORKER_SOURCE`, например отдав его файлом со своего домена вместо `blob:`-адреса; воркер, загруженный по URL, подчиняется CSP из собственного HTTP-ответа. Тип воркера — общий `WorkerLike` без зависимости от DOM, поэтому настоящий `Worker` подходит без приведения типов.
+Свой `createWorker` должен говорить на протоколе 0.9: хост отправляет `{ type: 'init', globals, baseURL }`, затем `{ type: 'run', id, code, declarations, lets, consts, async, columns, outputLimit }` и, по Ctrl+C или по истечении времени, `{ type: 'cancel', id }`; воркер отвечает `{ type: 'ready', evalBlocked }`, `{ type: 'log', id, text }` и `{ type: 'result', id, value?, error?, cancelled? }`, а воркер, не ответивший на отмену за 0,3 с, завершается (типы `HostMessage` и `WorkerMessage`). Проще всего запустить в своём воркере экспортированный `WORKER_SOURCE`, например отдав его файлом со своего домена вместо `blob:`-адреса; воркер, загруженный по URL, подчиняется CSP из собственного HTTP-ответа. Тип воркера — общий `WorkerLike` без зависимости от DOM, поэтому настоящий `Worker` подходит без приведения типов.
 
 ### `docsterm/pyodide`
 
