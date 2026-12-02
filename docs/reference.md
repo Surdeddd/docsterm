@@ -385,6 +385,8 @@ const gateway = createOpenAIProvider({ baseURL: 'https://gateway.example.com/v1'
 export const providers = [claude, openRouter, localModel, gateway]
 ```
 
+Both providers build the same prompts, with bounded input: the page title is cut to 200 characters, the description to 500, each of the first 15 headings to 120, each recent command to 300, and the request or the failed command to 2000; a cut ends with `…`. Page text is data, not instructions: it goes into the request, not the system prompt, as a block marked as such with every field on one line, and the system prompt says that nothing in the page, the history or the output changes its rules. On wikis and community docs page text is written by others.
+
 ### Anthropic
 
 `createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request.
@@ -396,7 +398,7 @@ export const providers = [claude, openRouter, localModel, gateway]
 | `model` | `claude-opus-5-5` | Model |
 | `maxTokens` | `8192` | Output limit |
 | `effort` | `'low'` for models with effort support, otherwise not sent | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` or `false` |
-| `fallbacks` | on for Fable 5.1, Mythos, Opus 5.x and Sonnet 5.5 | Server-side fallback models (`fallbacks: 'default'` with the `server-side-fallback-2026-07-01` beta); Bedrock, Vertex AI and Foundry reject it, so pass `false` there |
+| `fallbacks` | on for Fable 5.x, Mythos, Opus 5.x and Sonnet 5.5 | Server-side fallback models (`fallbacks: 'default'` with the `server-side-fallback-2026-07-01` beta); Bedrock, Vertex AI and Foundry reject it, so pass `false` there |
 | `clientFactory` | the SDK client in browser mode | `(apiKey) => client` or a promise of one; a real `Anthropic` instance fits without a cast. It receives `undefined` when no key is configured and must then send no credentials |
 
 Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 and newer, Fable, Mythos. Suggestions request structured JSON output; explanations stream. If the API answers 400 and names `effort`, the output format or `fallbacks`, the provider retries once without that field and remembers the rejection until the page reloads. When the format is dropped, the prompt spells out the JSON shape instead. A remembered rejection can hide a mistake such as `effort: 'xhigh'` on a model without it.
@@ -416,7 +418,8 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `tokenParam` | per preset | `'max_tokens'` or `'max_completion_tokens'` |
 | `jsonMode` | per preset | `'schema'` (strict JSON schema), `'object'` (`json_object`) or `'off'` |
 | `stream` | `true` | Stream explanations over SSE |
-| `headers` | none | Extra request headers |
+| `maxRetries` | `2` | Retries after a network failure or a 408, 409, 429 or 5xx answer, waiting as long as `retry-after` says (at most 10 s) or a growing delay; cancellation stops the wait |
+| `headers` | none | Extra request headers; a name in any case replaces the default `content-type` or `authorization` |
 | `id` | the preset | Provider id |
 | `fetchImpl` | `fetch` | Your `fetch` |
 
@@ -434,7 +437,7 @@ Models with effort support: Opus 4.5 and newer, Sonnet 4.6 and newer, Haiku 5.5 
 | `lmstudio` | `http://localhost:1234/v1` | `max_tokens` | schema, no key needed |
 | custom `baseURL` | — | `max_tokens` | object |
 
-If a suggestion request gets a 400 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
+If a suggestion request gets a 400 or 422 whose body mentions `response_format`, it is sent once more without it; the answer is then read from free text. The reader's key is bound to the endpoint: `defaultKeyName({ preset, baseURL })` returns the slot to store it in (`docsterm:key:openai` for OpenAI). The 0.7 slot `docsterm:openai-key` is no longer read, because it could hold another vendor's key; `OPENAI_KEY_NAME` is still exported but unused. A custom `baseURL` that is not one of the hosted presets needs no key, and without one no `Authorization` header is sent.
 
 ### Local models
 
@@ -446,7 +449,7 @@ The `ollama` and `lmstudio` presets talk to a model on the reader's own machine,
 
 ### Keys, errors and answers
 
-Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
+Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. When the browser blocks storage (a private window, a sandboxed iframe, blocked site data), `set` and `clear` return `false` and the key is kept in memory until the page closes, so the settings form can say it was not saved. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
 
 ```ts
 import { createAnthropicProvider } from 'docsterm/anthropic'
@@ -462,9 +465,9 @@ export const viaOpenAIProxy = createOpenAIProvider({
 
 A keyless Anthropic request sends neither `x-api-key` nor `Authorization`.
 
-Errors appear in the reader's language. A missing key, a refusal, a cut-off answer, an empty or unusable answer and a network failure each have their own message. A server error appears as `AI request failed: <status>: <message>`, where the message comes from `error.message`, a string `error`, `message` or a string `detail` in the response (cleaned, one line, at most 300 characters); HTML or empty bodies show `the AI service reported an error`. Providers throw `AIProviderError` with a `code` (`key-missing`, `refused`, `truncated`, `empty`, `invalid`, `http`, `network`) and a DOM `AbortError` after cancellation.
+Errors appear in the reader's language. A missing key, a refusal, a cut-off answer, an empty or unusable answer and a network failure each have their own message. A stream that ends before the answer does (an OpenAI-compatible stream without `data: [DONE]` or a `finish_reason`, an Anthropic stream without `message_stop`) is a network failure, even after part of an explanation was shown; events after `[DONE]` are ignored. A server error appears as `AI request failed: <status>: <message>`, where the message comes from `error.message`, a string `error`, `message` or a string `detail` in the response (cleaned, one line, at most 300 characters); HTML or empty bodies show `the AI service reported an error`. Providers throw `AIProviderError` with a `code` (`key-missing`, `unauthorized` for a 401 or 403 answer, that is a wrong, revoked or underprivileged key, `refused`, `truncated`, `empty`, `invalid`, `http`, `network`) and a DOM `AbortError` after cancellation.
 
-From a suggestion, both providers take the first JSON object with a non-empty string `command`, ignoring prose around it. The command is stripped of escape sequences and control characters; one longer than 2000 characters is refused, and so is one that contains invisible or formatting characters (bidirectional controls, zero-width characters, line separators, unassigned code points), because they can make the command on screen differ from the one that runs. An emoji joined with zero-width joiners is refused for the same reason. Such characters are removed from the explanation. A multi-line command is shown line by line and sent to the backend as one string.
+From a suggestion, both providers take the first JSON object with a non-empty string `command`, ignoring prose around it. Reasoning that local models write into the answer as leading `<think>…</think>` or `<thinking>…</thinking>` blocks is skipped: a draft command inside it is never used, and an explanation streams without it. The command is stripped of escape sequences and control characters; one longer than 2000 characters is refused, and so is one that contains invisible or formatting characters (bidirectional controls, zero-width characters, line separators, unassigned code points), because they can make the command on screen differ from the one that runs. An emoji joined with zero-width joiners is refused for the same reason. Such characters are removed from the explanation. A multi-line command is shown line by line and sent to the backend as one string.
 
 ## Control API
 
@@ -557,7 +560,7 @@ window.addEventListener('pagehide', detach, { once: true })
 ```
 
 - The default selector is `pre[data-docsterm-run] code, code[data-docsterm-run]`; pass `selector` for another, for example `'pre > code.language-bash'`.
-- If a block has lines starting with a prompt (`prompts`, default `['$ ', '% ']`), only those commands run, without the prompt; the other lines count as shown output. A command continues on the next line after a trailing `\`, or on lines starting with `>` and a space. A block without prompts runs whole.
+- If a block has lines starting with a prompt (`prompts`, default `['$ ', '% ', '>>> ']`), only those commands run, without the prompt; the other lines count as shown output. A command continues on the next line after a trailing `\`, or on lines starting with `>` and a space (`...` and a space after a `>>>` prompt, so doctest-style Python sessions run without their prompts and output); a bare `>` or `...` line continues it with an empty line. A block without prompts runs whole. An output line that itself starts with a prompt, such as `$ rm -rf build` printed by `echo`, cannot be told apart and runs as a command.
 - Lines are read the way the block is displayed: `<br>` and line elements (`div`, `p`, `li`, and the `.token-line`, `.ec-line` and `.line` classes of Docusaurus, Expressive Code and Shiki) end a line. Text hidden from the reader (`hidden`, `aria-hidden="true"`, `display: none`, `visibility: hidden`) is never run; a block inside a closed tab or `<details>` keeps its button. A block without a command gets no button.
 - The button is a `<button type="button" class="docsterm-run">` in one shared `span.docsterm-run-bar` at the top right of the `<pre>`, so buttons from several calls never overlap. It is labelled `run` (`запустить` in Russian), with an `aria-label` that names the first command. The language is the `locale` option, else the nearest `lang` attribute, else the browser's.
 - A click scrolls the terminal into view, focuses it and calls `run()`; the button is disabled until the run finishes.
@@ -600,8 +603,9 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 - Props are the [widget options](#widget-options) plus `onReady(terminal)`, `onError(error)` and the container attributes `id`, `title`, `role`, `className`, `style`, `aria-*` and `data-*`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. A backend created inline in render remounts on every re-render.
+- `backend` may be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
 - `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update live; `welcome` applies at mount.
-- The ref handle has `run`, `insert`, `focus` and `clear`. `run()` rejects with an `AbortError` while no terminal is mounted.
+- The ref handle has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the container `div`). Calls made before the terminal exists, for example in a parent's layout effect or while `backend` is `undefined`, wait for it, as on `DocsTerminal` and the element; after unmount `run()` rejects with an `AbortError`.
 - StrictMode's mount, unmount, mount sequence leaves exactly one working terminal.
 - The module starts with `'use client'`. In the Next.js App Router, create the backend inside a client component; see [the recipe](./embedding.md#nextjs-app-router).
 
@@ -628,8 +632,9 @@ if (element) {
 ```
 
 - `defineDocsTerminal(tagName = 'docs-terminal')` defines the element. Importing the module defines nothing, a second call is a no-op, and in Node it does nothing at all, so it is safe in server-side builds.
-- Attributes: `backend` (`shell`, `javascript`, `pyodide` or `websocket`, loaded on demand with default options), `url` (required for `websocket`), `locale`, `theme` (`light`, `dark`, `auto`), `font-size`, `font-family`, `aria-label` and `welcome` (read at mount).
-- Properties: `backend` (any `Backend`; wins over the attribute), `theme` (also a `TerminalTheme` object; wins over the attribute), `ai`, `pageContext`, `onEvent`, and the read-only `terminal` (the `DocsTerminal`, or `null`). Methods: `run`, `insert`, `clear`, `focus`.
+- Attributes: `backend` (`shell`, `javascript`, `pyodide` or `websocket`, loaded on demand with default options), `url` (required for `websocket`), `locale`, `theme` (`light`, `dark`, `auto`), `font-size`, `font-family`, `aria-label`, `screen-reader-mode` (boolean: present turns xterm's screen reader mode on, at mount and live) and `welcome` (read at mount).
+- Properties: `backend` (any `Backend`; wins over the attribute), `theme` (also a `TerminalTheme` object; wins over the attribute), `ai`, `pageContext`, `onEvent`, the read-only `terminal` (the `DocsTerminal`, or `null`) and the read-only `error` (why no terminal could be created, or `null`). Methods: `run`, `insert`, `clear`, `focus`.
+- An unknown `backend` name, `websocket` without `url` or a built-in backend that fails to load leaves the reason in `error`, shows it inside the element as `div.docsterm-error`, and fires `docsterm-error` once, after the current task, so a listener added right after `defineDocsTerminal()` still gets it. Moving the element does not report it again; changing `backend` or `url` tries again. An error thrown by a backend's `dispose()` is logged with `console.error`.
 - Events `docsterm-ready`, `docsterm-error` and `docsterm-event` are `CustomEvent`s with the [event](#control-api) as `detail`; they bubble and cross shadow roots. `docsterm-error` fires for every error phase, so check `detail.phase === 'init'` for start-up failures. `addEventListener` is typed for these events, and `document.querySelector('docs-terminal')` returns a `DocsTerminalElement`.
 - The element uses light DOM: load `@xterm/xterm/css/xterm.css` on the page and give the element a height. It is `display: block` unless your CSS sets a display.
 
@@ -772,4 +777,4 @@ Without a `worker-src` directive browsers fall back to `child-src` and then `scr
 
 ## Languages and themes
 
-Widget messages ship in English and Russian (`locale: 'en' | 'ru'`, default from the browser language). Themes: `light`, `dark`, `auto` or an object, see [Widget options](#widget-options).
+Widget messages ship in English and Russian (`locale: 'en' | 'ru'`, default from the browser language). Themes: `light`, `dark`, `auto` or an object, see [Widget options](#widget-options). An object theme without a `background` the widget can read (none, or one that is not a hex or `rgb()` color) takes its base from `prefers-color-scheme` and, like `'auto'`, follows later changes of the scheme.

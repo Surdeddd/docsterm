@@ -51,6 +51,22 @@ describe('keyStore', () => {
     expect(keyStore.get('docsterm:key')).toBeNull()
   })
 
+  it('set returns false and the key still works for this page when storage throws', () => {
+    const readable = memoryStorage()
+    vi.stubGlobal('localStorage', { getItem: readable.getItem, setItem: denied, removeItem: denied })
+    const saved = keyStore.set('docsterm:key', 'sk-1')
+    const read = keyStore.get('docsterm:key')
+    const cleared = keyStore.clear('docsterm:key')
+    expect([saved, read, cleared, keyStore.get('docsterm:key')]).toEqual([false, 'sk-1', false, null])
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    expect([keyStore.set('docsterm:key', 'sk-2'), keyStore.clear('docsterm:key'), [...storage.items]]).toEqual([
+      true,
+      true,
+      [],
+    ])
+  })
+
   it('treats a localStorage that cannot even be reached like a missing one', () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: denied })

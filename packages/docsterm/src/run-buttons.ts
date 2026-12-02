@@ -26,8 +26,9 @@ interface Bar {
 }
 
 const DEFAULT_SELECTOR = 'pre[data-docsterm-run] code, code[data-docsterm-run]'
-const DEFAULT_PROMPTS = ['$ ', '% ']
+const DEFAULT_PROMPTS = ['$ ', '% ', '>>> ']
 const CONTINUATION_PROMPT = '> '
+const CONTINUATIONS: Readonly<Record<string, string>> = { '>>> ': '... ' }
 const BUTTON_CLASS = 'docsterm-run'
 const BAR_CLASS = 'docsterm-run-bar'
 const HOST_ATTRIBUTE = 'data-docsterm-run-host'
@@ -98,14 +99,17 @@ function commandsOf(text: string, prompts: readonly string[]): string {
   const commands: string[] = []
   let inCommand = false
   let continued = false
+  let continuation = CONTINUATION_PROMPT
   for (const line of lines) {
     const prompt = promptOf(line)
     let command: string
-    if (inCommand && line.startsWith(CONTINUATION_PROMPT)) command = line.slice(CONTINUATION_PROMPT.length)
+    if (inCommand && line.startsWith(continuation)) command = line.slice(continuation.length)
+    else if (inCommand && line === continuation.trimEnd()) command = ''
     else if (continued) command = line
     else if (prompt !== undefined) {
       command = line.slice(prompt.length)
       if (command.trim() === '') continue
+      continuation = CONTINUATIONS[prompt] ?? CONTINUATION_PROMPT
     } else {
       inCommand = false
       continued = false

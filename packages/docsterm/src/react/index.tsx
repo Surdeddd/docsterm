@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import type { AriaAttributes, ForwardRefExoticComponent, HTMLAttributes, RefAttributes } from 'react'
 import { DocsTerminal as DocsTerminalWidget } from '../index.js'
-import type { DocsTerminalOptions, RunReport } from '../index.js'
+import type { Backend, DocsTerminalOptions, RunReport } from '../index.js'
 
 type DataAttributes = { [attribute: `data-${string}`]: string | number | boolean | undefined }
 
@@ -10,16 +10,26 @@ type HostAttributes = Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'title' | 'rol
 
 type LiveOptions = Parameters<DocsTerminalWidget['setOptions']>[0]
 
-export interface DocsTerminalProps extends DocsTerminalOptions, HostAttributes, AriaAttributes, DataAttributes {
+type WidgetOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
+
+export interface DocsTerminalProps
+  extends Omit<DocsTerminalOptions, 'backend'>, HostAttributes, AriaAttributes, DataAttributes {
+  backend?: Backend
   onReady?: (terminal: DocsTerminalWidget) => void
   onError?: (error: unknown) => void
 }
 
 export interface DocsTerminalHandle {
+  readonly element: HTMLElement | null
   run(text: string): Promise<RunReport>
   insert(text: string): void
   focus(): void
   clear(): void
+}
+
+interface Early {
+  apply(terminal: DocsTerminalWidget): void
+  fail(error: unknown): void
 }
 
 const HOST_ATTRIBUTES = new Set(['id', 'title', 'role', 'className', 'style'])
@@ -50,13 +60,13 @@ function splitProps(props: Omit<DocsTerminalProps, 'onReady' | 'onError'>) {
     else options[name] = value
   }
   if (options.ariaLabel === undefined && props['aria-label'] !== undefined) options.ariaLabel = props['aria-label']
-  return { host: host as HTMLAttributes<HTMLDivElement>, options: options as unknown as DocsTerminalOptions }
+  return { host: host as HTMLAttributes<HTMLDivElement>, options: options as WidgetOptions }
 }
 
 const valueKey = (value: unknown): unknown =>
   typeof value === 'object' && value !== null ? JSON.stringify(value) : value
 
-function changedOptions(next: DocsTerminalOptions, applied: DocsTerminalOptions): LiveOptions | null {
+function changedOptions(next: WidgetOptions, applied: WidgetOptions): LiveOptions | null {
   const patch: Record<string, unknown> = {}
   let changed = false
   for (const name of LIVE_OPTIONS) {
@@ -87,17 +97,40 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
     const widget = useRef<DocsTerminalWidget | null>(null)
     const applied = useRef(options)
     const latest = useRef({ options, onReady, onError })
+    const early = useRef<Early[]>([])
+    const gone = useRef(false)
+    const focusOnReady = useRef(false)
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        run: (text) => widget.current?.run(text) ?? Promise.reject(notMounted()),
-        insert: (text) => widget.current?.insert(text),
-        focus: () => widget.current?.focus(),
-        clear: () => widget.current?.clear(),
-      }),
-      [],
-    )
+    useImperativeHandle(ref, () => {
+      const later = (item: Early): void => {
+        if (gone.current) item.fail(notMounted())
+        else early.current.push(item)
+      }
+      const act = (action: (terminal: DocsTerminalWidget) => void): void => {
+        const instance = widget.current
+        if (instance) action(instance)
+        else later({ apply: action, fail: () => {} })
+      }
+      return {
+        get element() {
+          return widget.current?.element ?? container.current
+        },
+        run: (text) => {
+          const instance = widget.current
+          if (instance) return instance.run(text)
+          return new Promise<RunReport>((resolve, reject) => {
+            later({ apply: (terminal) => terminal.run(text).then(resolve, reject), fail: reject })
+          })
+        },
+        insert: (text) => act((terminal) => terminal.insert(text)),
+        focus: () => {
+          const instance = widget.current
+          if (instance) instance.focus()
+          else if (!gone.current) focusOnReady.current = true
+        },
+        clear: () => act((terminal) => terminal.clear()),
+      }
+    }, [])
 
     useEffect(() => {
       latest.current = { options, onReady, onError }
@@ -110,15 +143,31 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
     })
 
     useEffect(() => {
+      gone.current = false
+      const leave = (): void => {
+        gone.current = true
+        queueMicrotask(() => {
+          if (!gone.current) return
+          focusOnReady.current = false
+          for (const item of early.current.splice(0)) item.fail(notMounted())
+        })
+      }
       const element = container.current
-      if (!element) return
-      const instance = new DocsTerminalWidget(latest.current.options)
+      const { backend } = latest.current.options
+      if (!element || !backend) return leave
+      const instance = new DocsTerminalWidget({ ...latest.current.options, backend })
       let active = true
       widget.current = instance
       applied.current = latest.current.options
+      for (const item of early.current.splice(0)) item.apply(instance)
       instance.mount(element).then(
         () => {
-          if (active) notify(latest.current.onReady, instance)
+          if (!active) return
+          if (focusOnReady.current) {
+            focusOnReady.current = false
+            instance.focus()
+          }
+          notify(latest.current.onReady, instance)
         },
         (error: unknown) => {
           if (!active) return
@@ -130,7 +179,12 @@ export const DocsTerminal: ForwardRefExoticComponent<DocsTerminalProps & RefAttr
       return () => {
         active = false
         widget.current = null
-        instance.dispose()
+        try {
+          instance.dispose()
+        } catch (error) {
+          console.error(error)
+        }
+        leave()
       }
     }, [options.backend])
 

@@ -90,9 +90,10 @@ export function resolveTheme(pref: ThemePreference, dark: boolean = prefersDarkS
 
 export function watchTheme(pref: ThemePreference, apply: (theme: ITheme) => void): () => void {
   apply(resolveTheme(pref))
-  if (pref !== 'auto' || typeof matchMedia !== 'function') return () => {}
+  const followsScheme = pref === 'auto' || (typeof pref === 'object' && isLight(pref.background) === null)
+  if (!followsScheme || typeof matchMedia !== 'function') return () => {}
   const query = matchMedia(DARK_QUERY)
-  const listener = () => apply(resolveTheme('auto', query.matches))
+  const listener = () => apply(resolveTheme(pref, query.matches))
   query.addEventListener('change', listener)
   return () => query.removeEventListener('change', listener)
 }

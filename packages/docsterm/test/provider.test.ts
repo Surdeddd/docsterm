@@ -10,7 +10,7 @@ import {
   type AnthropicRequest,
 } from '../src/anthropic/index.js'
 import { AIProviderError, isAbortError } from '../src/errors.js'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../src/prompts.js'
+import { buildExplainSystem, buildSuggestSystem, renderExplainMessage, renderSuggestMessage } from '../src/prompts.js'
 import type { ExplainInput, PageContext, SuggestInput } from '../src/types.js'
 
 const context: PageContext = {
@@ -139,16 +139,16 @@ const rejection = async (promise: Promise<unknown>): Promise<AIProviderError> =>
 const suggestParams = (fields: Record<string, unknown>) => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: expect.stringContaining('Orbit docs'),
-  messages: [{ role: 'user', content: expect.stringContaining('deploy the app') }],
+  system: expect.stringContaining('a scripted demo shell'),
+  messages: [{ role: 'user', content: expect.stringMatching(/Title: Orbit docs[\s\S]*deploy the app/) }],
   ...fields,
 })
 
 const explainParams = (fields: Record<string, unknown>) => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: expect.stringContaining('Orbit docs'),
-  messages: [{ role: 'user', content: expect.stringContaining('orbit destroy') }],
+  system: expect.stringContaining('a scripted demo shell'),
+  messages: [{ role: 'user', content: expect.stringMatching(/Title: Orbit docs[\s\S]*orbit destroy/) }],
   ...fields,
 })
 
@@ -208,21 +208,21 @@ const sdkProvider = (...replies: Array<() => Response>) => {
 
 const JSON_INSTRUCTION = 'Reply with a JSON object shaped {"command": string, "explanation": string} and nothing else.'
 
-const SUGGEST_SYSTEM = buildSuggestSystem(context, 'mock')
+const SUGGEST_SYSTEM = buildSuggestSystem('mock')
 
 const exactSuggest = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
   system: SUGGEST_SYSTEM,
-  messages: [{ role: 'user', content: renderSuggestUser(suggestInput) }],
+  messages: [{ role: 'user', content: renderSuggestMessage(suggestInput) }],
   ...fields,
 })
 
 const exactExplain = (fields: Partial<AnthropicRequest>): AnthropicRequest => ({
   model: 'claude-opus-5-5',
   max_tokens: 8192,
-  system: buildExplainSystem(context, 'mock'),
-  messages: [{ role: 'user', content: renderExplainUser(explainInput) }],
+  system: buildExplainSystem('mock'),
+  messages: [{ role: 'user', content: renderExplainMessage(explainInput) }],
   ...fields,
 })
 
@@ -364,8 +364,8 @@ describe('createAnthropicProvider', () => {
     await ai.suggestCommand(suggest)
     await ai.explainError(explain)
     expect(calls.map((recorded) => [recorded.params.system, recorded.params.messages])).toEqual([
-      [buildSuggestSystem(context, 'mock'), [{ role: 'user', content: renderSuggestUser(suggest) }]],
-      [buildExplainSystem(context, 'mock'), [{ role: 'user', content: renderExplainUser(explain) }]],
+      [buildSuggestSystem('mock'), [{ role: 'user', content: renderSuggestMessage(suggest) }]],
+      [buildExplainSystem('mock'), [{ role: 'user', content: renderExplainMessage(explain) }]],
     ])
   })
 
@@ -458,14 +458,34 @@ describe('createAnthropicProvider', () => {
   })
 
   it('maps SDK http errors to AIProviderError http with the status and the API message', async () => {
-    const unauthorized = APIError.generate(
-      401,
-      { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } },
+    const limited = APIError.generate(
+      429,
+      { type: 'error', error: { type: 'rate_limit_error', message: 'Number of requests has exceeded your rate limit' } },
       undefined,
       new Headers(),
     )
-    const error = await rejection(provider({ error: unauthorized }).ai.suggestCommand(suggestInput))
-    expect([error.code, error.status, error.message]).toEqual(['http', 401, '401: invalid x-api-key'])
+    const error = await rejection(provider({ error: limited }).ai.suggestCommand(suggestInput))
+    expect([error.code, error.status, error.message]).toEqual([
+      'http',
+      429,
+      '429: Number of requests has exceeded your rate limit',
+    ])
+  })
+
+  it('maps 401 and 403 to unauthorized', async () => {
+    const seen: Array<[string, number | undefined, string]> = []
+    for (const [status, type, message] of [
+      [401, 'authentication_error', 'invalid x-api-key'],
+      [403, 'permission_error', 'Your API key does not have permission to use the specified resource.'],
+    ] as const) {
+      const failure = APIError.generate(status, { type: 'error', error: { type, message } }, undefined, new Headers())
+      const error = await rejection(provider({ error: failure }).ai.explainError(explainInput))
+      seen.push([error.code, error.status, error.message])
+    }
+    expect(seen).toEqual([
+      ['unauthorized', 401, '401: invalid x-api-key'],
+      ['unauthorized', 403, '403: Your API key does not have permission to use the specified resource.'],
+    ])
   })
 
   it('maps SDK connection errors to network errors', async () => {
@@ -481,6 +501,47 @@ describe('createAnthropicProvider', () => {
     const error = await rejection(ai.explainError(explainInput, (chunk) => chunks.push(chunk)))
     expect(chunks).toEqual(['The flag '])
     expect([error.code, error.status, error.message]).toEqual(['http', undefined, 'Overloaded'])
+  })
+
+  it('maps a cut-off SDK stream, an empty stream, an HTML 200 and a failed SDK import to localized codes', async () => {
+    const eventStream = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+    const cut = sdkProvider(eventStream(sse(...STREAM_START)))
+    const chunks: string[] = []
+    const cutError = await rejection(cut.ai.explainError(explainInput, (chunk) => chunks.push(chunk)))
+    const empty = sdkProvider(eventStream(''))
+    const emptyError = await rejection(empty.ai.explainError(explainInput, () => undefined))
+    const portal = sdkProvider(() => new Response('<html><body>Sign in to the Wi-Fi</body></html>', { status: 200 }))
+    const portalError = await rejection(portal.ai.suggestCommand(suggestInput))
+    const missing = new TypeError('Failed to fetch dynamically imported module')
+    const brokenImport = createAnthropicProvider({ apiKey: 'sk-test', clientFactory: () => Promise.reject(missing) })
+    const importError = await rejection(brokenImport.suggestCommand(suggestInput))
+    expect(chunks).toEqual(['The flag '])
+    expect([cutError, emptyError, portalError, importError].map((error) => error.code)).toEqual([
+      'network',
+      'network',
+      'invalid',
+      'network',
+    ])
+  })
+
+  it('rejects with refused or truncated after part of a streamed explanation was shown', async () => {
+    const seen: Array<[string[], string]> = []
+    for (const stop of ['refusal', 'max_tokens']) {
+      const body = sse(
+        ...STREAM_START,
+        ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+        ['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 3 } }],
+        ['message_stop', { type: 'message_stop' }],
+      )
+      const { ai } = sdkProvider(() => new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+      const chunks: string[] = []
+      const error = await rejection(ai.explainError(explainInput, (chunk) => chunks.push(chunk)))
+      seen.push([chunks, error.code])
+    }
+    expect(seen).toEqual([
+      [['The flag '], 'refused'],
+      [['The flag '], 'truncated'],
+    ])
   })
 
   it('uses the localized service error when the API sends no error message', async () => {
@@ -539,12 +600,14 @@ describe('createAnthropicProvider', () => {
       ['claude-opus-4-8', true, false],
       ['claude-sonnet-4-6', true, false],
       ['claude-sonnet-5', true, false],
-      ['claude-fable-5', true, false],
+      ['claude-fable-5', true, true],
       ['claude-sonnet-5-5', true, true],
       ['claude-opus-5', true, true],
       ['claude-opus-5-5', true, true],
       ['claude-fable-5-1', true, true],
+      ['claude-fable-5-2', true, true],
       ['claude-mythos-5-1', true, true],
+      ['claude-mythos-5-2', true, true],
       ['us.anthropic.claude-opus-4-5-20251101-v1:0', true, false],
     ]
     const seen: Array<[string, boolean, boolean]> = []

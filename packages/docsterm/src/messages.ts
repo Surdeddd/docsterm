@@ -24,6 +24,7 @@ export interface Messages {
   helpTextNoAi: string
   keysHelp: string
   keyMissing: string
+  aiKeyRejected: string
   interrupted: string
   backendLoading: string
   notReady: string
@@ -128,6 +129,7 @@ const en: Messages = {
   keysHelp:
     'keys: Tab completes, Up/Down walk history, Ctrl+C cancels, Ctrl+L clears the screen, Shift+Tab or Esc then Tab leaves the terminal.',
   keyMissing: 'no API key configured. Open AI settings to add one.',
+  aiKeyRejected: 'the AI service rejected the API key. Open AI settings to check it.',
   interrupted: '^C',
   backendLoading: 'loading environment...',
   notReady: 'environment is not ready yet',
@@ -238,6 +240,7 @@ const ru: Messages = {
   keysHelp:
     'клавиши: Tab дополняет, вверх/вниз листают историю, Ctrl+C отменяет, Ctrl+L очищает экран, Shift+Tab или Esc, а затем Tab выводят из терминала.',
   keyMissing: 'API-ключ не задан. Добавь его в настройках AI.',
+  aiKeyRejected: 'сервис AI не принял API-ключ. Проверь его в настройках AI.',
   interrupted: '^C',
   backendLoading: 'загружаю окружение...',
   notReady: 'окружение ещё не готово',

@@ -262,6 +262,27 @@ describe('attachRunButtons', () => {
     ])
   })
 
+  it('runs doctest-style >>> blocks without prompts and output', () => {
+    root.innerHTML = [
+      '<pre data-docsterm-run><code>&gt;&gt;&gt; import math\n&gt;&gt;&gt; math.sqrt(2)\n1.4142135623730951</code></pre>',
+      '<pre data-docsterm-run><code>&gt;&gt;&gt; for i in range(2):\n...     print(i)\n...\n0\n1\n&gt;&gt;&gt; i</code></pre>',
+      '<pre data-docsterm-run><code>$ npm install\n... added 3 packages\n$ npm test</code></pre>',
+    ].join('')
+    const { terminal, calls } = fakeTerminal()
+    attachRunButtons(root, terminal)
+    for (const button of buttons()) button.click()
+    expect(calls.filter((call) => call.startsWith('run:'))).toEqual([
+      'run:import math\nmath.sqrt(2)',
+      'run:for i in range(2):\n    print(i)\n\ni',
+      'run:npm install\nnpm test',
+    ])
+    expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual([
+      'run in the terminal: import math',
+      'run in the terminal: for i in range(2):',
+      'run in the terminal: npm install',
+    ])
+  })
+
   it('takes only the prompts given in the options', () => {
     root.innerHTML = '<pre class="matlab"><code>% compute the sum\nx = 1 + 2</code></pre>'
     const { terminal, calls } = fakeTerminal()

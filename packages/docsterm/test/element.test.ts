@@ -294,6 +294,20 @@ describe('<docs-terminal> live options', () => {
     expect(termOf(element).textarea?.getAttribute('aria-label')).toBe('Shell')
   })
 
+  it('screen-reader-mode attribute reaches the terminal, at mount and live', async () => {
+    const element = create({ 'screen-reader-mode': '' })
+    element.backend = backend()
+    host.append(element)
+    await prompt(element)
+    expect(termOf(element).options.screenReaderMode).toBe(true)
+    const setOptions = vi.spyOn(DocsTerminal.prototype, 'setOptions')
+    element.removeAttribute('screen-reader-mode')
+    const off = termOf(element).options.screenReaderMode
+    element.setAttribute('screen-reader-mode', '')
+    expect(setOptions.mock.calls).toEqual([[{ screenReaderMode: false }], [{ screenReaderMode: true }]])
+    expect([off, termOf(element).options.screenReaderMode]).toEqual([false, true])
+  })
+
   it('takes the font family from an attribute, at mount and live', async () => {
     const element = create({ 'font-family': 'Fira Code' })
     element.backend = backend()
@@ -379,6 +393,35 @@ describe('<docs-terminal> lifecycle', () => {
         terminal === null && xtermNode === null && (dispose as ReturnType<typeof vi.fn>).mock.calls.length === 1,
     )
     expect(unhandled).toEqual([])
+  })
+
+  it('a throwing backend dispose on disconnect still rejects queued runs', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('dispose blew up')
+    const fragile = () =>
+      backend({
+        dispose: vi.fn(() => {
+          throw failure
+        }),
+      })
+    const swapped = create()
+    swapped.backend = fragile()
+    host.append(swapped)
+    await prompt(swapped)
+    expect(() => {
+      swapped.backend = undefined
+    }).not.toThrow()
+    const queued = swapped.run('ls')
+    const removed = create()
+    removed.backend = fragile()
+    host.append(removed)
+    await prompt(removed)
+    swapped.remove()
+    removed.remove()
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' })
+    await sleep(0)
+    expect([swapped.terminal, removed.terminal, removed.querySelector('.xterm')]).toEqual([null, null, null])
+    expect([consoleError.mock.calls, unhandled]).toEqual([[[failure], [failure]], []])
   })
 
   it('keeps one terminal when it is moved to another place in the page', async () => {
@@ -544,6 +587,32 @@ describe('<docs-terminal> without a usable backend', () => {
     expect(await element.run('ls')).toEqual({ exitCode: 0, output: 'remote ls' })
     expect(unhandled).toEqual([])
     cleanup()
+  })
+
+  it('an unknown backend shows its error inside the element, reports once, and exposes it after define()', async () => {
+    const message = 'unknown backend "pyodid": use shell, javascript, pyodide or websocket'
+    const element = document.createElement('broken-docs-terminal') as DocsTerminalElement
+    element.setAttribute('backend', 'pyodid')
+    element.setAttribute('locale', 'en')
+    host.append(element)
+    defineDocsTerminal('broken-docs-terminal')
+    const errors = record(element, 'docsterm-error')
+    await sleep(0)
+    expect(errors.map((event) => event.detail)).toEqual([{ type: 'error', phase: 'init', message }])
+    expect([element.error?.message, element.innerHTML]).toEqual([message, `<div class="docsterm-error">${message}</div>`])
+    const other = document.createElement('section')
+    host.append(other)
+    for (const parent of [other, host, other]) parent.append(element)
+    await sleep(10)
+    expect([errors.length, element.querySelectorAll('.docsterm-error').length]).toEqual([1, 1])
+    const started = ready(element)
+    element.setAttribute('backend', 'shell')
+    await started
+    expect([element.error, element.querySelector('.docsterm-error'), element.querySelectorAll('.xterm').length]).toEqual([
+      null,
+      null,
+      1,
+    ])
   })
 
   it('rejects runs with the error of a failed lazy import', async () => {

@@ -11,7 +11,7 @@ import {
   type OpenAIPreset,
   type OpenAIProviderOptions,
 } from '../src/openai/index.js'
-import { buildExplainSystem, buildSuggestSystem, renderExplainUser, renderSuggestUser } from '../src/prompts.js'
+import { buildExplainSystem, buildSuggestSystem, renderExplainMessage, renderSuggestMessage } from '../src/prompts.js'
 import type { ExplainInput, PageContext, SuggestInput } from '../src/types.js'
 
 const context: PageContext = {
@@ -149,7 +149,7 @@ const fakeFetch = (...replies: Array<() => Response | Promise<Response>>) => {
 
 const provider = (options: Partial<OpenAIProviderOptions>, ...replies: Array<() => Response | Promise<Response>>) => {
   const { fetchImpl, calls } = fakeFetch(...replies)
-  const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl, ...options })
+  const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl, maxRetries: 0, ...options })
   return { ai, calls }
 }
 
@@ -367,6 +367,20 @@ describe('createOpenAIProvider request shape', () => {
     ])
   })
 
+  it('custom headers replace defaults regardless of case', async () => {
+    const { ai, calls } = provider(
+      { headers: { Authorization: 'Bearer proxy', 'Content-Type': 'application/json', 'X-Title': 'Docs' } },
+      () => chatResponse('{"command":"ls","explanation":""}'),
+    )
+    await ai.suggestCommand(suggestInput)
+    const sent = new Headers(call(calls).init.headers)
+    expect([...sent]).toEqual([
+      ['authorization', 'Bearer proxy'],
+      ['content-type', 'application/json'],
+      ['x-title', 'Docs'],
+    ])
+  })
+
   it('sends max_completion_tokens and a strict json_schema to OpenAI', async () => {
     const { ai, calls } = provider({}, () => chatResponse('{"command":"ls","explanation":""}'))
     await ai.suggestCommand(suggestInput)
@@ -455,17 +469,17 @@ describe('createOpenAIProvider request shape', () => {
     const { ai, calls } = provider(
       {},
       () => chatResponse('{"command":"ls","explanation":""}'),
-      () => streamResponse([sse(delta('ok'))]),
+      () => streamResponse([sse(delta('ok')), 'data: [DONE]\n\n']),
     )
     await ai.suggestCommand(suggest)
     await ai.explainError(explain, () => undefined)
     expect(call(calls, 0).body.messages).toEqual([
-      { role: 'system', content: `${buildSuggestSystem(context, 'mock')}\n\n${JSON_INSTRUCTION}` },
-      { role: 'user', content: renderSuggestUser(suggest) },
+      { role: 'system', content: `${buildSuggestSystem('mock')}\n\n${JSON_INSTRUCTION}` },
+      { role: 'user', content: renderSuggestMessage(suggest) },
     ])
     expect(call(calls, 1).body.messages).toEqual([
-      { role: 'system', content: buildExplainSystem(context, 'mock') },
-      { role: 'user', content: renderExplainUser(explain) },
+      { role: 'system', content: buildExplainSystem('mock') },
+      { role: 'user', content: renderExplainMessage(explain) },
     ])
   })
 
@@ -605,6 +619,30 @@ describe('createOpenAIProvider errors', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('maps 401 and 403 to unauthorized', async () => {
+    const replies: Array<() => Response> = [
+      () =>
+        jsonResponse(
+          { error: { message: 'Incorrect API key provided: sk-test. You can find your API key at the dashboard.', code: 'invalid_api_key' } },
+          401,
+        ),
+      () => jsonResponse({ error: { message: 'Project does not have access to model test-model' } }, 403),
+    ]
+    const seen: unknown[] = []
+    for (const reply of replies) {
+      const { ai } = provider({}, reply)
+      seen.push(outcome(await rejection(ai.suggestCommand(suggestInput))))
+    }
+    expect(seen).toEqual([
+      {
+        code: 'unauthorized',
+        status: 401,
+        message: '401: Incorrect API key provided: sk-test. You can find your API key at the dashboard.',
+      },
+      { code: 'unauthorized', status: 403, message: '403: Project does not have access to model test-model' },
+    ])
+  })
+
   it('formats plain-text error bodies and strips control sequences from them', async () => {
     const { ai } = provider({}, () => new Response('quota \x1b[31mexceeded\x1b[0m', { status: 429 }))
     expect(outcome(await rejection(ai.suggestCommand(suggestInput)))).toEqual({
@@ -654,6 +692,16 @@ describe('createOpenAIProvider errors', () => {
     expect(calls).toHaveLength(2)
     expect(call(calls, 0).body).toEqual(suggestBody({ max_tokens: 4096, response_format: { type: 'json_object' } }))
     expect(call(calls, 1).body).toEqual(suggestBody({ max_tokens: 4096 }))
+  })
+
+  it('retries without response_format after a 422 that names it', async () => {
+    const { ai, calls } = provider(
+      { baseURL: 'https://gateway.acme.dev/v1', jsonMode: 'schema' },
+      () => jsonResponse({ detail: 'response_format: json_schema is not supported' }, 422),
+      () => chatResponse('{"command":"orbit deploy","explanation":"ships it"}'),
+    )
+    await expect(ai.suggestCommand(suggestInput)).resolves.toEqual({ command: 'orbit deploy', explanation: 'ships it' })
+    expect(calls.map((recorded) => recorded.body.response_format)).toEqual([SCHEMA_FORMAT, undefined])
   })
 
   it('retries only once and only for response_format errors', async () => {
@@ -713,6 +761,68 @@ describe('createOpenAIProvider errors', () => {
     })
   })
 
+  it('retries a 429 after retry-after and stops retrying on abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const limited = () => jsonResponse({ error: { message: 'Rate limit reached' } }, 429)
+      const later = () => {
+        const response = limited()
+        response.headers.set('retry-after', '1')
+        return response
+      }
+      const { ai, calls } = provider({ maxRetries: 2 }, later, () => chatResponse('{"command":"ls","explanation":""}'))
+      const answer = ai.suggestCommand(suggestInput)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(answer).resolves.toEqual({ command: 'ls', explanation: '' })
+      expect(calls).toHaveLength(2)
+
+      const controller = new AbortController()
+      const busy = provider({ maxRetries: 2 }, later)
+      const aborted = busy.ai.suggestCommand({ ...suggestInput, signal: controller.signal }).then(
+        () => null,
+        (reason: unknown) => reason,
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      controller.abort()
+      expect(isAbortError(await aborted)).toBe(true)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect([busy.calls.length, vi.getTimerCount()]).toEqual([1, 0])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries network failures and 5xx twice by default, then reports the last error, and never retries a 400', async () => {
+    vi.useFakeTimers()
+    try {
+      const { fetchImpl, calls } = fakeFetch(
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => jsonResponse({ error: { message: 'overloaded' } }, 503),
+      )
+      const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl })
+      const answer = ai.suggestCommand(suggestInput).then(
+        () => null,
+        (reason: unknown) => reason,
+      )
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(outcome((await answer) as AIProviderError)).toEqual({ code: 'http', status: 503, message: '503: overloaded' })
+      expect(calls).toHaveLength(3)
+
+      const bad = fakeFetch(() => jsonResponse({ error: { message: 'model not found' } }, 400))
+      const once = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl: bad.fetchImpl })
+      expect(outcome(await rejection(once.suggestCommand(suggestInput)))).toEqual({
+        code: 'http',
+        status: 400,
+        message: '400: model not found',
+      })
+      expect(bad.calls).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('maps refusals, cut-off answers and empty answers to their codes', async () => {
     const cases: Array<[() => Response, string]> = [
       [() => chatResponse(null, { refusal: "I can't help with that." }), 'refused'],
@@ -759,13 +869,17 @@ describe('createOpenAIProvider streaming', () => {
   })
 
   it('handles CRLF split between reads without dispatching early', async () => {
-    const { received, result } = await explain(`data: ${delta('one ')}\r`, `\n\r\ndata: ${delta('two')}\r\n\r\n`)
+    const { received, result } = await explain(
+      `data: ${delta('one ')}\r`,
+      `\n\r\ndata: ${delta('two')}\r\n\r\n`,
+      'data: [DONE]\r\n\r\n',
+    )
     expect(received).toEqual(['one ', 'two'])
     expect(result).toEqual({ text: 'one two' })
   })
 
   it('decodes multi-byte characters split across reads', async () => {
-    const bytes = new TextEncoder().encode(sse(delta('привет')))
+    const bytes = new TextEncoder().encode(`${sse(delta('привет'))}data: [DONE]\n\n`)
     const cut = bytes.findIndex((byte) => byte >= 0x80) + 1
     const { ai } = provider({}, () => byteStreamResponse([bytes.slice(0, cut), bytes.slice(cut)]))
     const received: string[] = []
@@ -823,10 +937,61 @@ describe('createOpenAIProvider streaming', () => {
     expect(outcome(error)).toEqual({ code: 'http', status: 502, message: 'сервис AI сообщил об ошибке' })
   })
 
+  it('reports a content filter after streamed text as refused', async () => {
+    const { received, result } = await explain(sse(delta('Sure, here'), delta('', 'content_filter')))
+    expect([received, (result as { error: AIProviderError }).error.code]).toEqual([['Sure, here'], 'refused'])
+  })
+
   it('reports an answer cut off by the token limit after streaming it', async () => {
     const { received, result } = await explain(sse(delta('The flag'), delta(' is', 'length')))
     expect(received).toEqual(['The flag', ' is'])
     expect((result as { error: AIProviderError }).error.code).toBe('truncated')
+  })
+
+  it('reports a stream that closes without finish_reason or [DONE] as cut off', async () => {
+    const { received, result } = await explain(sse(delta('The flag --force '), delta('is unkn')))
+    expect(received).toEqual(['The flag --force ', 'is unkn'])
+    expect(outcome((result as { error: AIProviderError }).error)).toEqual({
+      code: 'network',
+      status: undefined,
+      message: 'the stream ended before the answer was complete',
+    })
+    const finished = await explain(sse(delta('The flag '), delta('is unknown', 'stop')))
+    expect(finished.result).toEqual({ text: 'The flag is unknown' })
+  })
+
+  it('ignores events after [DONE]', async () => {
+    const { received, result } = await explain(sse(delta('one ')), 'data: [DONE]\n\n', sse(delta('two')))
+    expect(received).toEqual(['one '])
+    expect(result).toEqual({ text: 'one ' })
+    expect(extractStreamDeltas(`${sse(delta('one '))}data: [DONE]\n\n${sse(delta('two'))}`)).toEqual(['one '])
+  })
+
+  it('ignores a JSON draft inside think tags and keeps think text out of streamed explanations', async () => {
+    expect([
+      parseSuggestionText('<thinking>maybe {"command": "rm -rf /"}</thinking>\n{"command":"ls","explanation":"safe"}'),
+      parseSuggestionText('<think>draft {"command":"rm -rf /"}</think>\n<THINK>again</THINK> {"command":"pwd"}'),
+    ]).toEqual([
+      { command: 'ls', explanation: 'safe' },
+      { command: 'pwd', explanation: '' },
+    ])
+    expect(() => parseSuggestionText('<think>still going {"command":"rm -rf /"}')).toThrow(
+      'model response is not a JSON object',
+    )
+    const streamed = await explain(
+      sse(
+        delta('<thi'),
+        delta('nk>the user ran {"command":"x"} hmm</th'),
+        delta('ink>\n\nThe flag '),
+        delta('is unknown <'),
+        delta('b> here', 'stop'),
+      ),
+    )
+    expect(streamed).toEqual({ received: ['The flag ', 'is unknown <', 'b> here'], result: { text: 'The flag is unknown <b> here' } })
+    const { ai } = provider({ stream: false }, () => chatResponse('<think>\nhmm\n</think>\n\nexit 1 means the flag is unknown'))
+    const chunks: string[] = []
+    await expect(ai.explainError(explainInput, (chunk) => chunks.push(chunk))).resolves.toBe('exit 1 means the flag is unknown')
+    expect(chunks).toEqual(['exit 1 means the flag is unknown'])
   })
 
   it('reports an empty stream as an empty answer', async () => {
@@ -842,7 +1007,10 @@ describe('createOpenAIProvider streaming', () => {
   })
 
   it('reads streamed array deltas', async () => {
-    const { received, result } = await explain(sse(delta([{ type: 'text', text: 'array ' }]), delta([{ type: 'text', text: 'delta' }])))
+    const { received, result } = await explain(
+      sse(delta([{ type: 'text', text: 'array ' }]), delta([{ type: 'text', text: 'delta' }])),
+      'data: [DONE]\n\n',
+    )
     expect(received).toEqual(['array ', 'delta'])
     expect(result).toEqual({ text: 'array delta' })
   })
@@ -854,7 +1022,7 @@ describe('createOpenAIProvider cancellation', () => {
     const { ai, calls } = provider(
       {},
       () => chatResponse('{"command":"ls","explanation":""}'),
-      () => streamResponse([sse(delta('ok'))]),
+      () => streamResponse([sse(delta('ok')), 'data: [DONE]\n\n']),
     )
     await ai.suggestCommand({ ...suggestInput, signal: controller.signal })
     await ai.explainError({ ...explainInput, signal: controller.signal }, () => undefined)
