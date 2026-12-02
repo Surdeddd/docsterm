@@ -2077,6 +2077,48 @@ describe('review round 1', () => {
     expect(await sb.sh("printf '%f|%f\\n' 0x1p 0x")).toEqual(failed(partial('0x1p') + partial('0x'), 1, '1.000000|0.000000\n'))
   })
 
+  describe('time on large non-ASCII input [R-13]', () => {
+    const CYRILLIC = 'Съешь же ещё этих мягких французских булок, да выпей чаю.'
+    const ASCII = 'The quick brown fox jumps over the lazy dog, then twice more.'
+    const input = (line: string, count: number): string =>
+      Array.from({ length: count }, (_, index) => `${index % 7 === 0 ? line.toUpperCase() : line}\n`).join('')
+    const fastest = async (line: string, stdin: string): Promise<number> => {
+      let best = Infinity
+      for (let round = 0; round < 3; round += 1) {
+        const start = performance.now()
+        await sb.sh(line, { stdin })
+        best = Math.min(best, performance.now() - start)
+      }
+      return best
+    }
+
+    it(
+      'keeps uniq -i within a few times plain uniq',
+      async () => {
+        for (const line of [ASCII, CYRILLIC]) {
+          const stdin = input(line, 40_000)
+          const plain = await fastest('uniq', stdin)
+          expect(await fastest('uniq -i', stdin)).toBeLessThan(plain * 8 + 50)
+        }
+      },
+      HEAVY_TIMEOUT,
+    )
+
+    it(
+      'keeps cat -A near cat -E on ASCII and bounded on Cyrillic',
+      async () => {
+        const ascii = input(ASCII, 80_000)
+        expect(await fastest('cat -A', ascii)).toBeLessThan((await fastest('cat -E', ascii)) * 4 + 50)
+        const cyrillic = input(CYRILLIC, 80_000)
+        const marked = await fastest('cat -E', cyrillic)
+        const shown = await fastest('cat -A', cyrillic)
+        expect(shown).toBeLessThan(marked * 40 + 100)
+        expect(shown).toBeLessThan(1500)
+      },
+      HEAVY_TIMEOUT,
+    )
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

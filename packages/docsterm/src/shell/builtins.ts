@@ -642,8 +642,29 @@ const byteNotation = (byte: number): string => {
   return byte >= 0x80 ? `M-${shown}` : shown
 }
 
-const caretNotation = (text: string): string =>
-  text.replace(/[\x00-\x08\x0b-\x1f\x7f]|[^\x00-\x7f]+/g, (chars) => [...encoder.encode(chars)].map(byteNotation).join(''))
+const unitNotations: Array<string | undefined> = []
+
+const charNotation = (char: string): string => [...encoder.encode(char)].map(byteNotation).join('')
+
+const caretNotation = (text: string): string => {
+  if (!/[^\t\n\x20-\x7e]/.test(text)) return text
+  let out = ''
+  let start = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index)
+    if ((unit >= 0x20 && unit < 0x7f) || unit === 0x09 || unit === 0x0a) continue
+    if (start < index) out += text.slice(start, index)
+    const pair = unit >= 0xd800 && unit < 0xdc00 && index + 1 < text.length
+    if (pair) {
+      out += charNotation(text.slice(index, index + 2))
+      index += 1
+    } else {
+      out += unitNotations[unit] ??= charNotation(String.fromCharCode(unit))
+    }
+    start = index + 1
+  }
+  return start === 0 ? text : out + text.slice(start)
+}
 
 const catTransform = (given: ReadonlySet<string>): ((text: string) => string) | null => {
   if (!['A', 'b', 'E', 'e', 'n', 's', 'T', 't', 'v'].some((flag) => given.has(flag))) return null
@@ -2203,12 +2224,7 @@ const UNIQ_SPEC: OptionSpec = {
 }
 
 const simpleFold = (line: string): string =>
-  [...line]
-    .map((char) => {
-      const lower = char.toLowerCase()
-      return [...lower].length === 1 ? lower : char
-    })
-    .join('')
+  line.includes('İ') ? line.split('İ').map((part) => part.toLowerCase()).join('İ') : line.toLowerCase()
 
 const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
@@ -2226,12 +2242,14 @@ const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
     )
     return io.result()
   }
-  const key = (line: string): string => (has('i') ? simpleFold(line) : line)
   const groups: Array<{ line: string; count: number }> = []
+  let lastKey: string | undefined
   for (const line of lines(input.text)) {
+    const key = has('i') ? simpleFold(line) : line
     const last = groups[groups.length - 1]
-    if (last && key(last.line) === key(line)) last.count += 1
+    if (last && lastKey === key) last.count += 1
     else groups.push({ line, count: 1 })
+    lastKey = key
   }
   const text = groups
     .filter((group) => (!has('d') || group.count > 1) && (!has('u') || group.count === 1))
