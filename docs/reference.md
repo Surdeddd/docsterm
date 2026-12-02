@@ -160,6 +160,7 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 
 - The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one.
 - Blocks continue with the `'... '` prompt and end with an empty line; top-level `await` works.
+- A pasted block, a Run button's code and a `run()` argument are dedented and cut into top-level statements (`split`), so a class with blank lines between its methods runs whole; `pip` lines stay commands of their own.
 - Imports of packages that ship with Pyodide (numpy, pandas…) load automatically.
 - `pip install <package>` (also `%pip` and `!pip`; `-q`, `--pre`, `--no-deps` and `-U` are accepted) installs pure-Python wheels from PyPI and Pyodide packages through micropip.
 - `input()` prints its prompt and raises `EOFError: reading input is not supported in this terminal`.

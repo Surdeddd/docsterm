@@ -44,6 +44,7 @@ export function formatPythonError(raw: string): string {
 }
 
 const MAX_RESPAWNS = 3
+const NO_RUNTIME = 'the Python runtime is not running'
 
 const bootFailure = (error: unknown, messages: Messages, proven: boolean): Error => {
   if (error instanceof WorkerBlockedError && !proven) {
@@ -175,6 +176,16 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
     }
   }
 
+  const divide = async (text: string, born: number): Promise<string[]> => {
+    for (;;) {
+      const current = await settled()
+      if (!current || born !== generation) throw new Error(NO_RUNTIME)
+      const pieces = await current.split(text)
+      if (pieces !== null) return pieces
+      if (current === session) throw new Error(NO_RUNTIME)
+    }
+  }
+
   return {
     id: 'pyodide',
     prompt: options.prompt ?? '>>> ',
@@ -205,6 +216,10 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
 
     isComplete(source: string): Promise<boolean> {
       return judge(source, generation)
+    },
+
+    split(text: string): Promise<string[]> {
+      return divide(text, generation)
     },
 
     describe: () => describeRuntime(runtime, localeOf()),

@@ -7,12 +7,14 @@ import builtins
 import codeop
 import contextvars
 import functools
+import json
 import linecache
 import math
 import os
 import shlex
 import signal
 import sys
+import textwrap
 import time
 import traceback
 import warnings
@@ -103,6 +105,60 @@ def is_complete(source):
             return _compiler(source, '<python-input>', 'single') is not None
     except BaseException:
         return True
+
+
+def _spans(source):
+    with warnings.catch_warnings(action='ignore'):
+        tree = compile(source, '<python-input>', 'exec', ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    return [
+        (min([node.lineno, *(item.lineno for item in getattr(node, 'decorator_list', ()))]) - 1, node.end_lineno - 1)
+        for node in tree.body
+    ]
+
+
+def _units(lines):
+    try:
+        return _spans('\n'.join(lines))
+    except SyntaxError:
+        pass
+    units = []
+    first = 0
+    for index, line in enumerate([*lines, None]):
+        if line is not None and (line[:1].isspace() or _pip_words(line) is None):
+            continue
+        units += [(first + start, first + end) for start, end in _spans('\n'.join(lines[first:index]))]
+        if line is not None:
+            units.append((index, index))
+        first = index + 1
+    return units
+
+
+def _trimmed(lines):
+    filled = [index for index, line in enumerate(lines) if line.strip()]
+    return '\n'.join(lines[filled[0]:filled[-1] + 1]) if filled else None
+
+
+def split(text):
+    lines = textwrap.dedent(text).split('\n')
+    try:
+        units = _units(lines)
+    except Exception:
+        return json.dumps([text])
+    ends = []
+    for start, end in units:
+        if ends and start <= ends[-1]:
+            ends[-1] = max(ends[-1], end)
+        else:
+            ends.append(end)
+    ends[-1:] = [len(lines) - 1]
+    pieces = []
+    first = 0
+    for end in ends:
+        piece = _trimmed(lines[first:end + 1])
+        if piece is not None:
+            pieces.append(piece)
+        first = end + 1
+    return json.dumps(pieces)
 
 
 def _input(prompt=''):
@@ -380,7 +436,12 @@ const startDriver = () => {
   scope.set('load_imports', loadImports)
   scope.set('load_package', loadPackage)
   pyodide.runPython(DRIVER, { globals: scope, filename: DRIVER_FILENAME })
-  driver = { start: scope.get('start'), cancel: scope.get('cancel'), isComplete: scope.get('is_complete') }
+  driver = {
+    start: scope.get('start'),
+    cancel: scope.get('cancel'),
+    isComplete: scope.get('is_complete'),
+    split: scope.get('split'),
+  }
   const python = scope.get('PYTHON_VERSION')
   scope.destroy()
   return python
@@ -449,6 +510,16 @@ const check = (request) => {
   post({ type: 'checked', id: request.id, complete })
 }
 
+const divide = (request) => {
+  let pieces = [request.text]
+  try {
+    pieces = JSON.parse(driver.split(request.text))
+  } catch {
+    pieces = [request.text]
+  }
+  post({ type: 'pieces', id: request.id, pieces })
+}
+
 self.onmessage = (event) => {
   const message = event.data
   if (message.type === 'boot') {
@@ -460,6 +531,8 @@ self.onmessage = (event) => {
     interrupt(message.id)
   } else if (message.type === 'check') {
     check(message)
+  } else if (message.type === 'split') {
+    divide(message)
   }
 }
 `

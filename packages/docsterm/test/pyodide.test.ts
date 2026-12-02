@@ -327,6 +327,67 @@ describe('pyodide backend REPL', () => {
     expect(await capture(backend, 'f()')).toEqual({ text: '1\n', exitCode: 0 })
   }, RUN_TIMEOUT)
 
+  it('splits a PEP 8 class with a blank line between its methods into one piece that runs whole', async () => {
+    const point = [
+      'class Point:',
+      '    def __init__(self, x):',
+      '        self.x = x',
+      '',
+      '    def norm(self):',
+      '        return abs(self.x)',
+    ].join('\n')
+    const pieces = await backend.split?.(`${point}\n\nPoint(-3).norm()\n`)
+    expect(pieces).toEqual([point, 'Point(-3).norm()'])
+    expect(await capture(backend, point)).toEqual({ text: '', exitCode: 0 })
+    expect(await capture(backend, 'Point(-3).norm()')).toEqual({ text: '3\n', exitCode: 0 })
+    expect(await capture(backend, `${point}\n\nPoint(-4).norm()`)).toEqual({ text: '4\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('splits two statements into two pieces and keeps statements that share a line together', async () => {
+    expect(await backend.split?.('x = 1\ny = 2')).toEqual(['x = 1', 'y = 2'])
+    expect(await backend.split?.('a = 1; b = 2\nc = (a,\n\n     b)\n')).toEqual(['a = 1; b = 2', 'c = (a,\n\n     b)'])
+  }, RUN_TIMEOUT)
+
+  it('keeps a decorator and the comments above a statement with it, and trailing comments with the last piece', async () => {
+    const source = [
+      'import functools',
+      '',
+      '# cached',
+      '@functools.cache',
+      '@functools.wraps(print)',
+      'def f():',
+      '    return 1',
+      '',
+      '',
+      'f()  # one',
+      '# the end',
+      '',
+    ].join('\n')
+    expect(await backend.split?.(source)).toEqual([
+      'import functools',
+      '# cached\n@functools.cache\n@functools.wraps(print)\ndef f():\n    return 1',
+      'f()  # one\n# the end',
+    ])
+  }, RUN_TIMEOUT)
+
+  it('dedents an indented block before splitting it', async () => {
+    expect(await backend.split?.('    x = 1\n    if x:\n\n        y = 2\n')).toEqual(['x = 1', 'if x:\n\n    y = 2'])
+  }, RUN_TIMEOUT)
+
+  it('gives a block with a syntax error back as one piece', async () => {
+    const broken = 'x = 1\ndef f(:\n    pass\n'
+    expect(await backend.split?.(broken)).toEqual([broken])
+  }, RUN_TIMEOUT)
+
+  it('keeps pip commands as pieces of their own', async () => {
+    expect(await backend.split?.('pip install six\nimport sys\n%pip install -q attrs\nsys.version_info > (3,)')).toEqual([
+      'pip install six',
+      'import sys',
+      '%pip install -q attrs',
+      'sys.version_info > (3,)',
+    ])
+  }, RUN_TIMEOUT)
+
   it('prints a compiler warning once, from the command and not from the completeness or import checks', async () => {
     const seen = host.writes.length
     expect(await backend.isComplete?.('"\\d"')).toBe(true)
@@ -1437,6 +1498,24 @@ describe('pyodide backend defaults and failures', () => {
     const started = performance.now()
     expect(await backend.isComplete?.('def f():')).toBe(true)
     expect(performance.now() - started).toBeGreaterThan(900)
+    backend.dispose()
+  })
+
+  it('rejects split when the runtime does not answer within a second, so the session falls back to lines', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createPyodideBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(answersReady)
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(recordingHost())
+    const started = performance.now()
+    const splitting = Promise.resolve(backend.split?.('x = 1\ny = 2'))
+    expect(await pendingAfter(splitting, 900)).toBe(PENDING)
+    await expect(splitting).rejects.toThrow(Error)
+    expect([performance.now() - started < 2000, postedTypes(workers[0])]).toEqual([true, ['boot', 'split']])
     backend.dispose()
   })
 

@@ -28,6 +28,7 @@ type WorkerReply =
   | { type: 'output'; id: number | null; text: string }
   | { type: 'done'; id: number; exitCode: number }
   | { type: 'checked'; id: number; complete: boolean }
+  | { type: 'pieces'; id: number; pieces: string[] }
 
 interface RunSlot {
   write(text: string): void
@@ -39,6 +40,7 @@ const SIGINT_REPEAT_MS = 50
 const INTERRUPT_GRACE_MS = 500
 const ISOLATED_INTERRUPT_GRACE_MS = 3000
 const CHECK_TIMEOUT_MS = 1000
+const SPLIT_TIMEOUT_MS = 1000
 
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)))
 
@@ -66,6 +68,10 @@ const parseReply = (data: unknown): WorkerReply | null => {
       return isId(reply.id) && typeof reply.complete === 'boolean'
         ? { type: 'checked', id: reply.id, complete: reply.complete }
         : null
+    case 'pieces':
+      return isId(reply.id) && Array.isArray(reply.pieces) && reply.pieces.every((piece) => typeof piece === 'string')
+        ? { type: 'pieces', id: reply.id, pieces: reply.pieces as string[] }
+        : null
     default:
       return null
   }
@@ -89,6 +95,7 @@ export class WorkerSession {
   private readonly buffer: Uint8Array | null
   private readonly runs = new Map<number, RunSlot>()
   private readonly checks = new Map<number, (complete: boolean | null) => void>()
+  private readonly splits = new Map<number, (pieces: string[] | null) => void>()
   private worker: PyodideWorker | null = null
   private closed = false
   private counter = 0
@@ -171,6 +178,23 @@ export class WorkerSession {
     })
   }
 
+  split(text: string): Promise<string[] | null> {
+    if (this.closed) return Promise.resolve(null)
+    return new Promise((resolve, reject) => {
+      const id = (this.counter += 1)
+      const timer = setTimeout(() => {
+        this.splits.delete(id)
+        reject(new Error('the Python worker did not answer'))
+      }, SPLIT_TIMEOUT_MS)
+      this.splits.set(id, (pieces) => {
+        clearTimeout(timer)
+        this.splits.delete(id)
+        resolve(pieces)
+      })
+      this.post({ type: 'split', id, text })
+    })
+  }
+
   close(exitCode: number): void {
     if (this.closed) return
     this.closed = true
@@ -178,6 +202,7 @@ export class WorkerSession {
     this.worker = null
     for (const slot of this.runs.values()) slot.finish(exitCode)
     for (const settle of this.checks.values()) settle(null)
+    for (const settle of this.splits.values()) settle(null)
     this.rejectBoot(new SessionClosedError('session closed'))
     worker?.terminate()
   }
@@ -221,6 +246,8 @@ export class WorkerSession {
       this.runs.get(reply.id)?.finish(reply.exitCode)
     } else if (reply.type === 'checked') {
       this.checks.get(reply.id)?.(reply.complete)
+    } else if (reply.type === 'pieces') {
+      this.splits.get(reply.id)?.(reply.pieces)
     }
   }
 
