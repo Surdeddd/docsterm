@@ -92,6 +92,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     clearTimeout(run.escalation)
     clearTimeout(run.reset)
     clearTimeout(run.holdTimer)
+    clearTimeout(run.startTimer)
   }
 
   const holdKeys = (run) => {
@@ -205,6 +206,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       held: request.input,
       holding: true,
       holdTimer: undefined,
+      startTimer: undefined,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -223,6 +225,11 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       lostBoundary = false
       notice(run, 'lostBoundary')
     }
+    run.startTimer = setTimeout(() => {
+      if (active !== run || run.started || shell !== 'running') return
+      log('start-lost', { id: run.id })
+      restart(run, 'lostBoundary', {}, EXIT_INTERRUPTED)
+    }, PROMPT_WAIT_MS)
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
   }
 
@@ -234,6 +241,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       return
     }
     run.started = true
+    clearTimeout(run.startTimer)
     holdKeys(run)
   }
 
@@ -323,6 +331,11 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       return
     }
     if (!active || event.seq !== active.seq || (shell !== 'running' && shell !== 'recovering')) return
+    if (shell === 'running' && !active.started) {
+      log('start-lost', { id: active.id })
+      restart(active, 'lostBoundary', {}, event.code)
+      return
+    }
     pwd = event.pwd
     enterPromptWait()
     finish(active.abortCode ?? event.code)

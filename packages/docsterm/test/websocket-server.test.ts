@@ -232,12 +232,12 @@ class Client {
     for (const waiter of this.waiters) waiter()
   }
 
-  until<T>(probe: () => T | undefined, label: string): Promise<T> {
+  until<T>(probe: () => T | undefined, label: string, limit = WAIT_MS): Promise<T> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiters.delete(check)
         reject(new Error(`timed out waiting for ${label}`))
-      }, WAIT_MS)
+      }, limit)
       const check = (): void => {
         const value = probe()
         if (value === undefined && !this.isClosed) return
@@ -266,7 +266,7 @@ class Client {
     this.socket.send(JSON.stringify(message))
   }
 
-  start(id: number, command: string, extra: Record<string, unknown> = {}) {
+  start(id: number, command: string, extra: Record<string, unknown> = {}, limit = WAIT_MS) {
     let output = ''
     const chunks: string[] = []
     let result: RunResult | undefined
@@ -280,7 +280,7 @@ class Client {
       }
     })
     this.send({ type: 'run', id, command, ...extra })
-    const done = this.until(() => result, `exit of run ${id}`)
+    const done = this.until(() => result, `exit of run ${id}`, limit)
     done.catch(() => undefined)
     return {
       done,
@@ -795,6 +795,27 @@ describe('websocket reference server: sessions', () => {
     asking.stdin('Ada\r')
     expect(await asking.done).toMatchObject({ output: 'name? Ada\r\nhello Ada\r\n', code: 0 })
     expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+  }, 30_000)
+
+  it('replaces the sandbox with a notice when a command ends without its start marker', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'unset -f __dt_s')).toMatchObject({ output: '', code: 0 })
+    expect(await client.run(2, 'echo run2')).toMatchObject({
+      output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\n',
+      code: 0,
+    })
+    expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
+  })
+
+  it('replaces the sandbox with a notice when a command never starts', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, '__dt_s() { sleep 30; }')).toMatchObject({ output: '', code: 0 })
+    const stuck = client.start(2, 'echo run2', {}, 20_000)
+    expect(await stuck.done).toMatchObject({
+      output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\n',
+      code: 130,
+    })
+    expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
   }, 30_000)
 
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
