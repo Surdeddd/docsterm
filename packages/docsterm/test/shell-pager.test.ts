@@ -163,6 +163,21 @@ describe('colour state across wrapped rows [SB-39]', () => {
   })
 })
 
+describe('a pager whose output is piped [SB-44]', () => {
+  it('copies like cat in the middle of a pipeline on a terminal', async () => {
+    const screen = new Screen(40, 5)
+    const shell = createShellBackend({ files: { 'a.txt': 'alpha\nbeta\ngamma\n', 'b.txt': 'b\n' } })
+    const written: string[] = []
+    const result = await shell.run('less a.txt | wc -l; more a.txt b.txt | head -4', {
+      ...screen.context(),
+      write: (text) => written.push(text),
+    })
+    expect(result).toEqual({ output: '', exitCode: 0 })
+    expect(written.join('')).toBe('3\n::::::::::::::\na.txt\n::::::::::::::\nalpha\n')
+    expect(screen.alternate).toBe(false)
+  })
+})
+
 describe('empty input [SB-42]', () => {
   it('an empty file reports 0 lines', async () => {
     const screen = new Screen(30, 4)
