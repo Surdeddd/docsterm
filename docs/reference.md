@@ -185,7 +185,7 @@ If a command has not stopped 0.5 s after Ctrl+C (3 s when isolated), the runtime
 | `indexURL` | `https://cdn.jsdelivr.net/pyodide/v314.0.7/full/` | Where the runtime loads from. A relative value resolves against `document.baseURI`. A self-hosted folder needs `pyodide.mjs`, `pyodide.asm.mjs`, `pyodide.asm.wasm`, `python_stdlib.zip`, `pyodide-lock.json` and the wheels you use |
 | `packages` | `['micropip']` | Loaded at start; a list replaces the default; failures do not stop the start |
 | `prompt` | `'>>> '` | Prompt |
-| `outputLimit` | `1048576` | Characters of output per command; after a note the rest is dropped while the command keeps running |
+| `outputLimit` | `1048576` | Characters of output per command, and for background tasks between two commands; after a note the rest is dropped while the code keeps running |
 | `initTimeoutMs` | `90000` | How long the runtime and `packages` may take to load; then the start fails with `the Python runtime did not start within … s` and the next `init()` tries again. `0`, negative or non-finite disables it |
 | `createWorker` | a `blob:` module worker | `(source) => WorkerLike`; for example a module worker served from your origin with `PYODIDE_WORKER_SOURCE` when the CSP forbids `blob:` workers. The worker global must support `addEventListener` for `error` and `unhandledrejection` (every browser worker does) |
 

@@ -137,6 +137,7 @@ export function createPyodideBackend(options: PyodideBackendOptions = {}): Simpl
       initTimeoutMs: bootDeadline,
       createWorker,
       onOutput: (text) => host?.write(text),
+      limitNote: () => formatMessage(getMessages(lastLocale ?? host?.locale ?? 'en').wasiOutputLimit, { limit: outputLimit }),
       onStuck: (stale) => restart(stale),
       onFatal: (stale, reason, status) => crash(stale, reason, status),
     })

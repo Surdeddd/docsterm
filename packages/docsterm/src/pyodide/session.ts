@@ -17,6 +17,7 @@ export interface SessionSettings {
   initTimeoutMs: number | null
   createWorker(source: string): PyodideWorker
   onOutput(text: string): void
+  limitNote(): string
   onStuck(session: WorkerSession): void
   onFatal(session: WorkerSession, reason: string, status: number | null): void
 }
@@ -39,7 +40,7 @@ type WorkerReply =
   | { type: 'checked'; id: number; complete: boolean }
   | { type: 'pieces'; id: number; pieces: string[] }
   | { type: 'fatal'; status: number | null; reason: string }
-  | { type: 'truncated'; id: number }
+  | { type: 'truncated'; id: number | null }
   | { type: 'interrupted'; id: number }
 
 interface RunSlot {
@@ -98,8 +99,9 @@ const parseReply = (data: unknown): WorkerReply | null => {
         ? { type: 'fatal', status: reply.status, reason: reply.reason }
         : null
     case 'truncated':
+      return reply.id === null || isId(reply.id) ? { type: 'truncated', id: reply.id } : null
     case 'interrupted':
-      return isId(reply.id) ? { type: reply.type, id: reply.id } : null
+      return isId(reply.id) ? { type: 'interrupted', id: reply.id } : null
     default:
       return null
   }
@@ -126,6 +128,7 @@ export class WorkerSession {
   private readonly splits = new Map<number, (pieces: string[] | null) => void>()
   private worker: PyodideWorker | null = null
   private bootTimer: ReturnType<typeof setTimeout> | undefined
+  private hostLineOpen = false
   private closed = false
   private counter = 0
   private resolveBoot: (info: RuntimeInfo) => void = () => undefined
@@ -297,7 +300,10 @@ export class WorkerSession {
     } else if (reply.type === 'output') {
       const slot = reply.id === null ? undefined : this.runs.get(reply.id)
       if (slot) slot.write(reply.text)
-      else this.settings.onOutput(reply.text)
+      else {
+        this.settings.onOutput(reply.text)
+        this.hostLineOpen = !reply.text.endsWith('\n')
+      }
     } else if (reply.type === 'done') {
       this.runs.get(reply.id)?.finish(reply.exitCode)
     } else if (reply.type === 'checked') {
@@ -306,8 +312,11 @@ export class WorkerSession {
       this.splits.get(reply.id)?.(reply.pieces)
     } else if (reply.type === 'fatal') {
       this.settings.onFatal(this, reply.reason, reply.status)
-    } else if (reply.type === 'truncated') {
+    } else if (reply.type === 'truncated' && reply.id !== null) {
       this.runs.get(reply.id)?.note()
+    } else if (reply.type === 'truncated') {
+      this.settings.onOutput(`${this.hostLineOpen ? '\n' : ''}${this.settings.limitNote()}\n`)
+      this.hostLineOpen = false
     } else if (reply.type === 'interrupted') {
       this.runs.get(reply.id)?.interrupted()
     }

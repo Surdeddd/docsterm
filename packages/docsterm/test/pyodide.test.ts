@@ -1313,6 +1313,46 @@ describe('pyodide backend output ownership', () => {
     }
   }, BOOT_TIMEOUT)
 
+  it('applies outputLimit to background output between commands, with one note to the host', async () => {
+    const small = realBackend(newProbe(), { packages: [], outputLimit: 8 })
+    const smallHost = recordingHost()
+    await small.init(smallHost)
+    try {
+      const flood = [
+        'import asyncio',
+        'async def flood():',
+        '    await asyncio.sleep(0.1)',
+        '    for i in range(40):',
+        '        print(i, end="")',
+        '        print()',
+        '        await asyncio.sleep(0)',
+        'flooding = asyncio.ensure_future(flood())',
+      ].join('\n')
+      const seen = smallHost.writes.length
+      expect(await small.run(flood)).toEqual({ output: '', exitCode: 0 })
+      await vi.waitFor(
+        () => {
+          if (!smallHost.writes.at(-1)?.startsWith('output limit')) throw new Error('no note yet')
+        },
+        { timeout: 5000, interval: 20 },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(await small.run('flooding.done()')).toEqual({ output: 'True', exitCode: 0 })
+      expect(smallHost.writes.slice(seen)).toEqual([
+        '0\n',
+        '1\n',
+        '2\n',
+        '3\n',
+        'output limit reached (8 characters), the rest is dropped\n',
+      ])
+      const later = 'import asyncio\nasync def late():\n    await asyncio.sleep(0.05)\n    print("late")\nlater = asyncio.ensure_future(late())'
+      expect(await small.run(later)).toEqual({ output: '', exitCode: 0 })
+      expect(await hostWritesAfter(smallHost, seen + 5)).toEqual(['late\n'])
+    } finally {
+      small.dispose()
+    }
+  }, BOOT_TIMEOUT)
+
   it('keeps the output of the tasks a command awaits in that command', async () => {
     const code = [
       'import asyncio',

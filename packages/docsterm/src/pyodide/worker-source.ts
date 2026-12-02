@@ -467,8 +467,8 @@ let current = null
 let cancelled = false
 let chain = Promise.resolve()
 let budget = Infinity
-let used = 0
-let full = false
+let runMeter = { used: 0, full: false }
+let idleMeter = { used: 0, full: false }
 const queued = new Set()
 const interrupted = new Set()
 const decoders = [new TextDecoder(), new TextDecoder()]
@@ -479,21 +479,17 @@ const errorText = (error) => (error instanceof Error ? error.message : String(er
 const emit = (text, owner) => {
   if (!text) return
   const id = typeof owner === 'number' ? owner : null
-  if (id === null || id !== current) {
-    post({ type: 'output', id, text })
-    return
+  const meter = id !== null && id === current ? runMeter : idleMeter
+  if (meter.full) return
+  let kept = text
+  if (meter.used + text.length > budget) {
+    kept = text.slice(0, budget - meter.used)
+    if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
+    meter.full = true
   }
-  if (full) return
-  if (used + text.length <= budget) {
-    used += text.length
-    post({ type: 'output', id, text })
-    return
-  }
-  let kept = text.slice(0, budget - used)
-  if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1)
-  full = true
+  meter.used += kept.length
   if (kept) post({ type: 'output', id, text: kept })
-  post({ type: 'truncated', id })
+  if (meter.full) post({ type: 'truncated', id: meter === runMeter ? id : null })
 }
 
 const line = (text, owner) => emit(String(text) + '\n', owner)
@@ -637,8 +633,8 @@ const run = async (request) => {
   current = request.id
   cancelled = false
   budget = request.outputLimit > 0 ? request.outputLimit : Infinity
-  used = 0
-  full = false
+  runMeter = { used: 0, full: false }
+  idleMeter = { used: 0, full: false }
   let exitCode = 1
   let task = null
   try {
