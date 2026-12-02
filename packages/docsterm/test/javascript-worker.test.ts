@@ -986,7 +986,7 @@ describe('evaluation', () => {
   })
 
   it('a re-declaration whose initializer throws or rejects keeps the earlier value [R-1]', async () => {
-    const { backend } = await start()
+    const { backend, workers } = await start()
     await backend.run("let user = 'ada'; const data = 1; class Shape {}")
     const boom = "(() => { throw new Error('boom') })()"
     expect(await backend.run(`${boom}; let user = 'bob'`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
@@ -999,8 +999,9 @@ describe('evaluation', () => {
     expect(await backend.run('data = 2')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
     expect(await backend.run("user = 'carol'; user")).toEqual({ output: "'carol'", exitCode: 0 })
     const { controller, context } = session()
+    const reported = workers[0]?.waits ?? 0
     const slow = backend.run('const data = await new Promise(() => {})', context)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await until(() => workers[0]?.waits === reported + 1)
     controller.abort()
     expect(await slow).toEqual({ output: '', exitCode: 130 })
     expect(await backend.run('data')).toEqual({ output: '1', exitCode: 0 })
@@ -1155,10 +1156,10 @@ describe('cancellation and timeouts', () => {
   })
 
   it('drops the late result of a cancelled await, so the next command prints only its own value [R-13]', async () => {
-    const { backend, host } = await start()
+    const { backend, host, workers } = await start()
     const first = session()
     const late = backend.run("await new Promise((resolve) => setTimeout(() => resolve('LATE'), 300))", first.context)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await until(() => workers[0]?.waits === 1)
     first.controller.abort()
     expect(await late).toEqual({ output: '', exitCode: 130 })
     const second = session()
@@ -1485,7 +1486,6 @@ describe('page integration', () => {
     const listen = "onmessage = (e) => console.log('got', e.data.type); addEventListener('message', () => console.log('listener')); 'set'"
     expect(await backend.run(listen, context)).toEqual({ output: "'set'", exitCode: 0 })
     expect(await backend.run('1 + 1', context)).toEqual({ output: '2', exitCode: 0 })
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect([writes, host]).toEqual([[], []])
     const forge = [
       "postMessage({ type: 'ready', evalBlocked: true })",
