@@ -82,7 +82,7 @@ export function PythonPlayground({ locale }: { locale: 'en' | 'ru' }) {
 - **Keep the backend stable.** `useState(() => createXBackend())` creates it once per component; module scope also works. The component remounts the terminal whenever the `backend` prop is a different object, so `backend={createPyodideBackend()}` inline would restart Python on every re-render.
 - **StrictMode** mounts, unmounts and mounts again in development. The result is one working terminal; the backend is disposed and started again when needed.
 - **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update the running terminal. `theme` and `pageContext` objects are compared by value, so inline objects are fine; an inline `onEvent` arrow costs one cheap update per render. `welcome` is read only at mount.
-- **Ref handle.** `DocsTerminalHandle` has `run`, `insert`, `focus` and `clear`. `run()` rejects with an `AbortError` while no terminal is mounted.
+- **Ref handle.** `DocsTerminalHandle` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the container `div`). Calls made before the terminal exists, for example in a parent's layout effect or while `backend` is `undefined`, wait for it; after unmount `run()` rejects with an `AbortError`.
 - **Callbacks.** `onReady(terminal)` receives the `DocsTerminal` once the first prompt is shown; `onError(error)` receives mount failures (without it they go to `console.error`).
 - **Container attributes.** `id`, `title`, `role`, `className`, `style`, `aria-*` and `data-*` go to the container `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
 
