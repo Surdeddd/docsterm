@@ -1396,12 +1396,12 @@ describe('websocket reference server: sessions', () => {
       const bound = 4096 + 1000
       try {
         const client = await connectReady(bounded.url)
-        const run = client.start(1, `stty raw -echo; printf ready; sleep 8; ${counter}`, {}, 60_000)
+        const run = client.start(1, `stty raw -echo; printf ready; sleep 4; ${counter}`, {}, 60_000)
         await run.waitFor('ready')
         const before = await probeSample(bounded)
-        const sent = await flood((data) => run.stdin(data), 3000)
+        const sent = await flood((data) => run.stdin(data), 1500)
         const full = await probeSample(bounded)
-        await sleep(2000)
+        await sleep(1000)
         const idle = (await probeSample(bounded)).cpu - full.cpu
         const result = await run.done
         const received = Number(/n=(\d+)/.exec(result.output)?.[1])
@@ -1410,7 +1410,7 @@ describe('websocket reference server: sessions', () => {
           {
             notices: result.output.split(notice).length - 1,
             logged: bounded.logs().includes(' unread-input-dropped '),
-            idleBelowOneFifthOfACore: idle < 0.4,
+            idleBelowOneFifthOfACore: idle < 0.2,
             waitingWithinTheBound: waiting <= bound,
             waitingFillsTheBound: waiting > bound - 2000,
             dropped: received < sent / 2,
