@@ -709,7 +709,69 @@ export function ShellTutorial() {
 
 ## Preact
 
-`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+`docsterm/preact` — компонент для Preact 11 (`preact` `^11.0.0`) с теми же пропсами и хэндлом, что у [React-компонента](#react); рецепты, включая Astro, есть в [руководстве по встраиванию](./embedding.ru.md#preact).
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+| Проп | Тип | Примечания |
+| --- | --- | --- |
+| `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал и стирает сеанс, поэтому создавайте его один раз: `useState(() => createXBackend())` или на уровне модуля. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. |
+| `welcome` | `string` | Читается при монтировании. |
+| `ref` | `Ref<DocsTerminalHandle>` | Ref-объект или функция; функция получает `null` при размонтировании. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Число в объекте `style` в Preact 11 не получает `px`: пишите `style="height: 320px"`. |
+
+| Уведомление | Получает | Когда |
+| --- | --- | --- |
+| `onReady(terminal)` | `DocsTerminal` | Показано первое приглашение. |
+| `onError(error)` | причину | Монтирование не удалось; без него ошибка уходит в `console.error`. |
+| `onEvent(event)` | `DocsTerminalEvent`, см. [Управляющий API](#управляющий-api) | Каждое событие. |
+
+Все три читаются в момент вызова, поэтому запускается самая новая функция, а встроенная стрелка терминал не затрагивает.
+
+| Хэндл | Примечания |
+| --- | --- |
+| `run(text)` | Возвращает `Promise<RunReport>`; после размонтирования отклоняется с `AbortError`. |
+| `insert(text)`, `focus()`, `clear()` | Делают то, что описывает [управляющий API](#управляющий-api); после размонтирования игнорируются. |
+| `element` | Только для чтения: элемент терминала, а без него — хост-`div`; после размонтирования `null`. |
+
+Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его по порядку.
+
+- Импорт `docsterm/preact` на сервере не трогает DOM, а `preact-render-to-string` рисует только пустой хост-`<div>`; терминал монтируется, когда компонент гидрируется.
+- Компонент берёт `ref` из пропсов, как его передаёт Preact 11, и импортирует только `preact` и `preact/hooks`: без `forwardRef`, без `preact/compat`, без alias. Preact 10 не передаёт `ref` функциональным компонентам и не поддерживается.
 
 ## Angular
 

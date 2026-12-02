@@ -257,7 +257,79 @@ export default function Playground() {
 
 ## Preact
 
-`docsterm/preact` exports a Preact component with the same props and handle as the React component.
+`docsterm/preact` is a component for Preact 11 with the same props and handle as the React component. Install it with Preact:
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+- **Preact 11 only.** The peer is `preact` `^11.0.0`; the component was run against 11.0.0 and 11.2.0. Preact 10 is not supported: there a function component does not receive `ref` as a prop, so the handle never arrives (with 10.29.8 `ref.current` is the component instance, which has no `run`).
+- **No alias and no `preact/compat`.** The component reads `ref` from its props, as Preact 11 passes it, so it needs no `forwardRef`; it imports only `preact` and `preact/hooks`. If your project already aliases `react` to `preact/compat`, `docsterm/preact` and `docsterm/react` both work side by side.
+- **Keep the backend stable.** `useState(() => createXBackend())` creates it once per component; module scope also works. A new `backend` object remounts the terminal and wipes the session, so a backend created inline in render restarts on every re-render. `backend` may be `undefined` while it loads through `import()`: nothing mounts until it arrives.
+- **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal; `welcome` is read at mount. `theme` and `pageContext` are compared by value, so inline objects are fine. `onReady`, `onError` and `onEvent` are read when they are called: the newest function runs, and an inline arrow costs the terminal nothing.
+- **Ref handle.** `DocsTerminalHandle` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the host `div`). Calls made before the terminal exists, for example from a parent's layout effect or while `backend` is `undefined`, wait for it; after unmount `run()` rejects with an `AbortError`. `useRef` needs its initial value in Preact 11, hence `useRef<DocsTerminalHandle | null>(null)`.
+- **Host attributes.** `id`, `title`, `role`, `class`, `className`, `style`, `aria-*` and `data-*` go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
+- **Style values are strings.** Preact 11 no longer adds `px` to a number in a style object (that moved to `preact/compat`), so `style={{ height: 320 }}` sets nothing in the browser. Write `style="height: 320px"` or `style={{ height: '320px' }}`.
+
+### Server rendering and Astro
+
+Importing `docsterm/preact` on the server touches no DOM, and `preact-render-to-string` renders only the empty host `<div>`; the terminal mounts in the browser when the component hydrates. A backend that must not load on the server is imported from `useEffect`, which does not run on the server.
+
+In Astro, add `@astrojs/preact`, put the component in a hydrated island and load the backend in the island:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useEffect, useState } from 'preact/hooks'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/preact'
+
+export default function Shell() {
+  const [backend, setBackend] = useState<Backend | undefined>()
+  useEffect(() => {
+    void import('docsterm/shell').then((module) => setBackend(module.createShellBackend()))
+  }, [])
+  return <DocsTerminal backend={backend} theme="auto" style="height: 300px" />
+}
+```
+
+```astro
+---
+import Shell from '../components/Shell.tsx'
+---
+
+<h1>Getting started</h1>
+<Shell client:load />
+```
+
+- Checked with Astro 7.4.14, `@astrojs/preact` 6.1.6 and Preact 11.2.0 in a static build: the built page holds the empty host `<div id="terminal" style="height: 300px">` inside the island, the island hydrates onto it, the terminal mounts once the `import()` finishes, and `run()` through the handle works. The only console message is the missing `favicon.ico` of the test site.
+- Any other Preact setup follows the same rule: the component is hydrated like any Preact component, and the backend is loaded where DOM and workers exist.
 
 ## Angular
 

@@ -257,7 +257,79 @@ export default function Playground() {
 
 ## Preact
 
-`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+`docsterm/preact` — компонент для Preact 11 с теми же пропсами и хэндлом, что у React-компонента. Ставьте его вместе с Preact:
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+- **Только Preact 11.** Peer-пакет — `preact` `^11.0.0`; компонент прогоняли на 11.0.0 и 11.2.0. Preact 10 не поддерживается: в нём функциональный компонент не получает `ref` в пропсах, и хэндл не приходит (на 10.29.8 `ref.current` — это экземпляр компонента, у которого нет `run`).
+- **Без alias и без `preact/compat`.** Компонент берёт `ref` из пропсов, как его передаёт Preact 11, поэтому `forwardRef` не нужен; он импортирует только `preact` и `preact/hooks`. Если в проекте уже стоит alias `react` → `preact/compat`, `docsterm/preact` и `docsterm/react` работают рядом.
+- **Держите бэкенд стабильным.** `useState(() => createXBackend())` создаёт его один раз на компонент; подойдёт и уровень модуля. Новый объект `backend` перемонтирует терминал и стирает сеанс, поэтому бэкенд, созданный прямо в рендере, перезапускается при каждой перерисовке. `backend` может быть `undefined`, пока он грузится через `import()`: до его появления ничего не монтируется.
+- **Живые пропсы.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` обновляют работающий терминал; `welcome` читается при монтировании. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. `onReady`, `onError` и `onEvent` читаются в момент вызова: запускается самая новая функция, а встроенная стрелка терминалу ничего не стоит.
+- **Ref-хэндл.** У `DocsTerminalHandle` есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — хост-`div`). Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его; после размонтирования `run()` отклоняется с `AbortError`. В Preact 11 `useRef` требует начальное значение, поэтому `useRef<DocsTerminalHandle | null>(null)`.
+- **Атрибуты хоста.** `id`, `title`, `role`, `class`, `className`, `style`, `aria-*` и `data-*` попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`.
+- **Значения style — строки.** Preact 11 больше не добавляет `px` к числу в объекте style (это переехало в `preact/compat`), поэтому `style={{ height: 320 }}` в браузере ничего не задаёт. Пишите `style="height: 320px"` или `style={{ height: '320px' }}`.
+
+### Серверный рендеринг и Astro
+
+Импорт `docsterm/preact` на сервере не трогает DOM, а `preact-render-to-string` рисует только пустой хост-`<div>`; терминал монтируется в браузере, когда компонент гидрируется. Бэкенд, который нельзя грузить на сервере, импортируйте из `useEffect`: на сервере он не выполняется.
+
+В Astro добавьте `@astrojs/preact`, положите компонент в гидрируемый остров и грузите бэкенд внутри острова:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useEffect, useState } from 'preact/hooks'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/preact'
+
+export default function Shell() {
+  const [backend, setBackend] = useState<Backend | undefined>()
+  useEffect(() => {
+    void import('docsterm/shell').then((module) => setBackend(module.createShellBackend()))
+  }, [])
+  return <DocsTerminal backend={backend} theme="auto" style="height: 300px" />
+}
+```
+
+```astro
+---
+import Shell from '../components/Shell.tsx'
+---
+
+<h1>Getting started</h1>
+<Shell client:load />
+```
+
+- Проверено на Astro 7.4.14, `@astrojs/preact` 6.1.6 и Preact 11.2.0 в статической сборке: в собранной странице внутри острова лежит пустой хост `<div id="terminal" style="height: 300px">`, остров гидрируется на него, терминал монтируется, когда `import()` завершился, а `run()` через хэндл работает. Единственное сообщение в консоли — отсутствующий `favicon.ico` тестового сайта.
+- Любая другая сборка на Preact подчиняется тому же правилу: компонент гидрируется как обычный компонент Preact, а бэкенд грузится там, где есть DOM и воркеры.
 
 ## Angular
 
