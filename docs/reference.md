@@ -30,7 +30,7 @@ A backend turns a command line into output and an exit code. Six ship with the p
 | Output streams | yes | yes | yes | yes | yes | no |
 | Ctrl+C | stops the command | restarts the runtime, variables are lost | `KeyboardInterrupt`; see [Python](#docstermpyodide) | stops the program | v1: `cancel`; v2 pty: SIGINT, a second press sends `cancel` | returns the prompt |
 | Time limit | none | 10 s, exit 124 | none | 30 s, exit 124 | v1: 120 s without output; v2 pty: the server's | — |
-| Tab completion | commands, paths, `~` | — | — | — | — | — |
+| Tab completion | commands, paths, `~`, `$VAR` | — | — | — | — | — |
 | Multi-line input | `'> '` prompt | `'... '` prompt | `'... '` prompt | `'> '` prompt | `'> '` prompt | — |
 | State between commands | files, cwd, variables, `$?` | variables, functions, classes | variables, imports, packages, files | none (fresh instance) | whatever the server keeps | none |
 | Reads input | from pipes and files | — | `input()` raises `EOFError` | the fixed `stdin` option | v2 pty: yes | — |
@@ -98,7 +98,7 @@ A command receives `ctx` with `argv` (`argv[0]` is the name), `stdin` (piped or 
 - `#` comments;
 - a trailing `\`, an unclosed quote or a trailing `|`, `&&`, `||` continues the command on a new line with the `'> '` prompt.
 
-**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position and paths elsewhere, understands quotes and `~`, escapes spaces and offers only directories after `cd`.
+**Builtins:** `basename cat cd clear cp dirname echo env export false find grep head help less ls mkdir more mv printf pwd rm sleep sort tail tee touch true type uniq unset wc which`. Unknown options exit 2. `grep` supports basic (`\|`), extended (`-E`), fixed (`-F`) and `-P`, which uses JavaScript regular expressions. Tab completes commands in command position (also inside `$( )` and backticks), variable names after `$` and `${`, and paths elsewhere, including the value of `NAME=value` and paths under `~` or a leading `$VAR/`; it understands quotes, escapes spaces, single-quotes names that contain a newline and offers only directories after `cd`.
 
 `less` and `more` are real pagers on the alternate screen: space/`f`/PgDn and `b`/PgUp page, `j`/Down/Enter and `k`/Up scroll, `d`/`u` move half a page, `g`/Home and `G`/End jump, `q`, `Q`, `ZZ` or Ctrl+C quit, `+G` starts at the end. They can read a pipe (`cat log | less`), their own output cannot be piped, and on a non-terminal (a file, `/dev/null`) they copy like `cat`.
 
