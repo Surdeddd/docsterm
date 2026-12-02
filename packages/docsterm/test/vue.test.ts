@@ -433,6 +433,41 @@ describe('DocsTerminal vue component', () => {
     expect(instances[0]?.calls).toEqual([])
   })
 
+  it('never reads or tracks a backend or an AI provider held in a deep ref', async () => {
+    const reads = { backend: 0, ai: 0 }
+    const heldBackend = ref({
+      ...backend,
+      state: { count: 0 },
+      get probe() {
+        reads.backend += 1
+        return 1
+      },
+    })
+    const heldAi = ref({
+      ...ai,
+      state: { count: 0 },
+      get probe() {
+        reads.ai += 1
+        return 1
+      },
+    })
+    expect([isReactive(heldBackend.value.state), isReactive(heldAi.value.state)]).toEqual([true, true])
+    const view = mountVue({ backend: heldBackend.value, ai: heldAi.value })
+    view.props.locale = 'ru'
+    await nextTick()
+    view.props.theme = 'dark'
+    await nextTick()
+    heldBackend.value.state.count += 1
+    heldAi.value.state.count += 1
+    await nextTick()
+    expect(reads).toEqual({ backend: 0, ai: 0 })
+    expect(instances).toHaveLength(1)
+    expect(instances[0]?.calls).toStrictEqual([
+      ['setOptions', { locale: 'ru' }],
+      ['setOptions', { theme: 'dark' }],
+    ])
+  })
+
   it('leaves a shallowRef backend and a markRaw backend alone', () => {
     const shallow = shallowRef(backend)
     const marked = markRaw({ ...otherBackend })
