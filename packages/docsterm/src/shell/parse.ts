@@ -849,6 +849,10 @@ const matchTokens = (tokens: readonly PatternToken[], text: readonly string[]): 
 
 const compileTokens = (chars: readonly PatternChar[]): PatternToken[] => {
   const tokens: PatternToken[] = []
+  let lastClose = -1
+  chars.forEach(({ char, active }, index) => {
+    if (active && char === ']') lastClose = index
+  })
   for (let index = 0; index < chars.length; index += 1) {
     const { char, active } = chars[index] as PatternChar
     if (active && char === '*') {
@@ -859,7 +863,7 @@ const compileTokens = (chars: readonly PatternChar[]): PatternToken[] => {
       tokens.push(ANY)
       continue
     }
-    const bracket = active && char === '[' ? bracketToken(chars, index) : null
+    const bracket = active && char === '[' && lastClose > index + 1 ? bracketToken(chars, index) : null
     if (bracket) {
       tokens.push(bracket.token)
       index = bracket.end

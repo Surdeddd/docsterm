@@ -588,6 +588,14 @@ describe('pattern matching stays safe', () => {
     expect(result.screen).toBe(`${word} 1 2 3\n`)
   })
 
+  it('treats unmatched brackets as text in linear time', async () => {
+    const brackets = '['.repeat(20_000)
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${brackets} [R]*; X=a; echo \${X#${'['.repeat(10_000)}}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${brackets} README.md\na\n`)
+  })
+
   it('trims the trailing newlines of a substitution in linear time', async () => {
     const tree = demoTree()
     const blank = `${'\n'.repeat(100_000)}x\n\n`
