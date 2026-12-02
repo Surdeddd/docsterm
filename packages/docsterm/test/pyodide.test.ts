@@ -391,6 +391,10 @@ describe('pyodide backend REPL', () => {
       ['1 +', true],
       ['pip install six', true],
       ['x = 1', true],
+      ['z = 5\nfor i in range(2):', false],
+      ['x = 1\ns = """abc', false],
+      ['x = 1\ny = 2', true],
+      ['z = 5\ndef f(:\n  pass', true],
     ]
     for (const [source, complete] of checks) {
       expect([source, await backend.isComplete?.(source)]).toEqual([source, complete])
@@ -458,6 +462,20 @@ describe('pyodide backend REPL', () => {
       'pip install six',
       'doc = """\npip install foo\n"""',
     ])
+  }, RUN_TIMEOUT)
+
+  it('splits the finished statements off an unfinished last one, which stays one piece', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['z = 5\nfor i in range(2):', ['z = 5', 'for i in range(2):']],
+      ['x = 1\n# loop\nfor i in range(2):\n', ['x = 1', '# loop\nfor i in range(2):']],
+      ['x = 1\ns = """abc', ['x = 1', 's = """abc']],
+      ['pip install six\n@property\ndef f(self):', ['pip install six', '@property\ndef f(self):']],
+      ['x = 1\nif x:\n    a = 1\nelse:', ['x = 1', 'if x:\n    a = 1\nelse:']],
+      ['for i in range(2):', ['for i in range(2):']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
   }, RUN_TIMEOUT)
 
   it('gives a block with a syntax error back as one piece', async () => {

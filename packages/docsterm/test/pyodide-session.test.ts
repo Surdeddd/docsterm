@@ -1,0 +1,247 @@
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Terminal } from '@xterm/headless'
+import { Worker as NodeWorker } from 'node:worker_threads'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { getMessages } from '../src/messages.js'
+import { createPyodideBackend, type PyodideWorker } from '../src/pyodide/index.js'
+import { TerminalSession } from '../src/terminal-session.js'
+import type { DocsTerminalEvent, PageContext } from '../src/types.js'
+import { loadXtermCodePointWidth } from '../src/width.js'
+
+const INDEX_URL = new URL('../node_modules/pyodide/', import.meta.url).href
+const BOOT_TIMEOUT = 60_000
+const RUN_TIMEOUT = 30_000
+const INCOMPLETE = 'incomplete command: it needs more lines, so it did not run'
+
+const SHIM = [
+  "import { parentPort } from 'node:worker_threads'",
+  'globalThis.self = globalThis',
+  'const scope = new EventTarget()',
+  'self.addEventListener = (type, listener) => scope.addEventListener(type, listener)',
+  'self.postMessage = (message) => parentPort.postMessage(message)',
+  "parentPort.on('message', (data) => self.onmessage?.({ data }))",
+  "globalThis.fetch = async () => new Response('', { status: 404 })",
+].join('\n')
+
+const createWorker = (source: string): PyodideWorker => {
+  const worker = new NodeWorker(new URL(`data:text/javascript,${encodeURIComponent(`${SHIM}\n${source}`)}`))
+  const adapter: PyodideWorker = {
+    onmessage: null,
+    onerror: null,
+    postMessage: (message) => worker.postMessage(message),
+    terminate: () => void worker.terminate(),
+  }
+  worker.on('message', (data: unknown) => adapter.onmessage?.({ data }))
+  worker.on('error', (error: Error) => adapter.onerror?.({ message: String(error), preventDefault: () => {} }))
+  return adapter
+}
+
+const pageContext: PageContext = { title: 'Docs', url: 'https://example.test/', description: '', headings: [] }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const paste = (text: string) => `\x1b[200~${text}\x1b[201~`
+
+const PROGRAM = [
+  "log = ['start']",
+  "def add(a, mark=log.append('def')):",
+  '',
+  '    return a + 1',
+  'class Box:',
+  "    log.append('class')",
+  'if len(log) > 1:',
+  "    log.append('if')",
+  'else:',
+  "    log.append('else')",
+  'for step in range(1):',
+  "    log.append('for')",
+  "with open('/tmp/prefix.txt', 'w') as handle:",
+  "    log.append('with')",
+  "@(lambda function: log.append('decorated') or function)",
+  'def twice(x):',
+  '    return 2 * x',
+  'try:',
+  "    log.append('try') or 1 / 0",
+  'except ZeroDivisionError:',
+  "    log.append('except')",
+  'log.append(add(',
+  '    1,',
+  '))',
+  'len(log)',
+]
+
+interface Statement {
+  start: number
+  end: number
+  marks: Array<string | number>
+  compound: boolean
+}
+
+const STATEMENTS: Statement[] = [
+  { start: 0, end: 0, marks: ['start'], compound: false },
+  { start: 1, end: 3, marks: ['def'], compound: true },
+  { start: 4, end: 5, marks: ['class'], compound: true },
+  { start: 6, end: 9, marks: ['if'], compound: true },
+  { start: 10, end: 11, marks: ['for'], compound: true },
+  { start: 12, end: 13, marks: ['with'], compound: true },
+  { start: 14, end: 16, marks: ['decorated'], compound: true },
+  { start: 17, end: 20, marks: ['try', 'except'], compound: true },
+  { start: 21, end: 23, marks: [2], compound: false },
+  { start: 24, end: 24, marks: [], compound: false },
+]
+
+const IF_WITHOUT_ELSE = { start: 6, lines: 2 }
+
+const listed = (marks: Array<string | number>) =>
+  `[${marks.map((mark) => (typeof mark === 'number' ? String(mark) : `'${mark}'`)).join(', ')}]`
+
+const expectationOf = (count: number) => {
+  const whole = STATEMENTS.filter((statement) => statement.end < count)
+  const cut = STATEMENTS.find((statement) => statement.start < count && count <= statement.end)
+  const marks = whole.flatMap((statement) => statement.marks)
+  if (cut === undefined) {
+    const open = whole.at(-1)?.compound === true
+    const ran = open ? whole.slice(0, -1) : whole
+    return {
+      paste: { open, commands: ran.length, log: listed(ran.flatMap((statement) => statement.marks)) },
+      run: { exitCode: 0, log: listed(marks) },
+    }
+  }
+  const closed = cut.start === IF_WITHOUT_ELSE.start && count - cut.start === IF_WITHOUT_ELSE.lines
+  return {
+    paste: { open: true, commands: whole.length, log: listed(marks) },
+    run: closed ? { exitCode: 0, log: listed([...marks, ...cut.marks]) } : { exitCode: 2, log: listed(marks) },
+  }
+}
+
+describe('Python blocks through a terminal session', () => {
+  const backend = createPyodideBackend({ indexURL: INDEX_URL, packages: [], createWorker })
+  const events: DocsTerminalEvent[] = []
+  let term: Terminal
+  let session: TerminalSession
+
+  const flush = () => new Promise<void>((resolve) => term.write('', resolve))
+
+  const screen = () => {
+    const buffer = term.buffer.active
+    const rows: string[] = []
+    for (let index = 0; index < buffer.length; index += 1) rows.push(buffer.getLine(index)?.translateToString(true) ?? '')
+    while (rows.length > 0 && rows.at(-1) === '') rows.pop()
+    return rows
+  }
+
+  const until = async (check: () => boolean, label: string) => {
+    const deadline = Date.now() + 20_000
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}: ${JSON.stringify(screen().slice(-6))}`)
+      await sleep(5)
+    }
+    await flush()
+  }
+
+  const commands = () => events.filter((event) => event.type === 'command').length
+
+  const errors = () => events.filter((event) => event.type === 'error')
+
+  const type = async (keys: string) => {
+    session.input(keys)
+    await flush()
+  }
+
+  const inspect = async (code: string) => (await backend.run(code)).output
+
+  beforeAll(async () => {
+    term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 10_000 })
+    term.loadAddon(new Unicode11Addon())
+    term.unicode.activeVersion = '11'
+    session = new TerminalSession({
+      terminal: term,
+      backend,
+      messages: getMessages('en'),
+      locale: 'en',
+      pageContext,
+      welcome: 'welcome',
+      width: await loadXtermCodePointWidth(),
+      onEvent: (event) => events.push(event),
+    })
+    await session.start()
+    await until(() => session.ready, 'the prompt')
+  }, BOOT_TIMEOUT)
+
+  afterAll(() => {
+    session.dispose()
+    backend.dispose()
+  })
+
+  it('runs the finished statements of an unfinished paste and continues its last one', async () => {
+    const rows = screen().length
+    const ran = commands()
+    session.input(paste('z = 5\nfor i in range(2):'))
+    await until(() => commands() === ran + 1 && screen().at(-1) === '>>> for i in range(2):', 'the open loop')
+    await type('\r')
+    await until(() => screen().at(-1) === '... ', 'a continuation')
+    await type('    print(i + z)\r')
+    await until(() => screen().at(-1) === '... ', 'the next continuation')
+    await type('\r')
+    await until(() => commands() === ran + 2 && session.ready && screen().at(-1) === '>>> ', 'the loop to run')
+    expect(screen().slice(rows - 1)).toEqual([
+      '>>> z = 5',
+      '>>> for i in range(2):',
+      '...     print(i + z)',
+      '... ',
+      '5',
+      '6',
+      '>>> ',
+    ])
+  }, RUN_TIMEOUT)
+
+  it('runs the finished statements of an unfinished run() and ends it with exit 2', async () => {
+    const rows = screen().length
+    const failed = errors().length
+    const report = await session.run('w = 7\nfor j in range(2):')
+    await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt')
+    expect(report).toEqual({ exitCode: 2, output: '' })
+    expect(errors().slice(failed)).toEqual([{ type: 'error', phase: 'run', message: INCOMPLETE }])
+    expect(await inspect('w')).toBe('7')
+    expect(screen().slice(rows - 1)).toEqual(['>>> w = 7', '>>> for j in range(2):', '... ', '^C', '>>> '])
+  }, RUN_TIMEOUT)
+
+  it('runs every finished statement of each prefix of a program once and continues an unfinished last one', async () => {
+    const outcomes: unknown[] = []
+    const expected: unknown[] = []
+    for (let count = 1; count <= PROGRAM.length; count += 1) {
+      const text = PROGRAM.slice(0, count).join('\n')
+      const wanted = expectationOf(count)
+      await inspect("log = ['stale']")
+      const ran = commands()
+      session.input(paste(`${text}\n`))
+      const prompt = wanted.paste.open ? '... ' : '>>> '
+      await until(
+        () => commands() === ran + wanted.paste.commands && session.ready && screen().at(-1) === prompt,
+        `the paste of ${count} lines`,
+      )
+      await sleep(30)
+      const pasted = { commands: commands() - ran, open: screen().at(-1) === '... ' }
+      if (pasted.open) {
+        await type('\x03')
+        await until(() => screen().at(-1) === '>>> ', 'the prompt after Ctrl+C')
+      }
+      const pasteLog = await inspect('print(log)')
+      await inspect("log = ['stale']")
+      const failed = errors().length
+      const report = await session.run(text)
+      await until(() => session.ready && screen().at(-1) === '>>> ', `the run of ${count} lines`)
+      const incomplete = errors().slice(failed).some((event) => event.type === 'error' && event.message === INCOMPLETE)
+      outcomes.push([count, pasted, pasteLog, report.exitCode, incomplete, await inspect('print(log)')])
+      expected.push([
+        count,
+        { commands: wanted.paste.commands, open: wanted.paste.open },
+        wanted.paste.log,
+        wanted.run.exitCode,
+        wanted.run.exitCode === 2,
+        wanted.run.log,
+      ])
+    }
+    expect(outcomes).toEqual(expected)
+  }, 180_000)
+})

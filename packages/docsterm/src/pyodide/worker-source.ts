@@ -147,6 +147,8 @@ def is_complete(source):
     try:
         with warnings.catch_warnings(action='ignore'):
             return _compiler(source, '<python-input>', 'single') is not None
+    except SyntaxError:
+        return not _unfinished(source.split('\n'))
     except BaseException:
         return True
 
@@ -196,12 +198,31 @@ def _dedented(text):
     return [line[len(margin):] if line.startswith(margin) else '' for line in lines]
 
 
+def _parses(lines):
+    try:
+        _units(lines)
+    except Exception:
+        return False
+    return True
+
+
+def _open_tail(lines):
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
+        if line.strip() and not line[:1].isspace() and _unfinished(lines[index:]) and _parses(lines[:index]):
+            return index
+    return None
+
+
 def split(text):
     lines = _dedented(text)
     try:
         units = _units(lines)
     except Exception:
-        return json.dumps([text])
+        tail = _open_tail(lines)
+        if tail is None:
+            return json.dumps([text])
+        units = [*_units(lines[:tail]), (tail, tail)]
     ends = []
     for start, end in units:
         if ends and start <= ends[-1]:
