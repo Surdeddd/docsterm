@@ -657,7 +657,20 @@ describe('TerminalSession reflow', () => {
     }
   }
 
-  it('keeps the line above the prompt when a frame and a resize land in the same tick', async () => {
+  it('keeps the line above the prompt when a frame that fills the width and a resize land together', async () => {
+    const harness = createHarness(backend({ prompt: '>>> ' }))
+    await settle(harness)
+    harness.session.input('echo first\r')
+    await settle(harness)
+    harness.session.input('\x1b[200~你好\x1b[201~')
+    reflow(harness, 8, 24)
+    await sleep(1)
+    reflow(harness, 37, 6)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '>>> echo first', 'first', '>>> 你好'])
+  })
+
+  it('applies a key typed between two reflows in the same tick', async () => {
     const harness = createHarness(backend())
     await settle(harness)
     harness.session.input('echo first\r')
@@ -682,18 +695,27 @@ describe('TerminalSession reflow', () => {
     expect(cursorOf(harness.term)).toEqual({ x: 5, y: 2 })
   })
 
-  it('restores the whole buffer when a block that fits the screen shrinks and grows back', async () => {
+  it('restores the whole buffer when a block that fits the screen shrinks and grows back with a frame in flight', async () => {
     const harness = createHarness(backend(), { cols: 40, rows: 6 })
     await settle(harness)
     await runWords(harness)
-    harness.session.input('x'.repeat(30))
+    harness.session.input('x'.repeat(29))
     await flush(harness.term)
-    const before = screen(harness.term)
+    harness.session.input('x')
     reflow(harness, 20, 6)
     await settle(harness)
     reflow(harness, 40, 6)
     await settle(harness)
-    expect(screen(harness.term)).toEqual(before)
+    expect(screen(harness.term)).toEqual([
+      ...BANNER,
+      '$ echo alpha',
+      'alpha',
+      '$ echo bravo',
+      'bravo',
+      '$ echo charlie',
+      'charlie',
+      `$ ${'x'.repeat(30)}`,
+    ])
   })
 
   it('keeps every output once when a block taller than the screen reflows (known limit: a stale copy of the block stays above)', async () => {
@@ -716,17 +738,18 @@ describe('TerminalSession reflow', () => {
     expect(rows.slice(-2)).toEqual(chunks(`$ ${line}`, 40))
   })
 
-  it('restores the whole buffer around a two-line prompt that shrinks and grows back', async () => {
+  it('restores the whole buffer around a two-line prompt that shrinks and grows back with a frame in flight', async () => {
     const harness = createHarness(backend({ prompt: 'dir /x\n$ ' }))
     await settle(harness)
-    harness.session.input('abc')
+    const line = 'y'.repeat(25)
+    harness.session.input(line.slice(0, -1))
     await flush(harness.term)
-    const before = screen(harness.term)
-    reflow(harness, 20, 6)
+    harness.session.input(line.slice(-1))
+    reflow(harness, 20, 8)
     await settle(harness)
     reflow(harness, 80, 24)
     await settle(harness)
-    expect(screen(harness.term)).toEqual(before)
+    expect(screen(harness.term)).toEqual([...BANNER, 'dir /x', `$ ${line}`])
   })
 
   it('applies a reflow whose write callback runs at once after user input', async () => {

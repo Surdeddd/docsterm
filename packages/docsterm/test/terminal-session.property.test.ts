@@ -657,6 +657,18 @@ const LOST_OUTPUT = [
       { type: 'resize', cols: 37, rows: 6 },
     ],
   },
+  {
+    prompt: 'dir /x\n$ ',
+    ops: [
+      { type: 'run', text: 'i\ns 12' },
+      { type: 'resize', cols: 10, rows: 10 },
+      { type: 'check' },
+      { type: 'input', data: 'zz top' },
+      { type: 'input', data: 't' },
+      { type: 'input', data: 'f' },
+      { type: 'resize', cols: 37, rows: 3 },
+    ],
+  },
 ] as const
 
 describe('TerminalSession property: sequences that lost output', () => {
