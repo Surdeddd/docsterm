@@ -569,6 +569,35 @@ describe('ctx.exec', () => {
     ])
   })
 
+  it('does not commit a directory that a later setCwd replaced as a change of the command', async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const custom = createShellBackend({
+      files: { src: {}, x: {} },
+      cwd: '/',
+      env: { HOME: '/' },
+      colors: false,
+      commands: {
+        both: async (ctx) => {
+          await Promise.all([ctx.exec?.(['first']), ctx.exec?.(['second'])])
+          return `${ctx.env.PWD} ${ctx.env.OLDPWD} ${ctx.env.A}\n`
+        },
+        first: async (ctx) => {
+          ctx.setCwd('/src')
+          ctx.env.A = '1'
+          await tick()
+          await tick()
+          return {}
+        },
+        second: async (ctx) => {
+          await tick()
+          ctx.setCwd('/x')
+          return {}
+        },
+      },
+    })
+    expect(await plain(custom.run('both; pwd; echo "$PWD $OLDPWD $A"'))).toEqual({ output: '/x /src 1\n/x\n/x /src 1', exitCode: 0 })
+  })
+
   it('refuses an interactive program the way a pipeline does', async () => {
     const custom = execShell()
     const { written, context } = runContext()

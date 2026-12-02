@@ -661,7 +661,7 @@ interface Caller extends Streams {
   readonly follow?: (values: Env) => void
 }
 
-const writeResult =(value: unknown, { stdout, stderr }: Streams): number => {
+const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
   const result = normalizeResult(value)
   if (result.stdout) stdout.write(result.stdout)
   if (result.stderr) stderr.write(result.stderr)
