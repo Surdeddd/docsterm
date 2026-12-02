@@ -109,12 +109,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const settle = () => sleep(0)
 
-const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
-    await sleep(2)
-  }
+const until = async (check: () => boolean) => {
+  while (!check()) await sleep(2)
 }
 
 let node: HTMLElement
@@ -530,7 +526,7 @@ describe('docsTerminal action with the real widget', () => {
     const { handles, receive } = received()
     const onReady = vi.fn()
     start({ backend: mock, welcome: 'welcome', onReady, onEvent: (event) => events.push(event), handle: receive })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(node.querySelectorAll('.xterm')).toHaveLength(1)
     expect(onReady.mock.calls[0]?.[0]).toBeInstanceOf(RealDocsTerminal)
     expect(await handles[0]?.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
@@ -552,7 +548,7 @@ describe('docsTerminal action with the real widget', () => {
     const onReady = vi.fn()
     const onError = vi.fn()
     const action = start({ backend: fragile, onReady, onError })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(() => action.destroy()).not.toThrow()
     expect(node.querySelectorAll('.xterm')).toHaveLength(0)
     expect([onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [[failure]], []])

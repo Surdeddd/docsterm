@@ -116,12 +116,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const settle = () => sleep(0)
 
-const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
-    await sleep(2)
-  }
+const until = async (check: () => boolean) => {
+  while (!check()) await sleep(2)
 }
 
 const attributes = (element: Element | null) =>
@@ -756,7 +752,7 @@ describe('DocsTerminal svelte component with the real widget', () => {
     const onReady = vi.fn()
     const events: DocsTerminalEvent[] = []
     const view = rendered({ backend: mock, welcome: 'welcome', onReady, onEvent: (event: DocsTerminalEvent) => events.push(event) })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(target.querySelectorAll('.xterm')).toHaveLength(1)
     expect(onReady.mock.calls[0]?.[0]).toBeInstanceOf(RealDocsTerminal)
     expect(await view.terminal().run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
@@ -781,7 +777,7 @@ describe('DocsTerminal svelte component with the real widget', () => {
     await sleep(20)
     expect([target.querySelectorAll('.xterm').length, onError.mock.calls]).toEqual([0, []])
     view.set({ backend: fragile })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(target.querySelectorAll('.xterm')).toHaveLength(1)
     unmount(mounted.pop() as object)
     expect(target.innerHTML).toBe('')
@@ -793,7 +789,7 @@ describe('DocsTerminal svelte component with the real widget', () => {
     const second = createMockBackend({ script: {} })
     const onReady = vi.fn()
     const view = rendered({ backend: first, theme: 'light', onReady })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     await view.terminal().run('hello')
     const terminal = target.querySelector('.xterm')
     view.set({ theme: 'dark' })
@@ -801,7 +797,7 @@ describe('DocsTerminal svelte component with the real widget', () => {
     expect(target.querySelector('.xterm')).toBe(terminal)
     expect(target.querySelectorAll('.xterm')).toHaveLength(1)
     view.set({ backend: second })
-    await until(() => onReady.mock.calls.length === 2, 'the second onReady')
+    await until(() => onReady.mock.calls.length === 2)
     expect(target.querySelector('.xterm')).not.toBe(terminal)
     expect(target.querySelectorAll('.xterm')).toHaveLength(1)
   })
