@@ -24,6 +24,7 @@ const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
 const SIGNAL_KEY = /[\u0003\u001a\u001c]/
 const HOLD_MS = 150
+const RELEASE_RETRY_MS = 1000
 const PROMPT_WAIT_MS = 10_000
 const INIT_FALLBACK_MS = 3000
 const SIZE_LIMIT = 1000
@@ -75,6 +76,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let resizePending = false
   let throttled = false
   let idlePaused = false
+  let lostBoundary = false
   let lastPong = 0
   let creation = null
   const destroyings = new Set()
@@ -217,6 +219,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }
     flushResize()
     armTimeout(run)
+    if (lostBoundary) {
+      lostBoundary = false
+      notice(run, 'lostBoundary')
+    }
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
   }
 
@@ -241,12 +247,31 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const enterPromptWait = () => {
     shell = 'prompt-wait'
     clearTimeout(promptTimer)
-    promptTimer = setTimeout(() => {
-      if (shell !== 'prompt-wait') return
-      log('prompt-fallback')
-      shell = 'prompt'
-      startQueued()
-    }, PROMPT_WAIT_MS)
+    const since = Date.now()
+    const retry = () => {
+      promptTimer = setTimeout(() => {
+        if (shell !== 'prompt-wait') return
+        if (Date.now() - since < PROMPT_WAIT_MS) {
+          sandbox.write(release)
+          retry()
+          return
+        }
+        log('boundary-lost')
+        void replaceLost()
+      }, RELEASE_RETRY_MS)
+    }
+    retry()
+  }
+
+  const replaceLost = async () => {
+    lostBoundary = true
+    await teardown()
+    if (disposed) return
+    try {
+      await boot()
+    } catch {
+      if (!disposed) close(1011, 'sandbox unavailable')
+    }
   }
 
   const interrupt = (reason) => {

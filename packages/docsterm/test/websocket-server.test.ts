@@ -1108,6 +1108,24 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 40_000)
 
+  it('replaces a sandbox whose boundary never ends, with a notice on the next command', async () => {
+    const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(strict.url)
+      const setup = 'stty() { command stty "$@"; case "$*" in *-icanon*) while :; do head -n 1 >/dev/null; done ;; esac; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      const started = Date.now()
+      await new Promise((resolve) => setTimeout(resolve, 9000))
+      expect(await client.run(2, 'echo hi')).toMatchObject({
+        output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\nhi\r\n',
+        code: 0,
+      })
+      expect(Date.now() - started).toBeLessThan(15_000)
+    } finally {
+      await strict.stop()
+    }
+  }, 40_000)
+
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
     try {
