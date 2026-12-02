@@ -44,6 +44,8 @@ const paste = (text: string) => `\x1b[200~${text}\x1b[201~`
 
 const PROGRAM = [
   "log = ['start']",
+  '# install the helper',
+  'pip install six',
   "def add(a, mark=log.append('def')):",
   '',
   '    return a + 1',
@@ -79,21 +81,44 @@ interface Statement {
 
 const STATEMENTS: Statement[] = [
   { start: 0, end: 0, marks: ['start'], compound: false },
-  { start: 1, end: 3, marks: ['def'], compound: true },
-  { start: 4, end: 5, marks: ['class'], compound: true },
-  { start: 6, end: 9, marks: ['if'], compound: true },
-  { start: 10, end: 11, marks: ['for'], compound: true },
-  { start: 12, end: 13, marks: ['with'], compound: true },
-  { start: 14, end: 16, marks: ['decorated'], compound: true },
-  { start: 17, end: 20, marks: ['try', 'except'], compound: true },
-  { start: 21, end: 23, marks: [2], compound: false },
-  { start: 24, end: 24, marks: [], compound: false },
+  { start: 2, end: 2, marks: ['pip'], compound: false },
+  { start: 3, end: 5, marks: ['def'], compound: true },
+  { start: 6, end: 7, marks: ['class'], compound: true },
+  { start: 8, end: 11, marks: ['if'], compound: true },
+  { start: 12, end: 13, marks: ['for'], compound: true },
+  { start: 14, end: 15, marks: ['with'], compound: true },
+  { start: 16, end: 18, marks: ['decorated'], compound: true },
+  { start: 19, end: 22, marks: ['try', 'except'], compound: true },
+  { start: 23, end: 25, marks: [2], compound: false },
+  { start: 26, end: 26, marks: [], compound: false },
 ]
 
-const IF_WITHOUT_ELSE = { start: 6, lines: 2 }
+const IF_WITHOUT_ELSE = { start: 8, lines: 2 }
+
+const FAKE_PIP = [
+  'import sys, types, __main__',
+  "fake = types.ModuleType('micropip')",
+  'async def install(requirements, **options):',
+  "    __main__.log.append('pip')",
+  'fake.install = install',
+  "sys.modules['micropip'] = fake",
+].join('\n')
 
 const listed = (marks: Array<string | number>) =>
   `[${marks.map((mark) => (typeof mark === 'number' ? String(mark) : `'${mark}'`)).join(', ')}]`
+
+const textsOf = (statements: Statement[], count: number) =>
+  statements.map((statement, index) => {
+    const from = (statements[index - 1]?.end ?? -1) + 1
+    const to = index === statements.length - 1 ? count - 1 : statement.end
+    const lines = PROGRAM.slice(from, to + 1)
+    while (lines[0] === '') lines.shift()
+    while (lines.at(-1) === '') lines.pop()
+    return lines.join('\n')
+  })
+
+const padded = (texts: string[], last: Statement | undefined) =>
+  last?.compound === true ? [...texts.slice(0, -1), `${texts.at(-1)}\n`] : texts
 
 const expectationOf = (count: number) => {
   const whole = STATEMENTS.filter((statement) => statement.end < count)
@@ -103,14 +128,21 @@ const expectationOf = (count: number) => {
     const open = whole.at(-1)?.compound === true
     const ran = open ? whole.slice(0, -1) : whole
     return {
-      paste: { open, commands: ran.length, log: listed(ran.flatMap((statement) => statement.marks)) },
-      run: { exitCode: 0, log: listed(marks) },
+      paste: {
+        open,
+        commands: textsOf(whole, count).slice(0, ran.length),
+        log: listed(ran.flatMap((statement) => statement.marks)),
+      },
+      run: { exitCode: 0, commands: padded(textsOf(whole, count), whole.at(-1)), log: listed(marks) },
     }
   }
   const closed = cut.start === IF_WITHOUT_ELSE.start && count - cut.start === IF_WITHOUT_ELSE.lines
+  const texts = textsOf([...whole, cut], count)
   return {
-    paste: { open: true, commands: whole.length, log: listed(marks) },
-    run: closed ? { exitCode: 0, log: listed([...marks, ...cut.marks]) } : { exitCode: 2, log: listed(marks) },
+    paste: { open: true, commands: texts.slice(0, -1), log: listed(marks) },
+    run: closed
+      ? { exitCode: 0, commands: padded(texts, cut), log: listed([...marks, ...cut.marks]) }
+      : { exitCode: 2, commands: texts.slice(0, -1), log: listed(marks) },
   }
 }
 
@@ -213,7 +245,10 @@ describe('Python blocks through a terminal session', () => {
     await type('if True:\r')
     await until(() => session.ready && screen().length === rows + 1 && screen().at(-1) === '... ', 'the continuation')
     await type('    a = 1\r')
-    await until(() => session.ready && screen().length === rows + 2 && screen().at(-1) === '... ', 'the next continuation')
+    await until(
+      () => session.ready && screen().length === rows + 2 && screen().at(-1) === '... ',
+      'the next continuation',
+    )
     session.input(paste('for i in range(2):\n'))
     await until(
       () => session.ready && screen().length >= rows + 3 && ['... ', '>>> '].includes(screen().at(-1) ?? ''),
@@ -256,14 +291,20 @@ describe('Python blocks through a terminal session', () => {
       const rows = screen().length
       const before = commands()
       session.input(paste(text))
-      await until(() => commands() === before + 1 && session.ready && screen().at(-1) === '... ', 'the open continuation')
+      await until(
+        () => commands() === before + 1 && session.ready && screen().at(-1) === '... ',
+        'the open continuation',
+      )
       await sleep(30)
       expect([text, commands() - before, screen().at(-1)]).toEqual([text, 1, '... '])
       for (const key of keys) {
         await type(key)
         await until(() => session.ready && ['... ', '>>> '].includes(screen().at(-1) ?? ''), 'the next line')
       }
-      await until(() => commands() === before + 2 && session.ready && screen().at(-1) === '>>> ', 'the joined line to run')
+      await until(
+        () => commands() === before + 2 && session.ready && screen().at(-1) === '>>> ',
+        'the joined line to run',
+      )
       expect([text, screen().slice(rows - 1)]).toEqual([text, pasted])
       expect([text, await inspect('print(a, b)')]).toEqual([text, '1 3'])
       await inspect("for name in ('a', 'b'): globals().pop(name, None)")
@@ -310,7 +351,12 @@ describe('Python blocks through a terminal session', () => {
     const ran = commands()
     const report = await session.run(lines.join('\n'))
     await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt')
-    const error = ['  File "<python-input-N>", line 1', '    long0 = = 0', '            ^', 'SyntaxError: invalid syntax']
+    const error = [
+      '  File "<python-input-N>", line 1',
+      '    long0 = = 0',
+      '            ^',
+      'SyntaxError: invalid syntax',
+    ]
     expect({ ...report, output: report.output.replace(/<python-input-\d+>/g, '<python-input-N>') }).toEqual({
       exitCode: 1,
       output: `${error.join('\n')}\n`,
@@ -325,41 +371,54 @@ describe('Python blocks through a terminal session', () => {
   }, RUN_TIMEOUT)
 
   it('runs every finished statement of each prefix of a program once and continues an unfinished last one', async () => {
+    expect(await inspect(FAKE_PIP)).toBe('')
+    const texts = (from: number) =>
+      events.slice(from).flatMap((event) => (event.type === 'command' ? [event.command] : []))
     const outcomes: unknown[] = []
     const expected: unknown[] = []
-    for (let count = 1; count <= PROGRAM.length; count += 1) {
-      const text = PROGRAM.slice(0, count).join('\n')
-      const wanted = expectationOf(count)
-      await inspect("log = ['stale']")
-      const ran = commands()
-      session.input(paste(`${text}\n`))
-      const prompt = wanted.paste.open ? '... ' : '>>> '
-      await until(
-        () => commands() === ran + wanted.paste.commands && session.ready && screen().at(-1) === prompt,
-        `the paste of ${count} lines`,
-      )
-      await sleep(30)
-      const pasted = { commands: commands() - ran, open: screen().at(-1) === '... ' }
-      if (pasted.open) {
-        await type('\x03')
-        await until(() => screen().at(-1) === '>>> ', 'the prompt after Ctrl+C')
+    for (const margin of ['', '    ']) {
+      for (let count = 1; count <= PROGRAM.length; count += 1) {
+        const text = PROGRAM.slice(0, count)
+          .map((line) => (line === '' ? '' : `${margin}${line}`))
+          .join('\n')
+        const wanted = expectationOf(count)
+        await inspect("log = ['stale']")
+        const ran = commands()
+        const pasteFrom = events.length
+        session.input(paste(`${text}\n`))
+        const prompt = wanted.paste.open ? '... ' : '>>> '
+        await until(
+          () => commands() === ran + wanted.paste.commands.length && session.ready && screen().at(-1) === prompt,
+          `the paste of ${count} lines with margin ${JSON.stringify(margin)}`,
+        )
+        await sleep(30)
+        const pasted = { commands: texts(pasteFrom), open: screen().at(-1) === '... ' }
+        if (pasted.open) {
+          await type('\x03')
+          await until(() => screen().at(-1) === '>>> ', 'the prompt after Ctrl+C')
+        }
+        const pasteLog = await inspect('print(log)')
+        await inspect("log = ['stale']")
+        const runFrom = events.length
+        const report = await session.run(text)
+        await until(() => session.ready && screen().at(-1) === '>>> ', `the run of ${count} lines`)
+        const incomplete = events
+          .slice(runFrom)
+          .filter((event) => event.type === 'error' && event.message === INCOMPLETE).length
+        const runLog = await inspect('print(log)')
+        outcomes.push([margin, count, pasted, pasteLog, report.exitCode, texts(runFrom), incomplete, runLog])
+        expected.push([
+          margin,
+          count,
+          { commands: wanted.paste.commands, open: wanted.paste.open },
+          wanted.paste.log,
+          wanted.run.exitCode,
+          wanted.run.commands,
+          wanted.run.exitCode === 2 ? 1 : 0,
+          wanted.run.log,
+        ])
       }
-      const pasteLog = await inspect('print(log)')
-      await inspect("log = ['stale']")
-      const failed = errors().length
-      const report = await session.run(text)
-      await until(() => session.ready && screen().at(-1) === '>>> ', `the run of ${count} lines`)
-      const incomplete = errors().slice(failed).some((event) => event.type === 'error' && event.message === INCOMPLETE)
-      outcomes.push([count, pasted, pasteLog, report.exitCode, incomplete, await inspect('print(log)')])
-      expected.push([
-        count,
-        { commands: wanted.paste.commands, open: wanted.paste.open },
-        wanted.paste.log,
-        wanted.run.exitCode,
-        wanted.run.exitCode === 2,
-        wanted.run.log,
-      ])
     }
     expect(outcomes).toEqual(expected)
-  }, 180_000)
+  }, 360_000)
 })
