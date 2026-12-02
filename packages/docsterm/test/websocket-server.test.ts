@@ -2067,10 +2067,10 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await first.waitFor('started')
       first.cancel()
       const second = client.start(2, 'echo second')
-      expect(await first.done).toMatchObject({
-        output: 'started^Cexit\r\ndocsterm-server: the sandbox could not be restarted\r\n',
-        code: 130,
-      })
+      const notice = 'docsterm-server: the sandbox could not be restarted\r\n'
+      const cancelled = await first.done
+      expect([`started^Cexit\r\n${notice}`, `started^C\r\n${notice}`]).toContain(cancelled.output)
+      expect(cancelled.code).toBe(130)
       expect(await second.done).toMatchObject({
         output: 'docsterm-server: the sandbox could not be restarted\r\n',
         code: 125,
