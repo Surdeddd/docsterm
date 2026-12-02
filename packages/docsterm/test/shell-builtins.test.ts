@@ -2030,6 +2030,14 @@ describe('review round 1', () => {
     expect(await sb.sh('find /dev -empty')).toEqual(ok(''))
   })
 
+  it('lists no . or .. for a removed working directory [R-7]', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('mkdir d; cd d; rm -r ../d; ls -a; echo $?; ls -aR .; echo $?')).toEqual({
+      output: '0\n.:\n0',
+      exitCode: 0,
+    })
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =

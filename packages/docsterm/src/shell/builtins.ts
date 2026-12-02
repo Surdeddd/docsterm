@@ -606,8 +606,14 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const headers = operands.length > 1 || has('R')
   const all = lastOf(options, ['a', 'A'])
   const visit = (dir: Listed): void => {
-    const names = ctx.fs.list(dir.path) ?? []
-    const shown = all === 'a' ? ['.', '..', ...names] : all === 'A' ? names : names.filter((name) => !name.startsWith('.'))
+    const listed = ctx.fs.list(dir.path)
+    const names = listed ?? []
+    const shown =
+      all === 'a' && listed !== null
+        ? ['.', '..', ...names]
+        : all === undefined
+          ? names.filter((name) => !name.startsWith('.'))
+          : names
     const entries = order(
       shown.map((name) => {
         const path = name === '.' ? dir.path : name === '..' ? dirnameOf(dir.path) : joinPath(dir.path, name)
