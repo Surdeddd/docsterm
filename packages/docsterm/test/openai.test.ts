@@ -694,6 +694,16 @@ describe('createOpenAIProvider errors', () => {
     expect(call(calls, 1).body).toEqual(suggestBody({ max_tokens: 4096 }))
   })
 
+  it('retries without response_format after a 422 that names it', async () => {
+    const { ai, calls } = provider(
+      { baseURL: 'https://gateway.acme.dev/v1', jsonMode: 'schema' },
+      () => jsonResponse({ detail: 'response_format: json_schema is not supported' }, 422),
+      () => chatResponse('{"command":"orbit deploy","explanation":"ships it"}'),
+    )
+    await expect(ai.suggestCommand(suggestInput)).resolves.toEqual({ command: 'orbit deploy', explanation: 'ships it' })
+    expect(calls.map((recorded) => recorded.body.response_format)).toEqual([SCHEMA_FORMAT, undefined])
+  })
+
   it('retries only once and only for response_format errors', async () => {
     const mention = () => jsonResponse({ error: { message: 'response_format json_schema is not supported' } }, 400)
     const twice = provider({}, mention, mention)

@@ -496,7 +496,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
       const fallback = serviceError(input.locale)
       const format = responseFormat()
       let response = await post(format ? { ...base, response_format: format } : base, input.signal)
-      if (format && response.status === 400) {
+      if (format && (response.status === 400 || response.status === 422)) {
         const failure = await httpFailure(response, input.signal, fallback)
         if (!/response_format/i.test(failure.body)) throw failure.error
         response = await post(base, input.signal)
