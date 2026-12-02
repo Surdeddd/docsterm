@@ -613,6 +613,17 @@ describe('a removed working directory', () => {
       [['mkdir d; cd d; echo $(rm -r ../d; touch y); ls y', `\n${MOVED}y\n`]],
     ],
     [
+      'the notice follows the output of the command that removed the directory [P-4]',
+      [
+        ['mkdir d; cd d; rm -rv ../d', `removed directory '../d'\n${MOVED}`],
+        ['mkdir e; cd e; wipe', `wiped\n${MOVED}`],
+      ],
+    ],
+    [
+      'a pipe with 2>&1 does not carry the notice [P-4]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b 2>&1 | cat', `a b\n${MOVED}`]],
+    ],
+    [
       'a page command that moves to a missing path [P-3]',
       [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
     ],
@@ -629,6 +640,10 @@ describe('a removed working directory', () => {
         goto: (ctx) => {
           ctx.setCwd(ctx.argv[1] ?? '/')
           return ''
+        },
+        wipe: (ctx) => {
+          ctx.fs.remove(ctx.cwd, true)
+          return 'wiped\n'
         },
       },
     })
