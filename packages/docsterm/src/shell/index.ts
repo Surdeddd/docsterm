@@ -428,7 +428,10 @@ const substitute = async (script: Script, scope: Scope): Promise<string> => {
     scope.substitution.status = 1
   }
   if (scope.rt.stopped()) throw new Unwind('stop', CANCELLED.exitCode)
-  return output.text().replace(/\n+$/, '')
+  const text = output.text()
+  let end = text.length
+  while (end > 0 && text[end - 1] === '\n') end -= 1
+  return text.slice(0, end)
 }
 
 const assignmentName = (assignment: Assignment): string => `${assignment.name}${assignment.append ? '+=' : '='}`

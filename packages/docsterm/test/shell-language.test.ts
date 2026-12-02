@@ -580,6 +580,16 @@ describe('pattern matching stays safe', () => {
     expect((await runLine(createDemoShell(), 'echo {a,{b,{c,d}}}x {a{b,c}} {x{a,b}')).screen).toBe('ax bx cx dx {ab} {ac} {xa {xb\n')
   }, HEAVY_TIMEOUT)
 
+  it('trims the trailing newlines of a substitution in linear time', async () => {
+    const tree = demoTree()
+    const blank = `${'\n'.repeat(100_000)}x\n\n`
+    const shell = createDemoShell({ files: { project: { ...tree.project, 'blank.txt': blank } } })
+    const started = Date.now()
+    const result = await runLine(shell, 'X=$(cat blank.txt); echo ${#X}')
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe('100001\n')
+  })
+
   it('treats a reversed bracket range as text', async () => {
     const result = await runLine(createDemoShell(), 'echo [z-a]* [!R]*.csv [[:upper:]]*')
     expect(result).toEqual({
