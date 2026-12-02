@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "smoke": "node smoke.mjs"
+    "smoke": "node run.mjs"
   },
   "dependencies": {
     "@angular/common": "^22.3.0",
