@@ -1980,6 +1980,19 @@ describe('review round 1', () => {
     expect(await sb.sh('cp -rv src/sub/. /')).toEqual(ok("'src/sub/./y.md' -> '/./y.md'\n"))
     expect(sb.fs.read('/y.md')).toBe('why\n')
   })
+
+  it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    const line =
+      'mkdir d; cd d; rm -r ../d; cat ../nums.txt; ls ..; wc -l ../nums.txt; cp ../nums.txt ../b.txt; ' +
+      'find .. -maxdepth 1 -name b.txt; ls ../..; cat ../nope/../nums.txt'
+    expect(await shell.run(line)).toEqual({
+      output:
+        `${NUMS}access.log  nums.txt  README.md  regions.csv  src\n4 ../nums.txt\n../b.txt\nhome  project\n` +
+        'cat: ../nope/../nums.txt: No such file or directory',
+      exitCode: 1,
+    })
+  })
 })
 
 describe('golden table through createShellBackend', () => {

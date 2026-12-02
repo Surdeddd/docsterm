@@ -86,13 +86,15 @@ export class ShellFileSystem {
   resolvePhysical(cwd: string, path: string): string {
     if (path === '') throw new FsError('ENOENT', path)
     let current = path.startsWith('/') ? '/' : normalizePath(cwd)
+    let fromCwd = !path.startsWith('/')
     for (const segment of path.split('/')) {
       if (segment === '') continue
       if (segment !== '.' && segment !== '..') {
         current = current === '/' ? `/${segment}` : `${current}/${segment}`
+        fromCwd = false
         continue
       }
-      if (!this.isDir(current)) throw new FsError(this.blocked(current) ? 'ENOTDIR' : 'ENOENT', path)
+      if (!fromCwd && !this.isDir(current)) throw new FsError(this.blocked(current) ? 'ENOTDIR' : 'ENOENT', path)
       if (segment === '..') current = dirnameOf(current)
     }
     return current
