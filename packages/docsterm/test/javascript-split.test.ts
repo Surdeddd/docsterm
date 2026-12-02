@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createJavaScriptBackend } from '../src/javascript/index.js'
+import { excess } from './timing.js'
 
 const backend = () => {
   const createWorker = vi.fn(() => {
@@ -46,9 +47,70 @@ describe('split', () => {
     expect(await split(`\n\n${fn}\n\n\ntotal([1, 2])\n\n`)).toEqual([fn, 'total([1, 2])'])
   })
 
-  it('gives back the text as one piece when it does not parse', async () => {
-    expect(await split('const x = \n1 +\n')).toEqual(['const x = \n1 +\n'])
-    expect(await split('a()\nb(')).toEqual(['a()\nb('])
+  it('gives back a wrong text as one piece, even when it also ends unfinished', async () => {
+    expect(await split('let x = 1\nlet y = ;\nx')).toEqual(['let x = 1\nlet y = ;\nx'])
+    expect(await split('let x = 1\nlet y = ;\nfoo(\n')).toEqual(['let x = 1\nlet y = ;\nfoo(\n'])
+    expect(await split('let x = 1\nlet x = [')).toEqual(['let x = 1\nlet x = ['])
+    expect(await split('a()\n{\n  "a": 1,')).toEqual(['a()\n{\n  "a": 1,'])
+    expect(await split('{ a b\n')).toEqual(['{ a b\n'])
+  })
+
+  it('gives the finished statements before an unfinished tail as pieces, and the tail as the last piece', async () => {
+    expect(await split('let x = 1\nfoo(')).toEqual(['let x = 1', 'foo('])
+    expect(await split('a()\nb(')).toEqual(['a()', 'b('])
+    expect(await split('// setup\nconst a = 1\n\nconst b = 2\n\n// call\nfoo(a,\n  b,\n')).toEqual([
+      '// setup\nconst a = 1',
+      'const b = 2',
+      '// call\nfoo(a,\n  b,',
+    ])
+    expect(await split('#!/usr/bin/env node\nconsole.log(1)\nfoo(')).toEqual(['#!/usr/bin/env node\nconsole.log(1)', 'foo('])
+    expect(await split('a();\n;\nb(')).toEqual(['a();', ';\nb('])
+    expect(await split('a()\nb()\n/* note')).toEqual(['a()', 'b()\n/* note'])
+  })
+
+  it('keeps an unfinished tail with the statements that share its line, or that it continues', async () => {
+    expect(await split('x = 1\na(); b(\n  1,')).toEqual(['x = 1', 'a(); b(\n  1,'])
+    expect(await split('a = b\n(c')).toEqual(['a = b\n(c'])
+    expect(await split('const x = \n1 +\n')).toEqual(['const x = \n1 +'])
+    expect(await split('\n\n{\n  "a": 1,\n')).toEqual(['{\n  "a": 1,'])
+  })
+
+  it('drops blank lines after an unfinished tail, but keeps those inside an unfinished template or comment', async () => {
+    expect(await split('let x = 1\nfoo(\n\n\n')).toEqual(['let x = 1', 'foo('])
+    expect(await split('const a = 1\nconst s = `line\n\n')).toEqual(['const a = 1', 'const s = `line\n'])
+    expect(await split('a()\nb()\n/* note\n\n')).toEqual(['a()', 'b()\n/* note\n'])
+    expect(await split("const a = 1\nconst s = 'one \\\n")).toEqual(['const a = 1', "const s = 'one \\"])
+  })
+
+  it('keeps an unfinished block whole when a statement before the tail reaches a name the tail hoists', async () => {
+    const whole = [
+      'main()\nfunction main() {\n  return 1',
+      'console.log(v)\nvar v = [',
+      'console.log(w)\nfor (var i = 0, w = 1; i < 2; i++) {',
+      'function f() { return 1 }\nf()\nfunction f() {',
+      'function total() { return sum() }\ntotal()\nfunction sum() {',
+      'gen()\nfunction* gen() {',
+      'console.log(k)\nfor (var k in obj) {',
+      "'use strict'\nx = 1\nfoo(",
+      '"directive"\n"use strict"\nx = 1\nfoo(',
+    ]
+    for (const text of whole) expect(await split(text)).toEqual([text])
+  })
+
+  it('splits before an unfinished tail whose hoisted names nothing before it reaches', async () => {
+    expect(await split('const items = [1]\nfunction total() {\n  return items.length')).toEqual([
+      'const items = [1]',
+      'function total() {\n  return items.length',
+    ])
+    expect(await split('var x = 1\nx\nvar x = [')).toEqual(['var x = 1', 'x', 'var x = ['])
+    expect(await split('const list = [1]\nvar total = list.reduce((a, b) => a + b,')).toEqual([
+      'const list = [1]',
+      'var total = list.reduce((a, b) => a + b,',
+    ])
+    expect(await split('obj.start()\nconst run = function start() {')).toEqual(['obj.start()', 'const run = function start() {'])
+    expect(await split('for (var k in obj) {}\nobj\nvar later = [')).toEqual(['for (var k in obj) {}', 'obj', 'var later = ['])
+    expect(await split('("use strict")\nx = 1\nfoo(')).toEqual(['("use strict")', 'x = 1', 'foo('])
+    expect(await split("1\n'use strict'\nfoo(")).toEqual(['1', "'use strict'", 'foo('])
   })
 
   it('gives no pieces for an empty or blank text, and one piece for a text of comments only', async () => {
@@ -159,6 +221,30 @@ describe('split', () => {
     const parsing = fastest(() => acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true }))
     const splitting = fastest(() => js.split?.(text))
     expect(splitting).toBeLessThan(parsing * 25 + 50)
+  }, 60_000)
+
+  it('cuts a long paste before its unfinished tail in time close to splitting it finished', async () => {
+    const lines: string[] = []
+    for (let index = 0; index < 1000; index += 1) {
+      lines.push(index === 0 ? 'function f0() { return 0 }' : `function f${index}() { return f${index - 1}() }`, `f${index}()`)
+    }
+    const items: string[] = []
+    for (let index = 0; index < 1000; index += 1) items.push(`  ${index},`)
+    const tail = `const data = [\n${items.join('\n')}`
+    const unfinished = `${lines.join('\n')}\n${tail}`
+    const finished = `${unfinished}\n]`
+    const { backend: js } = backend()
+    const pieces = await js.split?.(unfinished)
+    expect(pieces).toHaveLength(2001)
+    expect(pieces?.at(-1)).toBe(tail)
+    expect(await js.split?.(finished)).toHaveLength(2001)
+    const ratio = await excess(
+      async () => js.split?.(unfinished),
+      async () => js.split?.(finished),
+      2,
+      5,
+    )
+    expect(ratio).toBeLessThan(1)
   }, 60_000)
 
   it('answers at once once the parser is loaded', async () => {
