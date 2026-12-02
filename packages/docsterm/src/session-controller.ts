@@ -13,6 +13,7 @@ import {
   type InteractiveRun,
   type Locale,
   type PageContext,
+  type PieceBoundary,
   type RunReport,
   type SuggestInput,
 } from './types.js'
@@ -423,17 +424,25 @@ export class SessionController {
     this.prompt()
   }
 
-  async submit(line: string, source: InputSource = 'typed'): Promise<void> {
+  async submit(line: string, source: InputSource = 'typed', piece?: PieceBoundary): Promise<void> {
     if (this.disposed || this.busyFlag) return
     this.lineState = 'start'
     if (this.pendingSuggestion !== null) return this.confirm(line)
-    if (this.pendingSource !== null) return this.collect(`${this.pendingSource}\n${line}`, this.pendingOrigin)
+    if (this.pendingSource !== null) {
+      const joined = `${this.pendingSource}\n${line}`
+      if (piece === undefined) return this.collect(joined, this.pendingOrigin)
+      return this.proceed(joined, piece === 'close', this.pendingOrigin)
+    }
     const trimmed = line.trim()
+    if (piece === 'open' && trimmed !== '') return this.proceed(line, false, source)
     if (trimmed === '') return this.prompt()
     const { ai } = this.opts
-    if (ai && source === 'typed' && trimmed.startsWith('#')) return this.suggest(ai, trimmed.slice(1).trim())
+    if (ai && source === 'typed' && piece === undefined && trimmed.startsWith('#')) {
+      return this.suggest(ai, trimmed.slice(1).trim())
+    }
     if (BUILTINS.has(trimmed) && (trimmed !== 'explain' || source === 'typed')) return this.builtin(trimmed, source)
-    return this.collect(trimmed, source)
+    if (piece === 'close') return this.proceed(trimmed, true, source)
+    return this.first(line, source)
   }
 
   private async builtin(word: string, origin: CommandSource): Promise<void> {
@@ -463,9 +472,29 @@ export class SessionController {
     return lines
   }
 
-  private async collect(source: string, origin: CommandSource): Promise<void> {
+  private collect(source: string, origin: CommandSource): Promise<void> {
+    return this.judge(source, (complete) => this.proceed(source, complete, origin))
+  }
+
+  private first(line: string, origin: CommandSource): Promise<void> {
+    const text = line.trimStart()
+    const trimmed = text.trimEnd()
+    return this.judge(text, (complete) => {
+      if (!complete || text === trimmed) return this.proceed(text, complete, origin)
+      return this.judge(trimmed, (plain) => this.proceed(plain ? trimmed : text, true, origin))
+    })
+  }
+
+  private judge(source: string, then: (complete: boolean) => Promise<void>): Promise<void> {
     const verdict = this.verdict(source)
-    if (typeof verdict === 'boolean') return this.proceed(source, verdict, origin)
+    return typeof verdict === 'boolean' ? then(verdict) : this.awaitVerdict(source, verdict, then)
+  }
+
+  private async awaitVerdict(
+    source: string,
+    verdict: Promise<boolean>,
+    then: (complete: boolean) => Promise<void>,
+  ): Promise<void> {
     const task = this.begin()
     this.checking = source
     let complete: boolean
@@ -476,11 +505,7 @@ export class SessionController {
     }
     if (!task.current()) return
     this.checking = null
-    if (!complete) {
-      this.abort = null
-      this.setBusy(false)
-    }
-    return this.proceed(source, complete, origin)
+    return then(complete)
   }
 
   private verdict(source: string): boolean | Promise<boolean> {
@@ -495,6 +520,8 @@ export class SessionController {
 
   private async proceed(source: string, complete: boolean, origin: CommandSource): Promise<void> {
     if (!complete) {
+      this.abort = null
+      this.setBusy(false)
       this.pendingSource = source
       this.pendingOrigin = origin
       this.prompt()

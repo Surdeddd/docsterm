@@ -729,7 +729,7 @@ The contract (`Backend` and the related types are exported from `docsterm`):
 - **Exit codes.** `exitCode` must be a finite number; a numeric string is accepted and anything else counts as 0. A non-zero code makes the command the one `explain` talks about. Use 124 for time limits.
 - **Locale.** `context.locale` and `host.locale` (a live value) tell you the reader's language.
 - **Prompt.** `prompt` is read before every prompt, so it can be a getter that follows a working directory.
-- **Continuation.** `isComplete(source)` receives all lines typed so far, joined with `\n`. `false` asks for another line with `continuationPrompt` (default `'... '`); an empty line is appended too, which is how Python ends a block. Ctrl+C drops the pending lines.
+- **Continuation.** `isComplete(source)` receives all lines typed so far, joined with `\n`. The first line comes without its leading spaces. Its trailing spaces are kept when the line is incomplete, or when it is complete only with them (a final backslash and space stay an escaped space), and dropped otherwise. `false` asks for another line with `continuationPrompt` (default `'... '`); an empty line is appended too, which is how Python ends a block. Ctrl+C drops the pending lines.
 - **Description.** `describe()` returns plain text without escape sequences, at most about 600 characters: what runs and which commands or syntax exist. `help` prints it and the AI receives it.
 - **Completion.** `complete({ line, cursor })` returns `{ from, to, candidates }` or `null`; the range is replaced.
 
