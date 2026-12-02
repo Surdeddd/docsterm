@@ -1000,22 +1000,51 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
 
 const MKDIR_SPEC: OptionSpec = { flags: 'pv', values: 'm', long: { mode: 'm', parents: 'p', verbose: 'v' } }
 
+const makeParents = (ctx: CommandContext, operand: string, io: Streams, verbose: boolean): void => {
+  let current = operand.startsWith('/') ? '/' : ctx.cwd
+  const components = [...operand.matchAll(/[^/]+/g)]
+  for (const [position, match] of components.entries()) {
+    const name = match[0]
+    const last = position === components.length - 1
+    const shown = last ? operand : operand.slice(0, match.index + name.length)
+    if (name === '.' || name === '..') {
+      if (name === '..') current = dirnameOf(current)
+      continue
+    }
+    current = joinPath(current, name)
+    if (ctx.fs.isDir(current)) continue
+    if (ctx.fs.exists(current)) {
+      io.err(`mkdir: cannot create directory '${shown}': ${last ? 'File exists' : ENOTDIR}\n`)
+      return
+    }
+    try {
+      ctx.fs.mkdir(current)
+    } catch (error) {
+      io.err(`mkdir: cannot create directory '${shown}': ${errorMessage(error)}\n`)
+      return
+    }
+    if (verbose) io.out(`mkdir: created directory '${shown}'\n`)
+  }
+}
+
 const mkdir = withOptions(MKDIR_SPEC, (ctx, options, io) => {
   if (options.operands.length === 0) {
     io.err('mkdir: missing operand\n')
     return io.result()
   }
   for (const operand of options.operands) {
+    if (options.flags.has('p') && operand !== '') {
+      makeParents(ctx, operand, io, options.flags.has('v'))
+      continue
+    }
     const located = locate(ctx, operand)
     if ('error' in located) {
       io.err(`mkdir: cannot create directory '${operand}': ${located.error}\n`)
       continue
     }
-    const { path } = located
-    const existed = ctx.fs.exists(path)
     try {
-      ctx.fs.mkdir(path, options.flags.has('p'))
-      if (options.flags.has('v') && !existed) io.out(`mkdir: created directory '${operand}'\n`)
+      ctx.fs.mkdir(located.path)
+      if (options.flags.has('v')) io.out(`mkdir: created directory '${operand}'\n`)
     } catch (error) {
       io.err(`mkdir: cannot create directory '${operand}': ${errorMessage(error)}\n`)
     }

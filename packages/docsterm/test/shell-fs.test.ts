@@ -71,6 +71,18 @@ describe('ShellFileSystem invariants', () => {
     expect(fs.list('/')).toEqual(['project'])
   })
 
+  it('resolving .. through a missing or regular-file component fails', () => {
+    expect(fs.resolvePhysical('/project', 'src/../README.md')).toBe('/project/README.md')
+    expect(fs.resolvePhysical('/project', '/project/./src/')).toBe('/project/src')
+    expect(fs.resolvePhysical('/project', 'nofile')).toBe('/project/nofile')
+    expect(fs.resolvePhysical('/', '..')).toBe('/')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'nofile/../README.md'))).toBe('ENOENT')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/.'))).toBe('ENOTDIR')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/x/..'))).toBe('ENOTDIR')
+    expect(codeOf(() => fs.resolvePhysical('/gone', './x'))).toBe('ENOENT')
+    expect(codeOf(() => fs.resolvePhysical('/project', ''))).toBe('ENOENT')
+  })
+
   it('renames files and whole directory trees', () => {
     fs.rename('/project/README.md', '/project/NOTES.md')
     expect(fs.read('/project/NOTES.md')).toBe('# demo\n')

@@ -1620,6 +1620,36 @@ describe('standard stream paths as operands [SB-6]', () => {
   })
 })
 
+describe('physical path resolution [SB-18]', () => {
+  it('fails on .. or . after a missing or regular-file component, and mkdir -p creates each component', async () => {
+    expect(await sb.sh('cat nofile/../README.md')).toEqual(failed('cat: nofile/../README.md: No such file or directory\n'))
+    expect(await sb.sh('cat README.md/.')).toEqual(failed('cat: README.md/.: Not a directory\n'))
+    expect(await sb.sh('ls nofile/..')).toEqual(failed("ls: cannot access 'nofile/..': No such file or directory\n"))
+    expect(await sb.sh('rm nofile/../README.md')).toEqual(
+      failed("rm: cannot remove 'nofile/../README.md': No such file or directory\n"),
+    )
+    expect(await sb.sh('touch nofile/../t')).toEqual(failed("touch: cannot touch 'nofile/../t': No such file or directory\n"))
+    expect(await sb.sh('mkdir nofile/../y')).toEqual(
+      failed("mkdir: cannot create directory 'nofile/../y': No such file or directory\n"),
+    )
+    expect(await sb.sh('cat src/./index.ts')).toEqual(ok(INDEX))
+    expect(await sb.sh('mkdir -p nofile/../z src/../q/../r')).toEqual(ok(''))
+    expect(sb.fs.list('/project')).toEqual([
+      'README.md',
+      'access.log',
+      'nofile',
+      'nums.txt',
+      'q',
+      'r',
+      'regions.csv',
+      'src',
+      'z',
+    ])
+    expect(await sb.sh('mkdir -p README.md/x')).toEqual(failed("mkdir: cannot create directory 'README.md': Not a directory\n"))
+    expect(await sb.sh('mkdir -p README.md')).toEqual(failed("mkdir: cannot create directory 'README.md': File exists\n"))
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
