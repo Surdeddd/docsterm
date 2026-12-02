@@ -207,7 +207,7 @@ describe('DocsTerminal svelte component', () => {
     expect(instances).toHaveLength(0)
     view.set({ backend })
     expect(instances).toHaveLength(1)
-    expect(widget().options).toMatchObject({ backend, theme: 'dark', locale: 'ru' })
+    expect(widget().options).toEqual({ backend, theme: 'dark', locale: 'ru', onEvent: expect.any(Function) })
     expect(widget().calls).toEqual([])
   })
 
@@ -354,7 +354,7 @@ describe('DocsTerminal svelte component', () => {
     await settle()
     expect(instances).toHaveLength(2)
     expect(widget(0).calls).toEqual([['dispose', undefined]])
-    expect(widget(1).options).toMatchObject({ backend: otherBackend, theme: 'dark' })
+    expect(widget(1).options).toEqual({ backend: otherBackend, theme: 'dark', onEvent: expect.any(Function) })
     expect(widget(1).element).toBe(widget(0).element)
     expect(widget(1).calls).toEqual([])
     expect(unhandled).toEqual([])
@@ -909,7 +909,7 @@ describe('docsterm/svelte types', () => {
     mounted.push(exports as unknown as Record<string, unknown>)
     expectTypeOf(exports).toExtend<DocsTerminalExports>()
     flushSync()
-    expect(widget().options).toMatchObject({ theme: 'dark' })
+    expect(widget().options).toEqual({ backend, theme: 'dark', onEvent: expect.any(Function) })
   })
 
   it('takes the props of the widget, host attributes and the callbacks', () => {

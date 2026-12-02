@@ -178,7 +178,7 @@ describe('docsTerminal action', () => {
     action.update({ backend, theme: 'dark', locale: 'ru' })
     expect(instances).toHaveLength(1)
     expect(widget().element).toBe(node)
-    expect(widget().options).toMatchObject({ backend, theme: 'dark', locale: 'ru' })
+    expect(widget().options).toEqual({ backend, theme: 'dark', locale: 'ru' })
     expect(widget().calls).toEqual([])
   })
 
@@ -188,7 +188,7 @@ describe('docsTerminal action', () => {
     await settle()
     expect(instances).toHaveLength(2)
     expect(widget(0).calls).toEqual([['dispose', undefined]])
-    expect(widget(1).options).toMatchObject({ backend: otherBackend, theme: 'dark' })
+    expect(widget(1).options).toEqual({ backend: otherBackend, theme: 'dark' })
     expect(widget(1).element).toBe(node)
     expect(widget(1).calls).toEqual([])
     expect(unhandled).toEqual([])

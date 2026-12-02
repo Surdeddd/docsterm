@@ -18,11 +18,13 @@ test.describe('svelte page', () => {
     await expect(page.locator(`${SMALL} .xterm`)).toHaveCount(1)
     expect(screen.rows.filter((row) => row === BANNER)).toHaveLength(1)
     await expect(page.locator(MAIN)).toHaveAttribute('class', 'terminal-slot')
+    await expect(page.locator('#svelte-notices')).toHaveAttribute('data-count', '2')
+    await expect(page.locator('#svelte-last')).toHaveText('last notification: ready')
 
     expect(await runCommand(page, MAIN, 'export FOO=bar')).toEqual([])
     expect(await runCommand(page, MAIN, 'echo $FOO')).toEqual(['bar'])
     expect(await runCommand(page, SMALL, 'echo typed in the small one')).toEqual(['typed in the small one'])
-    await expect(page.locator('#svelte-notices')).not.toHaveAttribute('data-count', '0')
+    await expect(page.locator('#svelte-notices')).toHaveAttribute('data-count', '4')
     await expect(page.locator('#svelte-last')).toHaveText(/^last notification: echo \$FOO · typed · exit 0 · \d+ ms$/)
     expect(problems(messages)).toEqual([])
   })
@@ -53,7 +55,7 @@ test.describe('svelte page', () => {
     await waitForPrompt(page, MAIN, SHELL)
     await waitForPrompt(page, SMALL, SHELL)
     expect(await runCommand(page, MAIN, 'export FOO=bar')).toEqual([])
-    const countBefore = await page.locator('#svelte-notices').getAttribute('data-count')
+    await expect(page.locator('#svelte-notices')).toHaveAttribute('data-count', '3')
 
     const color = (slot: string) => page.locator(`${slot} .xterm-rows`).evaluate((element) => getComputedStyle(element).color)
     expect(await color(MAIN)).toBe('rgb(15, 17, 20)')
@@ -68,7 +70,7 @@ test.describe('svelte page', () => {
     await expect(page.locator(`${MAIN} .xterm`)).toHaveCount(1)
     expect((await readScreen(page, MAIN)).rows.filter((row) => row === BANNER)).toHaveLength(1)
     expect(await runCommand(page, MAIN, 'echo "$FOO again"')).toEqual(['bar again'])
-    expect(Number(await page.locator('#svelte-notices').getAttribute('data-count'))).toBeGreaterThan(Number(countBefore))
+    await expect(page.locator('#svelte-notices')).toHaveAttribute('data-count', '4')
     expect(problems(messages)).toEqual([])
   })
 
