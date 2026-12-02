@@ -1650,6 +1650,16 @@ describe('physical path resolution [SB-18]', () => {
   })
 })
 
+describe('a removed working directory', () => {
+  it('lists nothing and exits 0 for a bare ls, as GNU ls does', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('mkdir d; cd d; rm -r ../d; ls; echo $?; ls .; echo $?; ls -d; cat ./x')).toEqual({
+      output: '0\n0\n.\ncat: ./x: No such file or directory',
+      exitCode: 1,
+    })
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
