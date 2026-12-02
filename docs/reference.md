@@ -699,6 +699,7 @@ npm install docsterm @xterm/xterm vue
 - `id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*` and native listeners go to the host `div`. `aria-label` labels the terminal instead; with both `aria-label` and `ariaLabel` written, `ariaLabel` wins in either order, as in the React component.
 - The handle comes from a template ref. Calls made before the terminal exists, for example from a sibling's `onMounted` or while `backend` is `undefined`, wait for it and run in order, as on `DocsTerminal` and the element; after unmount `run()` rejects with an `AbortError`.
 - The terminal mounts in `onMounted` and is disposed in `onBeforeUnmount`. Inside `<KeepAlive>` a deactivated terminal stays mounted with its scrollback and session, and Vue clears the parent's template ref while it is hidden. With an async parent in `<Suspense>` it mounts once the Suspense resolves.
+- With `v-if` inside `<Transition>` the terminal is disposed when its component starts to leave, so the box fades out empty; `v-show` keeps it mounted and fading with its text.
 - Server rendering gives the empty host `div` with its attributes; nothing touches the DOM or the backend, and the terminal mounts after hydration without a hydration warning. `import 'docsterm/vue'` has no side effects in Node.
 - VitePress and Nuxt need no `<ClientOnly>`: see [the recipes](./embedding.md#vue-and-vitepress).
 

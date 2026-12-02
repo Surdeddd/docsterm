@@ -16,6 +16,7 @@ import {
   shallowReactive,
   shallowRef,
   Suspense,
+  Transition,
   type App,
   type Component,
 } from 'vue'
@@ -1076,6 +1077,37 @@ describe('DocsTerminal vue component with the real widget', { timeout: 30_000 },
     expect(element).not.toBe(view.host())
     expect(element?.parentElement).toBe(view.host())
     expect(element?.querySelector('.xterm')).not.toBeNull()
+  })
+
+  it('disposes the terminal when its component starts to leave a Transition, so the leaving box is empty', async () => {
+    const shown = ref(true)
+    let finish = () => {}
+    const onReady = vi.fn()
+    const view = mountApp(() =>
+      h(
+        Transition,
+        {
+          css: false,
+          onLeave: (_element: Element, done: () => void) => {
+            finish = done
+          },
+        },
+        {
+          default: () =>
+            shown.value ? h(DocsTerminal, { backend: createMockBackend({ script: {} }), onReady } as never) : null,
+        },
+      ),
+    )
+    await until(() => onReady.mock.calls.length > 0, 'ready')
+    const host = view.host()
+    expect(host?.querySelectorAll('.xterm')).toHaveLength(1)
+    shown.value = false
+    await nextTick()
+    expect(view.container.firstElementChild).toBe(host)
+    expect(host?.querySelectorAll('.xterm')).toHaveLength(0)
+    finish()
+    await nextTick()
+    expect(view.container.firstElementChild).toBeNull()
   })
 
   it('runs a backend that keeps private state when it is held in a deep ref', async () => {
