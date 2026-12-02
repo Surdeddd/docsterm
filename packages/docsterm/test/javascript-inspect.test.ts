@@ -2,6 +2,7 @@ import { inspect as nodeInspect } from 'node:util'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { createInspector } from '../src/javascript/inspect.js'
+import { loadXtermCodePointWidth } from '../src/width.js'
 
 const { inspect, format, table } = createInspector()
 
@@ -400,6 +401,28 @@ describe('table', () => {
         '└─────────┴────────┘',
       ].join('\n'),
     )
+  })
+
+  it('table pads ✅ and 🚀 as two cells, as the Unicode 11 terminal draws them [JS-10]', async () => {
+    expect(table([{ status: '✅', name: 'build' }, { status: '🚀', name: 'deploy' }, { status: '☺', name: 'smile' }])).toBe(
+      [
+        '┌─────────┬────────┬──────────┐',
+        '│ (index) │ status │ name     │',
+        '├─────────┼────────┼──────────┤',
+        "│ 0       │ '✅'   │ 'build'  │",
+        "│ 1       │ '🚀'   │ 'deploy' │",
+        "│ 2       │ '☺'    │ 'smile'  │",
+        '└─────────┴────────┴──────────┘',
+      ].join('\n'),
+    )
+    const terminal = await loadXtermCodePointWidth()
+    const { width } = createInspector()
+    const differences: string[] = []
+    for (let code = 0x20; code <= 0x3ffff; code += 1) {
+      if (code >= 0xd800 && code <= 0xdfff) continue
+      if ((width(String.fromCodePoint(code)) === 2) !== (terminal(code) === 2)) differences.push(code.toString(16))
+    }
+    expect(differences).toEqual([])
   })
 })
 

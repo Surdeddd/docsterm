@@ -110,6 +110,26 @@ export function createInspector(): Inspector {
 
   const BUILT_INS: string[] = Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z][a-zA-Z0-9]+$/.test(name))
 
+  const WIDE: number[] = []
+  const wideRanges = (
+    '1100-115f,231a-231b,2329-232a,23e9-23ec,23f0,23f3,25fd-25fe,2614-2615,2648-2653,267f,2693,26a1,' +
+    '26aa-26ab,26bd-26be,26c4-26c5,26ce,26d4,26ea,26f2-26f3,26f5,26fa,26fd,2705,270a-270b,2728,274c,274e,' +
+    '2753-2755,2757,2795-2797,27b0,27bf,2b1b-2b1c,2b50,2b55,2e80-2e99,2e9b-2ef3,2f00-2fd5,2ff0-2ffb,' +
+    '3000-3029,302e-303e,3041-3096,309b-30ff,3105-312f,3131-318e,3190-31ba,31c0-31e3,31f0-321e,3220-3247,' +
+    '3250-4dbf,4e00-a48c,a490-a4c6,a960-a97c,ac00-d7a3,f900-faff,fe10-fe19,fe30-fe52,fe54-fe66,fe68-fe6b,' +
+    'ff01-ff60,ffe0-ffe6,16fe0-16fe3,17000-187f7,18800-18af2,1b000-1b11e,1b150-1b152,1b164-1b167,' +
+    '1b170-1b2fb,1f004,1f0cf,1f18e,1f191-1f19a,1f200-1f202,1f210-1f23b,1f240-1f248,1f250-1f251,' +
+    '1f260-1f265,1f300-1f320,1f32d-1f335,1f337-1f37c,1f37e-1f393,1f3a0-1f3ca,1f3cf-1f3d3,1f3e0-1f3f0,' +
+    '1f3f4,1f3f8-1f43e,1f440,1f442-1f4fc,1f4ff-1f53d,1f54b-1f54e,1f550-1f567,1f57a,1f595-1f596,1f5a4,' +
+    '1f5fb-1f64f,1f680-1f6c5,1f6cc,1f6d0-1f6d2,1f6d5,1f6eb-1f6ec,1f6f4-1f6fa,1f7e0-1f7eb,1f90d-1f971,' +
+    '1f973-1f976,1f97a-1f9a2,1f9a5-1f9aa,1f9ae-1f9ca,1f9cd-1f9ff,1fa70-1fa73,1fa78-1fa7a,1fa80-1fa82,' +
+    '1fa90-1fa95,20000-2fffd,30000-3fffd'
+  ).split(',')
+  for (let index = 0; index < wideRanges.length; index += 1) {
+    const bounds = (wideRanges[index] as string).split('-')
+    WIDE.push(NativeParseInt(bounds[0] as string, 16), NativeParseInt(bounds[bounds.length - 1] as string, 16))
+  }
+
   const META: string[] = []
   for (let code = 0; code < 160; code += 1) {
     if (code < 32 || code >= 127) META[code] = '\\x' + (code < 16 ? '0' : '') + code.toString(16).toUpperCase()
@@ -921,27 +941,13 @@ export function createInspector(): Inspector {
       return 0
     }
     if (code < 0x1100) return 1
-    if (
-      code <= 0x115f ||
-      code === 0x2329 ||
-      code === 0x232a ||
-      (code >= 0x2e80 && code <= 0x3247 && code !== 0x303f) ||
-      (code >= 0x3250 && code <= 0x4dbf) ||
-      (code >= 0x4e00 && code <= 0xa4c6) ||
-      (code >= 0xa960 && code <= 0xa97c) ||
-      (code >= 0xac00 && code <= 0xd7a3) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0xfe10 && code <= 0xfe19) ||
-      (code >= 0xfe30 && code <= 0xfe6b) ||
-      (code >= 0xff01 && code <= 0xff60) ||
-      (code >= 0xffe0 && code <= 0xffe6) ||
-      (code >= 0x1b000 && code <= 0x1b001) ||
-      (code >= 0x1f200 && code <= 0x1f251) ||
-      (code >= 0x1f300 && code <= 0x1f64f) ||
-      (code >= 0x1f900 && code <= 0x1f9ff) ||
-      (code >= 0x20000 && code <= 0x3fffd)
-    ) {
-      return 2
+    let low = 0
+    let high = WIDE.length / 2 - 1
+    while (low <= high) {
+      const middle = MathFloor((low + high) / 2)
+      if (code < (WIDE[middle * 2] as number)) high = middle - 1
+      else if (code > (WIDE[middle * 2 + 1] as number)) low = middle + 1
+      else return 2
     }
     return 1
   }
