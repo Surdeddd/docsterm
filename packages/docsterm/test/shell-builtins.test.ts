@@ -1533,6 +1533,11 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh('grep -L -l 200 access.log regions.csv')).toEqual(ok('access.log\n'))
   })
 
+  it('grep -L exits 1 when no line matched even though it listed files [SB-10]', async () => {
+    sb.fs.write('/project/empty.txt', '')
+    expect(await sb.sh('grep -L x empty.txt')).toEqual(failed('', 1, 'empty.txt\n'))
+    expect(await sb.sh('grep -L 200 access.log empty.txt')).toEqual(ok('empty.txt\n'))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {

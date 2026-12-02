@@ -1711,7 +1711,7 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     } else {
       io.out(joinLines(output))
     }
-    if (listing === 'L' ? count === 0 : count > 0) succeeded = true
+    if (count > 0) succeeded = true
   }
   return io.result(errored ? 2 : succeeded ? 0 : 1)
 })
