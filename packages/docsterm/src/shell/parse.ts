@@ -405,7 +405,8 @@ class Lexer {
 
   private readParamName(): string {
     const rest = this.src.slice(this.pos)
-    const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)/.exec(rest)?.[0] ?? (SPECIAL_PARAMS.includes(rest[0] ?? '') ? (rest[0] as string) : '')
+    const first = rest[0]
+    const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)/.exec(rest)?.[0] ?? (first !== undefined && SPECIAL_PARAMS.includes(first) ? first : '')
     this.pos += name.length
     return name
   }

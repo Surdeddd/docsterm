@@ -416,6 +416,8 @@ const golden: Array<[string, Step[]]> = [
       ['echo a; ; echo b', "docsterm: syntax error near unexpected token ';'\n", 2],
       ['echo >', "docsterm: syntax error near unexpected token 'newline'\n", 2],
       ['echo "open', "docsterm: syntax error: unexpected end of file while looking for matching '\"'\n", 2],
+      ['echo ${', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
+      ['echo hi; echo "${#', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
       ['echo $?', '2\n'],
     ],
   ],
