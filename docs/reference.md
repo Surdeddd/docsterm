@@ -448,7 +448,7 @@ The `ollama` and `lmstudio` presets talk to a model on the reader's own machine,
 
 ### Keys, errors and answers
 
-Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
+Keys are bring-your-own. The reader's key lives in their `localStorage` under the slot above (`keyStore.set(name, value)` and `keyStore.clear(name)` from `docsterm` manage it; see `demo/src/ai-settings.ts` for a settings form) and is sent only to the configured endpoint. When the browser blocks storage (a private window, a sandboxed iframe, blocked site data), `set` and `clear` return `false` and the key is kept in memory until the page closes, so the settings form can say it was not saved. Every script on your origin can read `localStorage`, so a cross-site scripting bug or a third-party script can steal it. Never put your own key into `apiKey` on a public page: every reader can read it from the bundle. To pay for readers' requests yourself, run a proxy that adds the key on the server and point the provider at it; neither provider then needs a key in the browser:
 
 ```ts
 import { createAnthropicProvider } from 'docsterm/anthropic'
