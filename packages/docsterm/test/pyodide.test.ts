@@ -529,6 +529,51 @@ describe('pyodide backend REPL', () => {
     })
   }, RUN_TIMEOUT)
 
+  it('uses a replaced sys.excepthook and sets sys.last_exc like the CPython REPL', async () => {
+    expect(numbered(await capture(backend, '1/0'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    1/0',
+        '    ~^~',
+        'ZeroDivisionError: division by zero',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect(
+      await capture(
+        backend,
+        'import sys\nsys.last_exc.__class__.__name__, sys.last_type.__name__, sys.last_value is sys.last_exc, sys.last_traceback is sys.last_exc.__traceback__, sys.last_traceback.tb_frame.f_code.co_name',
+      ),
+    ).toEqual({ text: "('ZeroDivisionError', 'ZeroDivisionError', True, True, '<module>')\n", exitCode: 0 })
+    expect(await capture(backend, 'sys.excepthook = lambda *a: print("HOOKED", a[0].__name__)')).toEqual({
+      text: '',
+      exitCode: 0,
+    })
+    expect(await capture(backend, '1/0')).toEqual({ text: 'HOOKED ZeroDivisionError\n', exitCode: 1 })
+    expect(await capture(backend, 'sys.excepthook = lambda *a: 1/0')).toEqual({ text: '', exitCode: 0 })
+    expect(numbered(await capture(backend, "raise ValueError('x')"))).toEqual({
+      text: [
+        'Error in sys.excepthook:',
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <lambda>',
+        '    sys.excepthook = lambda *a: 1/0',
+        `${' '.repeat(32)}~^~`,
+        'ZeroDivisionError: division by zero',
+        '',
+        'Original exception was:',
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        "    raise ValueError('x')",
+        'ValueError: x',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect(await capture(backend, 'sys.excepthook = sys.__excepthook__')).toEqual({ text: '', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
   it('shows a CancelledError from user code as a traceback, not as Ctrl+C', async () => {
     const awaited = 'import asyncio\nt = asyncio.ensure_future(asyncio.sleep(10))\nt.cancel()\nawait t'
     expect(numbered(await capture(backend, awaited))).toEqual({

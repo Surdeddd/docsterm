@@ -198,7 +198,22 @@ def _user_traceback(tb):
 
 
 def _show_error(error):
-    traceback.print_exception(type(error), error, _user_traceback(error.__traceback__))
+    tb = _user_traceback(error.__traceback__)
+    error = error.with_traceback(tb)
+    sys.last_type = type(error)
+    sys.last_exc = sys.last_value = error
+    sys.last_traceback = tb
+    if sys.excepthook is sys.__excepthook__:
+        traceback.print_exception(type(error), error, tb)
+        return
+    try:
+        sys.excepthook(type(error), error, tb)
+    except BaseException as hook_error:
+        hook_error.__context__ = None
+        print('Error in sys.excepthook:', file=sys.stderr)
+        traceback.print_exception(type(hook_error), hook_error, _user_traceback(hook_error.__traceback__))
+        print('\nOriginal exception was:', file=sys.stderr)
+        traceback.print_exception(type(error), error, tb)
 
 
 def _exit_code(error):
