@@ -3,7 +3,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { getMessages } from '../src/messages.js'
 import { TerminalSession } from '../src/terminal-session.js'
-import type { Backend, DocsTerminalEvent, PageContext } from '../src/types.js'
+import type { Backend, DocsTerminalEvent, InteractiveRun, PageContext } from '../src/types.js'
 import { loadXtermCodePointWidth, type CodePointWidth } from '../src/width.js'
 
 let xtermWidth: CodePointWidth
@@ -306,6 +306,30 @@ describe('TerminalSession pasted blocks', () => {
     expect(commands).toEqual([])
     expect(harness.session.ready).toBe(true)
     expect(screen(harness.term)).toEqual([...BANNER, '$ function f() {', '>   return 1', '> '])
+  })
+
+  it('hands the pieces after a program starts to it as keys, each followed by Enter', async () => {
+    const keys: string[] = []
+    const commands: string[] = []
+    const program: InteractiveRun = {
+      onKey: (data) => {
+        keys.push(data)
+      },
+      done: new Promise(() => {}),
+    }
+    const { backend } = recording({
+      run: async (command) => {
+        commands.push(command)
+        return command === 'prog' ? program : { output: '', exitCode: 0 }
+      },
+    })
+    const harness = createHarness(backend)
+    await settle(harness)
+    harness.session.input(paste('prog\nx\ny\n'))
+    await until(() => keys.length >= 2, 'the keys')
+    await sleep(10)
+    expect(commands).toEqual(['prog'])
+    expect(keys).toEqual(['x', '\r', 'y', '\r'])
   })
 
   it('pastes line by line into a line the reader started', async () => {

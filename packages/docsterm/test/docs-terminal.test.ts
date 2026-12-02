@@ -982,6 +982,19 @@ describe('DocsTerminal layout', () => {
     widget.dispose()
   })
 
+  it('ignores a size too small to use without warning when the host has a height', async () => {
+    const { widget, term } = await mounted()
+    const host = layOut()
+    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 300 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 2, rows: 1 })
+    widget.setOptions({ fontSize: 15 })
+    await flush(term)
+    expect(warn).not.toHaveBeenCalled()
+    expect([term.cols, term.rows]).toEqual([80, 24])
+    widget.dispose()
+  })
+
   it('fits a usable size through exactly one reflow and lays the banner out again', async () => {
     const { widget, term } = await mounted()
     layOut()

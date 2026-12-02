@@ -2047,6 +2047,23 @@ describe('TerminalSession hostile text', () => {
 })
 
 describe('TerminalSession disposal', () => {
+  it('releases a start() that waits for its first prompt', async () => {
+    const held: Array<() => void> = []
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        if (data === '' && callback) {
+          held.push(callback)
+          return
+        }
+        term.write(data, callback)
+      })
+    const harness = createHarness(backend(), { wrap })
+    await until(() => held.length === 1, 'the first prompt flush')
+    harness.session.dispose()
+    const outcome = await Promise.race([harness.started.then(() => 'settled'), sleep(100).then(() => 'waiting')])
+    expect(outcome).toBe('settled')
+  })
+
   it('aborts the running command and ignores later output', async () => {
     let context: RunContext | undefined
     let host: BackendHost | undefined
