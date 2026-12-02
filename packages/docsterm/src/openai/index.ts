@@ -305,6 +305,11 @@ const transportError = (error: unknown, signal?: AbortSignal): Error => {
 
 const isRetryable = (status: number): boolean => RETRY_STATUSES.has(status) || status >= 500
 
+const retriesOf = (value: number | undefined): number => {
+  if (value === undefined) return DEFAULT_MAX_RETRIES
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
 const retryDelay = (response: Response | null, attempt: number): number => {
   const header = response?.headers.get('retry-after')?.trim()
   if (header) {
@@ -424,7 +429,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
   const keyName = options.keyName ?? defaultKeyName(options)
   const keyOptional = (preset !== undefined && LOCAL_PRESETS.includes(preset)) || !HOSTED_ENDPOINTS.has(baseURL)
   const useStream = options.stream ?? true
-  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES
+  const maxRetries = retriesOf(options.maxRetries)
   const doFetch = options.fetchImpl ?? globalThis.fetch
 
   const resolveKey = (): string | null => {

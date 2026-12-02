@@ -823,6 +823,32 @@ describe('createOpenAIProvider errors', () => {
     }
   })
 
+  it('treats a non-finite or negative maxRetries as no retries and floors a fraction', async () => {
+    const counts: Array<[string, number]> = []
+    for (const maxRetries of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0, 1.5, 2]) {
+      let requests = 0
+      const fetchImpl = (async () => {
+        requests += 1
+        if (requests > 10) return chatResponse('{"command":"ls","explanation":""}')
+        return new Response('{"error":{"message":"down"}}', {
+          status: 500,
+          headers: { 'content-type': 'application/json', 'retry-after': '0' },
+        })
+      }) as typeof fetch
+      const ai = createOpenAIProvider({ model: 'test-model', apiKey: 'sk-test', fetchImpl, maxRetries })
+      await ai.suggestCommand(suggestInput).catch(() => undefined)
+      counts.push([String(maxRetries), requests])
+    }
+    expect(counts).toEqual([
+      ['NaN', 1],
+      ['Infinity', 1],
+      ['-1', 1],
+      ['0', 1],
+      ['1.5', 2],
+      ['2', 3],
+    ])
+  })
+
   it('maps refusals, cut-off answers and empty answers to their codes', async () => {
     const cases: Array<[() => Response, string]> = [
       [() => chatResponse(null, { refusal: "I can't help with that." }), 'refused'],
