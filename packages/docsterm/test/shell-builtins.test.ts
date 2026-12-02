@@ -1430,6 +1430,11 @@ describe('printf', () => {
     expect(await sb.sh("printf '%#.3o %#o %#o %#x %#.3x\\n' 8 8 0 0 255")).toEqual(ok('010 010 0 0 0x0ff\n'))
   })
 
+  it('printf %b reads \\NNN and \\0NNN [SB-22]', async () => {
+    expect(await sb.sh("printf '%b|%b|%b|%b\\n' 'x\\101' 'x\\0101' 'x\\1018' 'x\\08'")).toEqual(ok('xA|xA|xA8|x\x008\n'))
+    expect(await sb.sh("echo -e 'x\\101|x\\0101'")).toEqual(ok('x\\101|xA\n'))
+  })
+
   it('reports bad numbers and a missing format', async () => {
     expect(await sb.sh("printf '%d\\n' abc")).toEqual(failed("printf: 'abc': expected a numeric value\n", 1, '0\n'))
     expect(await sb.sh('printf')).toEqual(failed('printf: missing operand\n'))

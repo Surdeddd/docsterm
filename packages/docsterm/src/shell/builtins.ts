@@ -703,14 +703,17 @@ interface Escape {
   stop: boolean
 }
 
-const readEscape = (text: string, index: number, mode: 'echo' | 'format'): Escape => {
+type EscapeMode = 'echo' | 'format' | 'argument'
+
+const readEscape = (text: string, index: number, mode: EscapeMode): Escape => {
   const next = text[index + 1]
   if (next === undefined) return { text: '\\', length: 1, stop: false }
   if (Object.hasOwn(SIMPLE_ESCAPES, next)) return { text: SIMPLE_ESCAPES[next] as string, length: 2, stop: false }
   if (next === 'c') return { text: '', length: 2, stop: true }
   if (mode === 'format' && (next === '"' || next === "'")) return { text: next, length: 2, stop: false }
   const ahead = text.slice(index + 1, index + 10)
-  const octal = (mode === 'echo' ? /^0([0-7]{0,3})/ : /^([0-7]{1,3})/).exec(ahead)
+  const octal =
+    (mode === 'format' ? null : /^0([0-7]{0,3})/.exec(ahead)) ?? (mode === 'echo' ? null : /^([0-7]{1,3})/.exec(ahead))
   if (octal) {
     return { text: String.fromCharCode(parseInt(octal[1] || '0', 8) & 0xff), length: 1 + octal[0].length, stop: false }
   }
@@ -722,7 +725,7 @@ const readEscape = (text: string, index: number, mode: 'echo' | 'format'): Escap
   return { text: `\\${next}`, length: 2, stop: false }
 }
 
-const expandEscapes = (text: string, mode: 'echo' | 'format'): { text: string; stop: boolean } => {
+const expandEscapes = (text: string, mode: EscapeMode): { text: string; stop: boolean } => {
   let out = ''
   let index = 0
   while (index < text.length) {
@@ -931,7 +934,7 @@ const formatConversion = (
     return pad(precision === undefined ? text : [...text].slice(0, precision).join(''), width, left)
   }
   if (conversion === 'b') {
-    const expanded = expandEscapes(arg ?? '', 'echo')
+    const expanded = expandEscapes(arg ?? '', 'argument')
     if (expanded.stop) state.stop = true
     return pad(expanded.text, width, left)
   }
