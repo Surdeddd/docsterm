@@ -948,6 +948,44 @@ describe('wasi preview1 host', () => {
     isolated.dispose()
   })
 
+  it('answers EFAULT for out-of-bounds buffers and touches nothing', () => {
+    const codes: number[] = []
+    let untouched = false
+    let readAfter = 0
+    const { output } = exercise(
+      (tools) => {
+        const end = tools.bytes().length
+        codes.push(tools.call('random_get', end - 6, 100))
+        untouched = tools.bytes().subarray(end - 6).every((byte) => byte === 0)
+        codes.push(tools.call('random_get', end + 10, 16))
+        setIovec(tools, 64, end - 4, 100)
+        codes.push(tools.call('fd_read', 0, 64, 1, 12))
+        codes.push(tools.call('fd_write', 1, 64, 1, 20))
+        codes.push(tools.call('fd_write', 1, end - 4, 1, 20))
+        setIovec(tools, 64, 1024, 16)
+        codes.push(tools.call('fd_read', 0, 64, 1, end - 2))
+        codes.push(tools.call('fd_write', 1, 64, 1, end - 2))
+        codes.push(tools.call('args_get', end - 2, 1024))
+        codes.push(tools.call('environ_sizes_get', end - 2, 0))
+        codes.push(tools.call('fd_fdstat_get', 1, end - 8))
+        codes.push(tools.call('fd_filestat_get', 1, end - 32))
+        codes.push(tools.call('clock_time_get', 1, 0n, end - 4))
+        codes.push(tools.call('clock_res_get', 1, end - 4))
+        codes.push(tools.call('poll_oneoff', end - 40, 0, 1, 8))
+        codes.push(tools.call('poll_oneoff', 0, 1024, 1, end - 2))
+        codes.push(tools.call('fd_read', 0, 64, 1, 12))
+        readAfter = tools.view().getUint32(12, true)
+      },
+      { stdin: 'abcdefgh' },
+    )
+    expect({ codes, untouched, readAfter, output }).toEqual({
+      codes: [...Array<number>(15).fill(21), 0],
+      untouched: true,
+      readAfter: 8,
+      output: '',
+    })
+  })
+
   it('decodes UTF-8 split across fd_write calls and iovecs', () => {
     const written: number[] = []
     const { output } = exercise((tools) => {
