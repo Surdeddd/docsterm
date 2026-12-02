@@ -895,6 +895,29 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
   }, RUN_TIMEOUT)
 
+  it('leaves a CPU-busy background task of an earlier command running when Ctrl+C stops an awaiting command', async () => {
+    const spinner = [
+      'import asyncio',
+      'spins = 0',
+      'async def spin():',
+      '    global spins',
+      '    while True:',
+      '        await asyncio.sleep(0)',
+      '        spins += 1',
+      '        for _ in range(300000): pass',
+      'bg = asyncio.ensure_future(spin())',
+    ].join('\n')
+    expect(await capture(backend, spinner)).toEqual({ text: '', exitCode: 0 })
+    expect(await abortEach('await asyncio.sleep(5)', [400])).toEqual([{ text: '', exitCode: 130 }])
+    expect(await capture(backend, 'before = spins\nawait asyncio.sleep(0.3)\nbg.done(), spins > before')).toEqual({
+      text: '(False, True)\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'bg.cancel()')).toEqual({ text: 'True\n', exitCode: 0 })
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
+  }, RUN_TIMEOUT)
+
   it('never raises KeyboardInterrupt inside the asyncio or Pyodide event loop machinery', async () => {
     const code = [
       'import asyncio, signal, sys',

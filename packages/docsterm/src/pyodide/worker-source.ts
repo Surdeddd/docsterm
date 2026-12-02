@@ -56,12 +56,14 @@ def _on_interrupt(signum, frame):
     boundary = _boundary(frame)
     if boundary is None:
         return
-    if boundary.startswith(_USER_FILE):
-        raise KeyboardInterrupt
     try:
         current = asyncio.current_task()
     except RuntimeError:
+        current = None
+    if current is not None and current.get_context().get(_command) != task.get_context().get(_command):
         return
+    if boundary.startswith(_USER_FILE):
+        raise KeyboardInterrupt
     if current is not None and (current is not task or _state['armed']):
         raise KeyboardInterrupt
 
