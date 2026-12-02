@@ -1592,6 +1592,9 @@ describe('websocket reference server: connection limits and startup', () => {
           if (match) resolve(Number(match[1]))
         })
       })
+      const client = await connectReady(`ws://127.0.0.1:${port}`)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(pid)).toHaveLength(1)
       child.stdout?.destroy()
       child.stderr?.destroy()
       const socket = new WebSocket(`ws://127.0.0.1:${port}`)
@@ -1602,6 +1605,7 @@ describe('websocket reference server: connection limits and startup', () => {
       ])
       expect(outcome).toBe(1)
       expect(sandboxDirsOf(pid)).toEqual([])
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
     } finally {
       if (isRunning(pid)) child.kill('SIGKILL')
       await ended
