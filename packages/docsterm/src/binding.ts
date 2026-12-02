@@ -1,10 +1,11 @@
 import { DocsTerminal } from './index.js'
 import type { DocsTerminalLiveOptions } from './docs-terminal.js'
-import type { Backend, DocsTerminalOptions } from './types.js'
+import type { Backend, DocsTerminalEvent, DocsTerminalOptions } from './types.js'
 
 export interface TerminalBindingCallbacks {
   onReady?(terminal: DocsTerminal): void
   onError?(error: unknown): void
+  onEvent?(event: DocsTerminalEvent): void
 }
 
 export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
@@ -129,12 +130,24 @@ export function createTerminalBinding(
   let latest = options
   let applied: Baseline = {}
   let notifications = callbacks
+  let forwarding = callbacks.onEvent !== undefined
   const waiting: Waiting[] = []
   const whenReady = new Map<ControlName, unknown[]>()
 
+  const forward = (event: DocsTerminalEvent): void => {
+    const { onEvent: fromOptions } = latest
+    if (fromOptions) safely(() => fromOptions(event))
+    const { onEvent: fromCallbacks } = notifications
+    if (fromCallbacks) safely(() => fromCallbacks(event))
+  }
+
+  const forwarded = (source: TerminalBindingOptions): TerminalBindingOptions =>
+    forwarding ? { ...source, onEvent: forward } : source
+
   const mount = (target: HTMLElement, backend: Backend): void => {
-    const baseline = baselineOf(latest)
-    const instance = new DocsTerminal({ ...latest, backend })
+    const mountOptions = forwarded(latest)
+    const baseline = baselineOf(mountOptions)
+    const instance = new DocsTerminal({ ...mountOptions, backend })
     widget = instance
     mounted = backend
     applied = baseline
@@ -203,7 +216,10 @@ export function createTerminalBinding(
     },
     update(next: TerminalBindingOptions, nextCallbacks?: TerminalBindingCallbacks): void {
       latest = next
-      if (nextCallbacks) notifications = nextCallbacks
+      if (nextCallbacks) {
+        notifications = nextCallbacks
+        if (nextCallbacks.onEvent) forwarding = true
+      }
       if (state !== 'attached' || !host) return
       if (next.backend !== mounted) {
         teardown()
@@ -211,8 +227,9 @@ export function createTerminalBinding(
         return
       }
       if (!widget) return
-      const keys = baselineOf(next)
-      const patch = changedOptions(next, keys, applied)
+      const nextOptions = forwarded(next)
+      const keys = baselineOf(nextOptions)
+      const patch = changedOptions(nextOptions, keys, applied)
       if (!patch) return
       applied = keys
       widget.setOptions(patch)

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { DocsTerminal as RealDocsTerminal, DocsTerminalLiveOptions } from '../src/docs-terminal.js'
-import type { AIProvider, Backend, DocsTerminalOptions, RunReport } from '../src/types.js'
+import type { AIProvider, Backend, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../src/types.js'
 
 type WidgetSurface = Pick<RealDocsTerminal, 'mount' | 'dispose' | 'setOptions' | 'run' | 'insert' | 'focus' | 'clear'>
 
@@ -617,6 +617,167 @@ describe('createTerminalBinding', () => {
       9,
       11,
       ['run', 'insert', 'focus', 'clear'],
+    ])
+  })
+})
+
+describe('the onEvent callback of a binding', () => {
+  const ready: DocsTerminalEvent = { type: 'ready' }
+  const emit = (index: number, event: DocsTerminalEvent = ready) => widget(index).options.onEvent?.(event)
+  const order: string[] = []
+  const listener = (name: string) =>
+    vi.fn(() => {
+      order.push(name)
+    })
+
+  beforeEach(() => {
+    order.length = 0
+  })
+
+  it('gives every widget the same forwarding function that calls the newest options.onEvent and then the newest callback', () => {
+    const optionsFirst = listener('options 1')
+    const callbackFirst = listener('callback 1')
+    const optionsSecond = listener('options 2')
+    const callbackSecond = listener('callback 2')
+    const binding = bind({ backend, onEvent: optionsFirst }, { onEvent: callbackFirst })
+    binding.attach(host)
+    const forward = widget(0).options.onEvent
+    expect([typeof forward, forward === optionsFirst, forward === callbackFirst]).toEqual(['function', false, false])
+    emit(0)
+    binding.update({ backend, onEvent: optionsSecond }, { onEvent: callbackSecond })
+    emit(0)
+    binding.update({ backend: otherBackend, onEvent: optionsSecond }, { onEvent: callbackSecond })
+    expect(widget(1).options.onEvent).toBe(forward)
+    emit(1)
+    expect(order).toEqual(['options 1', 'callback 1', 'options 2', 'callback 2', 'options 2', 'callback 2'])
+    expect([optionsFirst.mock.calls, callbackFirst.mock.calls]).toEqual([[[ready]], [[ready]]])
+    expect([optionsSecond.mock.calls, callbackSecond.mock.calls]).toEqual([
+      [[ready], [ready]],
+      [[ready], [ready]],
+    ])
+    expect([optionsFirst.mock.contexts, callbackFirst.mock.contexts]).toEqual([[undefined], [undefined]])
+    expect([widget(0).calls, widget(1).calls]).toEqual([[['dispose', undefined]], []])
+  })
+
+  it('does not call setOptions when only options.onEvent or only the callback changes', () => {
+    const binding = bind({ backend, onEvent: listener('options 1') }, { onEvent: listener('callback 1') })
+    binding.attach(host)
+    binding.update({ backend, onEvent: listener('options 2') })
+    binding.update({ backend, onEvent: listener('options 2') }, { onEvent: listener('callback 2') })
+    binding.update({ backend }, { onEvent: listener('callback 3') })
+    binding.update({ backend, onEvent: undefined }, { onEvent: undefined })
+    expect(widget().calls).toEqual([])
+    emit(0)
+    expect(order).toEqual([])
+  })
+
+  it('mounts with the forwarding function when the callback is there before the options.onEvent and calls it alone', () => {
+    const callback = listener('callback')
+    const binding = bind({ backend }, { onEvent: callback })
+    binding.attach(host)
+    emit(0)
+    binding.update({ backend, onEvent: listener('options') })
+    emit(0)
+    expect(order).toEqual(['callback', 'options', 'callback'])
+    expect(widget().calls).toEqual([])
+  })
+
+  it('hands options.onEvent to the widget as it is while no callback was ever given', () => {
+    const first = listener('first')
+    const second = listener('second')
+    const binding = bind({ backend, onEvent: first }, { onReady: () => {} })
+    binding.attach(host)
+    expect(widget().options.onEvent).toBe(first)
+    binding.update({ backend, onEvent: second }, { onEvent: undefined })
+    binding.update({ backend, onEvent: second }, { onReady: () => {} })
+    expect(widget().calls).toStrictEqual([['setOptions', { onEvent: second }]])
+    binding.update({ backend: otherBackend, onEvent: second })
+    expect(widget(1).options.onEvent).toBe(second)
+  })
+
+  it('switches a widget to the forwarding function once, when a callback appears in a later update', () => {
+    const first = listener('options 1')
+    const second = listener('options 2')
+    const callback = listener('callback')
+    const binding = bind({ backend, onEvent: first })
+    binding.attach(host)
+    binding.update({ backend, onEvent: first }, { onEvent: callback })
+    expect(widget().calls).toHaveLength(1)
+    const [method, sent] = widget().calls[0] ?? []
+    const patch = (sent ?? {}) as { onEvent?: unknown }
+    const { onEvent: forward } = patch
+    expect([method, Object.keys(patch), typeof forward, forward === first, forward === callback]).toEqual([
+      'setOptions',
+      ['onEvent'],
+      'function',
+      false,
+      false,
+    ])
+    binding.update({ backend, onEvent: second }, { onEvent: callback })
+    binding.update({ backend, onEvent: first })
+    expect(widget().calls).toHaveLength(1)
+    ;(forward as (event: DocsTerminalEvent) => void)(ready)
+    expect(order).toEqual(['options 1', 'callback'])
+    binding.update({ backend: otherBackend, onEvent: second })
+    expect(widget(1).options.onEvent).toBe(forward)
+  })
+
+  it('keeps the forwarding function without a setOptions when the callback disappears and when it returns', () => {
+    const options = listener('options')
+    const callback = listener('callback')
+    const again = listener('again')
+    const binding = bind({ backend, onEvent: options }, { onEvent: callback })
+    binding.attach(host)
+    const forward = widget().options.onEvent
+    binding.update({ backend, onEvent: options }, { onReady: () => {} })
+    emit(0)
+    binding.update({ backend, onEvent: options }, { onEvent: again })
+    emit(0)
+    expect(order).toEqual(['options', 'options', 'again'])
+    expect(widget().calls).toEqual([])
+    binding.update({ backend: otherBackend, onEvent: options }, { onReady: () => {} })
+    expect(widget(1).options.onEvent).toBe(forward)
+  })
+
+  it('mounts with the forwarding function when the callback comes before the widget exists', () => {
+    const callback = listener('callback')
+    const binding = bind({})
+    binding.attach(host)
+    binding.update({ backend, onEvent: listener('options') }, { onEvent: callback })
+    expect(instances).toHaveLength(1)
+    emit(0)
+    expect(order).toEqual(['options', 'callback'])
+    expect(widget().calls).toEqual([])
+  })
+
+  it('logs a listener that throws and still calls the other one', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const optionsBug = new Error('options.onEvent bug')
+    const callbackBug = new Error('callback bug')
+    const callback = listener('callback')
+    const binding = bind(
+      {
+        backend,
+        onEvent: () => {
+          throw optionsBug
+        },
+      },
+      { onEvent: callback },
+    )
+    binding.attach(host)
+    expect(() => emit(0)).not.toThrow()
+    binding.update(
+      { backend, onEvent: listener('options') },
+      {
+        onEvent: () => {
+          throw callbackBug
+        },
+      },
+    )
+    expect(() => emit(0)).not.toThrow()
+    expect([order, consoleError.mock.calls]).toEqual([
+      ['callback', 'options'],
+      [[optionsBug], [callbackBug]],
     ])
   })
 })
