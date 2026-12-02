@@ -1843,6 +1843,35 @@ describe('env runs a command [SB-7]', () => {
   })
 })
 
+describe('tail -f without a readable file [SB-32]', () => {
+  it("tail -f on a missing file exits 1 with 'no files remaining'", async () => {
+    const signal = new AbortController().signal
+    expect(await sb.sh('tail -f nope.txt', { signal })).toEqual(
+      failed("tail: cannot open 'nope.txt' for reading: No such file or directory\ntail: no files remaining\n"),
+    )
+    expect(await sb.sh('tail -f src', { signal })).toEqual(
+      failed(
+        "tail: error reading 'src': Is a directory\ntail: src: cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n",
+      ),
+    )
+  })
+
+  it('keeps waiting with -F, and with -f while one file is readable', async () => {
+    for (const line of ['tail -F nope.txt', 'tail -f -n 1 nope.txt nums.txt']) {
+      const controller = new AbortController()
+      let settled = false
+      const pending = sb.sh(line, { signal: controller.signal }).then((outcome) => {
+        settled = true
+        return outcome
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(settled).toBe(false)
+      controller.abort()
+      expect((await pending).exitCode).toBe(130)
+    }
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({

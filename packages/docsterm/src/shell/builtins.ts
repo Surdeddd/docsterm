@@ -1456,7 +1456,10 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
     const verbosity = lastOf(options, ['q', 'v'])
     const headers = verbosity === 'v' || (operands.length > 1 && verbosity !== 'q')
     const range = command === 'head' ? headRange : tailRange
+    const retry = options.flags.has('F')
+    const follow = options.flags.has('f') || retry
     let first = true
+    let followed = 0
     for (const operand of operands) {
       const input = readOperand(ctx, operand)
       if ('error' in input && input.error !== EISDIR) {
@@ -1465,13 +1468,20 @@ const sliceFiles = (command: 'head' | 'tail'): ShellCommand =>
       }
       if (headers) io.out(`${first ? '' : '\n'}==> ${operand === '-' ? 'standard input' : operand} <==\n`)
       first = false
-      if ('error' in input) io.err(`${command}: error reading '${operand}': ${EISDIR}\n`)
-      else io.out(sliceText(input.text, count, range, mode === 'c'))
+      if ('text' in input) {
+        io.out(sliceText(input.text, count, range, mode === 'c'))
+        if (operand !== '-') followed += 1
+        continue
+      }
+      io.err(`${command}: error reading '${operand}': ${EISDIR}\n`)
+      if (follow && !retry) io.err(`${command}: ${operand}: cannot follow end of this type of file; giving up on this name\n`)
     }
-    const follow = options.flags.has('f') || options.flags.has('F')
-    if (follow && ctx.signal && operands.some((operand) => operand !== '-') && (await delay(Infinity, ctx.signal))) {
-      return io.result(130)
+    if (!follow || !operands.some((operand) => operand !== '-')) return io.result()
+    if (followed === 0 && !retry) {
+      io.err(`${command}: no files remaining\n`)
+      return io.result()
     }
+    if (ctx.signal && (await delay(Infinity, ctx.signal))) return io.result(130)
     return io.result()
   })
 
