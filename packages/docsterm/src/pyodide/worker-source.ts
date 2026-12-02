@@ -476,6 +476,7 @@ def cancel():
     if task.get_coro().cr_running:
         _cancel_started_by(task)
     else:
+        _state['signalled'] = True
         task.cancel()
 `
 

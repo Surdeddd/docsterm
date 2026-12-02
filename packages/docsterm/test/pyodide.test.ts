@@ -1029,6 +1029,21 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
     expect(await hostWritesAfter(host, seen)).toEqual(['cleaned up\n'])
   }, RUN_TIMEOUT)
 
+  it('lets a finally block sleep after Ctrl+C cancels an await, without a second interrupt', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, time',
+      'try:',
+      '    await asyncio.sleep(30)',
+      'finally:',
+      "    print('f start')",
+      '    time.sleep(0.1)',
+      "    print('f done')",
+    ].join('\n')
+    expect(await abortAfter(backend, code, 100)).toEqual({ text: '', exitCode: 130 })
+    expect(host.writes.slice(seen)).toEqual(['f start\n', 'f done\n'])
+  }, RUN_TIMEOUT)
+
   it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
     const [seen, workers] = [host.writes.length, probe.workers]
     expect(await capture(backend, 'kept_after_signal = 1')).toEqual({ text: '', exitCode: 0 })
@@ -1314,6 +1329,23 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect(performance.now() - started).toBeLessThan(1500)
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([host.writes.slice(seen), probe.workers, probe.errors, probe.unhandled]).toEqual([[], 1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a CancelledError handler sleep after Ctrl+C cancels an await, without a second interrupt', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, time',
+      'try:',
+      '    await asyncio.sleep(30)',
+      'except asyncio.CancelledError:',
+      "    print('cancel start')",
+      '    time.sleep(0.1)',
+      "    print('cancel done')",
+      '    raise',
+    ].join('\n')
+    expect(await abortEach(code, [100])).toEqual([{ text: '', exitCode: 130 }])
+    expect(host.writes.slice(seen)).toEqual(['cancel start\n', 'cancel done\n'])
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
 })
 
