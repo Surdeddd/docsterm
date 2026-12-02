@@ -166,7 +166,7 @@ Behaviour details:
 | `BANNER` | none | text sent with `ready` (500 characters at most) |
 | `READY_WAIT_MS` | `500` | how long `ready` may wait for the sandbox (0 to 1000) |
 | `START_TIMEOUT_MS` | `30000` | sandbox start limit |
-| `BOUNDARY_TIMEOUT_MS` | `10000` | how long a command's start marker, or the prompt marker after a command, may take before the sandbox is replaced; the same bound applies to the first boundary of a new sandbox, and a second loss in a row closes the connection |
+| `BOUNDARY_TIMEOUT_MS` | `10000` | how long a command's start marker, or the prompt marker after a command, may take before the sandbox is replaced; the same bound applies to the first boundary of a new sandbox, and a second lost prompt marker in a row closes the connection; a lost start marker does not count toward that, so after one the sandbox gets one more replacement first |
 | `COMMAND_TIMEOUT_MS` | `120000` | per-command limit without reader input |
 | `CANCEL_GRACE_MS` | `2000` | wait after Ctrl+C before killing the foreground job |
 | `OUTPUT_LIMIT_BYTES` | `5242880` | output limit per command |
