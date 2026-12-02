@@ -709,7 +709,7 @@ export function ShellTutorial() {
 
 ## Preact
 
-`docsterm/preact` — компонент для Preact 11 (`preact` `^11.0.0`) с теми же пропсами и хэндлом, что у [React-компонента](#react); рецепты, включая Astro, есть в [руководстве по встраиванию](./embedding.ru.md#preact).
+`docsterm/preact` — компонент для Preact 10.7.2 и более поздних 10.x и для Preact 11 (поддерживаемые версии и прогоны за ними — в [руководстве по встраиванию](./embedding.ru.md#preact)) с теми же пропсами и хэндлом, что у [React-компонента](#react); рецепты, включая Astro, есть в руководстве.
 
 ```sh
 npm install docsterm @xterm/xterm preact
@@ -751,8 +751,8 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 | `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал и стирает сеанс, поэтому создавайте его один раз: `useState(() => createXBackend())` или на уровне модуля. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. |
 | `welcome` | `string` | Читается при монтировании. |
-| `ref` | `Ref<DocsTerminalHandle>` | Ref-объект или функция; функция получает `null` при размонтировании. |
-| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Число в объекте `style` в Preact 11 не получает `px`: пишите `style="height: 320px"`. |
+| `ref` | `Ref<DocsTerminalHandle>` | Ref-объект или функция, на обеих версиях; функция получает `null` при размонтировании, ref-объект получает `null` только на Preact 11. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Длину в `style` пишите строкой: Preact 10 добавляет `px` к числу, а Preact 11 нет. |
 
 | Уведомление | Получает | Когда |
 | --- | --- | --- |
@@ -771,7 +771,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его по порядку.
 
 - Импорт `docsterm/preact` на сервере не трогает DOM, а `preact-render-to-string` рисует только пустой хост-`<div>`; терминал монтируется, когда компонент гидрируется.
-- Компонент берёт `ref` из пропсов, как его передаёт Preact 11, и импортирует только `preact` и `preact/hooks`: без `forwardRef`, без `preact/compat`, без alias. Preact 10 не передаёт `ref` функциональным компонентам и не поддерживается.
+- Компонент — классовый, поэтому один и тот же код обслуживает Preact 10 и 11: значение `ref` — экземпляр компонента (Preact 10 привязывает его сам, Preact 11 передаёт `ref` как проп, и docsterm привязывает его сам). Он импортирует только `preact`: без `forwardRef`, без `preact/compat`, без alias.
 
 ## Angular
 

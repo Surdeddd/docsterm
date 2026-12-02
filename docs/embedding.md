@@ -257,7 +257,7 @@ export default function Playground() {
 
 ## Preact
 
-`docsterm/preact` is a component for Preact 11 with the same props and handle as the React component. Install it with Preact:
+`docsterm/preact` is a component for Preact 10 and 11 with the same props and handle as the React component. Install it with Preact:
 
 ```sh
 npm install docsterm @xterm/xterm preact
@@ -290,13 +290,14 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 }
 ```
 
-- **Preact 11 only.** The peer is `preact` `^11.0.0`; the component was run against 11.0.0 and 11.2.0. Preact 10 is not supported: there a function component does not receive `ref` as a prop, so the handle never arrives (with 10.29.8 `ref.current` is the component instance, which has no `run`).
-- **No alias and no `preact/compat`.** The component reads `ref` from its props, as Preact 11 passes it, so it needs no `forwardRef`; it imports only `preact` and `preact/hooks`. If your project already aliases `react` to `preact/compat`, `docsterm/preact` and `docsterm/react` both work side by side.
+- **Supported versions: Preact 10.7.2 and later 10.x, and Preact 11.0.0 and later.** The package declares `preact` as an optional peer with the range `*`, so installing docsterm never refuses an older Preact; this sentence is the support statement. On 2026-12-03, from the packed package, each of 10.7.2, 10.11.3, 10.19.7, 10.24.3, 10.29.8, 11.0.0 and 11.2.0 passed: mounting the terminal, an option change, the handle, unmounting, and a type check of a usage file in the `nodenext`, `bundler` and `node10` resolution modes. Below 10.7.2 the component still ran (mount, option change, handle and unmount passed on 10.0.5, 10.1.1, 10.4.8, 10.5.0, 10.5.15, 10.6.0, 10.6.6, 10.7.0 and 10.7.1), but TypeScript's `nodenext` and `bundler` modes could not find Preact's own types on 10.4.8, 10.5.0, 10.5.15, 10.6.0, 10.6.6, 10.7.0 and 10.7.1 (10.0.5 and 10.1.1 resolved): `error TS7016: Could not find a declaration file for module 'preact'`, reported on `import ... from 'preact'` in your own code too.
+- **One component for both majors, no `preact/compat`.** It is a class component, and a class instance can carry the handle in both: Preact 10 binds the `ref` of a class component to its instance, and Preact 11 passes `ref` as a prop, which docsterm binds to the instance itself. So it imports only `preact`: no `forwardRef`, no `preact/compat`, no alias. If your project already aliases `react` to `preact/compat`, `docsterm/preact` and `docsterm/react` both work side by side.
+- **The ref type is the same on both majors.** `useRef<DocsTerminalHandle | null>(null)` and `createRef<DocsTerminalHandle>()` both type-check against the typings of Preact 10 and 11. At run time the value is the component instance; rely only on the members of `DocsTerminalHandle`.
 - **Keep the backend stable.** `useState(() => createXBackend())` creates it once per component; module scope also works. A new `backend` object remounts the terminal and wipes the session, so a backend created inline in render restarts on every re-render. `backend` may be `undefined` while it loads through `import()`: nothing mounts until it arrives.
 - **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal; `welcome` is read at mount. `theme` and `pageContext` are compared by value, so inline objects are fine. `onReady`, `onError` and `onEvent` are read when they are called: the newest function runs, and an inline arrow costs the terminal nothing.
-- **Ref handle.** `DocsTerminalHandle` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the host `div`). Calls made before the terminal exists, for example from a parent's layout effect or while `backend` is `undefined`, wait for it; after unmount `run()` rejects with an `AbortError`. `useRef` needs its initial value in Preact 11, hence `useRef<DocsTerminalHandle | null>(null)`.
+- **Ref handle.** `DocsTerminalHandle` has `run`, `insert`, `focus`, `clear` and the read-only `element` (the terminal's element, else the host `div`). Calls made before the terminal exists, for example from a parent's layout effect or while `backend` is `undefined`, wait for it; after unmount `run()` rejects with an `AbortError`. Preact 11 sets a ref object to `null` on unmount; Preact 10 leaves the unmounted instance in it, and its methods are safe (`run()` rejects, `element` is `null`). A callback ref gets `null` on both. `useRef` needs its initial value in Preact 11, hence `useRef<DocsTerminalHandle | null>(null)`.
 - **Host attributes.** `id`, `title`, `role`, `class`, `className`, `style`, `aria-*` and `data-*` go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
-- **Style values are strings.** Preact 11 no longer adds `px` to a number in a style object (that moved to `preact/compat`), so `style={{ height: 320 }}` sets nothing in the browser. Write `style="height: 320px"` or `style={{ height: '320px' }}`.
+- **Style values are strings.** Preact 10 adds `px` to a number in a style object and Preact 11 does not (that moved to `preact/compat`), so `style={{ height: 320 }}` is 320 pixels on 10 and sets nothing on 11. Write `style="height: 320px"` or `style={{ height: '320px' }}`, which is the same on both.
 
 ### Server rendering and Astro
 

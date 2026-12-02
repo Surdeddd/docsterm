@@ -709,7 +709,7 @@ Calls made before the terminal exists, for example from the `ref` callback or wh
 
 ## Preact
 
-`docsterm/preact` is a component for Preact 11 (`preact` `^11.0.0`) with the same props and handle as [the React component](#react); [the embedding guide](./embedding.md#preact) has the recipes, including Astro.
+`docsterm/preact` is a component for Preact 10.7.2 and later 10.x and for Preact 11 (supported versions and the runs behind them: [the embedding guide](./embedding.md#preact)), with the same props and handle as [the React component](#react); the guide has the recipes, including Astro.
 
 ```sh
 npm install docsterm @xterm/xterm preact
@@ -751,8 +751,8 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 | `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value, so inline objects are fine. |
 | `welcome` | `string` | Read at mount. |
-| `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function; a function receives `null` on unmount. |
-| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. A number in a `style` object gets no `px` in Preact 11: write `style="height: 320px"`. |
+| `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function, on both majors; a function receives `null` on unmount, a ref object is set to `null` on Preact 11 only. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: Preact 10 adds `px` to a number and Preact 11 does not. |
 
 | Notification | Called with | When |
 | --- | --- | --- |
@@ -771,7 +771,7 @@ All three are read when they are called, so the newest function runs and an inli
 Calls made before the terminal exists, for example from a parent's layout effect or while `backend` is `undefined`, wait for it in order.
 
 - Importing `docsterm/preact` on the server touches no DOM, and `preact-render-to-string` renders only the empty host `<div>`; the terminal mounts when the component hydrates.
-- The component reads `ref` from its props, as Preact 11 passes it, and imports only `preact` and `preact/hooks`: no `forwardRef`, no `preact/compat`, no alias. Preact 10 does not pass `ref` to function components and is not supported.
+- The component is a class component, so the same code serves Preact 10 and 11: the `ref` value is the component instance (Preact 10 binds it, Preact 11 passes it as a prop and docsterm binds it). It imports only `preact`: no `forwardRef`, no `preact/compat`, no alias.
 
 ## Angular
 
