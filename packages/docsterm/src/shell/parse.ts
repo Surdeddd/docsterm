@@ -731,8 +731,12 @@ const bracePairs = (atoms: readonly Atom[]): Map<number, BracePair> => {
   return pairs
 }
 
+const MAX_SEQUENCE_LENGTH = 64
+
 const alternativesOf = (atoms: Atom[], open: number, pair: BracePair, limit: number): Atom[][] | null => {
-  if (pair.commas.length === 0) return sequence(atoms.slice(open + 1, pair.close), limit)
+  if (pair.commas.length === 0) {
+    return pair.close - open - 1 > MAX_SEQUENCE_LENGTH ? null : sequence(atoms.slice(open + 1, pair.close), limit)
+  }
   const bounds = [open, ...pair.commas, pair.close]
   return bounds.slice(1).map((end, at) => atoms.slice((bounds[at] as number) + 1, end))
 }

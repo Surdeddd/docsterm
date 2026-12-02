@@ -580,6 +580,14 @@ describe('pattern matching stays safe', () => {
     expect((await runLine(createDemoShell(), 'echo {a,{b,{c,d}}}x {a{b,c}} {x{a,b}')).screen).toBe('ax bx cx dx {ab} {ac} {xa {xb\n')
   }, HEAVY_TIMEOUT)
 
+  it('leaves deep comma-less brace nesting alone in linear time', async () => {
+    const word = `${'{'.repeat(20_000)}a${'}'.repeat(20_000)}`
+    const started = Date.now()
+    const result = await runLine(createDemoShell(), `echo ${word} {1..3}`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(result.screen).toBe(`${word} 1 2 3\n`)
+  })
+
   it('trims the trailing newlines of a substitution in linear time', async () => {
     const tree = demoTree()
     const blank = `${'\n'.repeat(100_000)}x\n\n`
