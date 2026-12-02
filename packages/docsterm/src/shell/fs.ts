@@ -211,12 +211,12 @@ export class ShellFileSystem {
     this.files.set(destination, content)
   }
 
-  copy(from: string, to: string, recursive = false): void {
+  copy(from: string, to: string, recursive = false, noClobber = false): void {
     const source = normalizePath(from)
     const destination = normalizePath(to)
     if (!this.exists(source)) throw new FsError('ENOENT', source)
     if (!this.dirs.has(source)) {
-      this.write(destination, this.read(source) ?? '')
+      if (!(noClobber && this.exists(destination))) this.write(destination, this.read(source) ?? '')
       return
     }
     if (!recursive) throw new FsError('EISDIR', source)
@@ -232,7 +232,9 @@ export class ShellFileSystem {
     if (dirClash) throw new FsError('EISDIR', target(dirClash[0]))
     this.dirs.add(destination)
     for (const path of copiedDirs) this.dirs.add(target(path))
-    for (const [path, content] of copiedFiles) this.files.set(target(path), content)
+    for (const [path, content] of copiedFiles) {
+      if (!(noClobber && this.files.has(target(path)))) this.files.set(target(path), content)
+    }
   }
 
   private assertParentDirectory(path: string): void {

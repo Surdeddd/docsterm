@@ -1256,13 +1256,13 @@ const sourceMissing = (ctx: CommandContext, transfer: Transfer): string | null =
 const isInside = (path: string, ancestor: string): boolean =>
   ancestor === '/' || path === ancestor || path.startsWith(`${ancestor}/`)
 
-const copies = (ctx: CommandContext, transfer: Transfer): string => {
+const copies = (ctx: CommandContext, transfer: Transfer, noClobber: boolean): string => {
   const { source, sourcePath, target, targetPath } = transfer
   let report = ''
   walk(ctx, { path: sourcePath, display: source, depth: 0 }, Infinity, (entry) => {
     const relative = entry.path.slice(sourcePath.length).replace(/^\//, '')
     const destination = relative === '' ? targetPath : joinPath(targetPath, relative)
-    if (ctx.fs.isDir(entry.path) && ctx.fs.isDir(destination)) return
+    if (ctx.fs.isDir(entry.path) ? ctx.fs.isDir(destination) : noClobber && ctx.fs.exists(destination)) return
     report += `'${entry.display}' -> '${relative === '' ? target : joinDisplay(target, relative)}'\n`
   })
   return report
@@ -1292,9 +1292,10 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       io.err(`cp: cannot overwrite non-directory '${target}' with directory '${source}'\n`)
       return
     }
-    const report = options.flags.has('v') ? copies(ctx, transfer) : ''
+    const noClobber = options.flags.has('n')
+    const report = options.flags.has('v') ? copies(ctx, transfer, noClobber) : ''
     try {
-      ctx.fs.copy(sourcePath, targetPath, true)
+      ctx.fs.copy(sourcePath, targetPath, true, noClobber)
     } catch (error) {
       io.err(`cp: cannot create directory '${target}': ${errorMessage(error)}\n`)
       return

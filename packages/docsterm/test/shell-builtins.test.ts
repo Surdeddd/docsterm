@@ -1739,6 +1739,16 @@ describe('verbose modes [SB-26]', () => {
   })
 })
 
+describe('cp -n in a directory merge [SB-27]', () => {
+  it('keeps every existing file of the tree and reports only what it copied', async () => {
+    sb.fs.mkdir('/project/dest/src', true)
+    sb.fs.write('/project/dest/src/index.ts', 'old\n')
+    expect(await sb.sh('cp -rnv src dest')).toEqual(ok("'src/config.ts' -> 'dest/src/config.ts'\n"))
+    expect(sb.fs.read('/project/dest/src/index.ts')).toBe('old\n')
+    expect(sb.fs.read('/project/dest/src/config.ts')).toBe(CONFIG)
+  })
+})
+
 describe('stdin as an operand [SB-17]', () => {
   it('stdin is consumed once across repeated - operands', async () => {
     expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))

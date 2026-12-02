@@ -105,6 +105,16 @@ describe('ShellFileSystem invariants', () => {
     expect(codeOf(() => fs.copy('/project/src', '/project/src/nested', true))).toBe('EINVAL')
   })
 
+  it('a no-clobber recursive copy keeps existing files', () => {
+    fs.mkdir('/project/lib')
+    fs.write('/project/lib/index.ts', 'kept\n')
+    fs.copy('/project/src', '/project/lib', true, true)
+    expect(fs.read('/project/lib/index.ts')).toBe('kept\n')
+    expect(fs.read('/project/lib/config.ts')).toBe('export const a = 1\n')
+    fs.copy('/project/README.md', '/project/lib/index.ts', false, true)
+    expect(fs.read('/project/lib/index.ts')).toBe('kept\n')
+  })
+
   it('refuses a recursive merge that would turn a file into a directory or the reverse, changing nothing', () => {
     fs.mkdir('/project/lib')
     fs.write('/project/lib/index.ts', 'kept\n')
