@@ -259,11 +259,13 @@ export class TerminalSession {
     this.width = options.width ?? basicCodePointWidth
     const write = (text: string) => this.hostWrite(text)
     const locale = () => this.locale
+    const promptChanged = () => this.promptChanged()
     this.host = {
       write,
       get locale() {
         return locale()
       },
+      promptChanged,
     }
     this.editor = new LineEditor({
       onRender: (buffer, cursor) => this.render(buffer, cursor),
@@ -468,6 +470,12 @@ export class TerminalSession {
   private introduce(text: string): void {
     this.intro.push({ prose: true, text })
     this.print(this.wrapped(text))
+  }
+
+  private promptChanged(): void {
+    if (!this.accepting || this.controller.isConfirming || this.controller.isContinuing) return
+    this.out(this.clearBlock())
+    this.showPrompt(true)
   }
 
   private hostWrite(text: string): void {

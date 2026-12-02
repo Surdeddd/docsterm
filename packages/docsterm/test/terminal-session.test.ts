@@ -1031,6 +1031,122 @@ describe('TerminalSession intro replay', () => {
   })
 })
 
+describe('TerminalSession prompt changes', () => {
+  const changingPrompt = (overrides: Partial<Backend> = {}) => {
+    const state: { prompt: string; host?: BackendHost } = { prompt: '/project $ ' }
+    const target = backend({
+      ...overrides,
+      init: async (given) => {
+        state.host = given
+      },
+    })
+    Object.defineProperty(target, 'prompt', { get: () => state.prompt })
+    return { state, target }
+  }
+
+  it('redraws an idle prompt with the new prompt and leaves the rest of the screen alone', async () => {
+    const { state, target } = changingPrompt()
+    const harness = createHarness(target)
+    await settle(harness)
+    harness.session.input('echo hi\r')
+    await settle(harness)
+    state.prompt = '/tmp $ '
+    state.host?.promptChanged?.()
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '/project $ echo hi', 'hi', '/tmp $ '])
+    expect(cursorOf(harness.term)).toEqual({ x: 7, y: 4 })
+  })
+
+  it('keeps the typed text and the cursor inside it', async () => {
+    const { state, target } = changingPrompt()
+    const harness = createHarness(target)
+    await settle(harness)
+    harness.session.input('ec')
+    harness.session.input('\x1b[D')
+    await flush(harness.term)
+    state.prompt = '/tmp $ '
+    state.host?.promptChanged?.()
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '/tmp $ ec'])
+    expect(cursorOf(harness.term)).toEqual({ x: 8, y: 2 })
+    harness.session.input('h')
+    await flush(harness.term)
+    expect(screen(harness.term)).toEqual([...BANNER, '/tmp $ ehc'])
+  })
+
+  it('redraws a prompt of another width, one that wraps the line and a two-line one', async () => {
+    const { state, target } = changingPrompt()
+    state.prompt = '$ '
+    const harness = createHarness(target, { cols: 20 })
+    await settle(harness)
+    harness.session.input('abcdefghijkl')
+    await flush(harness.term)
+    const banner = ['welcome', 'loading', 'environment...']
+    const steps: Array<[string, string[]]> = [
+      ['/a/much/longer $ ', ['/a/much/longer $ abc', 'defghijkl']],
+      ['dir /x\n$ ', ['dir /x', '$ abcdefghijkl']],
+      ['$ ', ['$ abcdefghijkl']],
+    ]
+    for (const [prompt, rows] of steps) {
+      state.prompt = prompt
+      state.host?.promptChanged?.()
+      await settle(harness)
+      expect(screen(harness.term)).toEqual([...banner, ...rows])
+    }
+  })
+
+  it('writes nothing outside an idle prompt of the backend, and the next prompt uses the new value', async () => {
+    let writes = 0
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        writes += 1
+        term.write(data, callback)
+      })
+    const slow = gate()
+    const { state, target } = changingPrompt({
+      isComplete: (source) => !source.endsWith('\\'),
+      run: async (command) => {
+        if (command === 'slow') await slow.opened
+        return { output: `ran ${command}`, exitCode: 0 }
+      },
+    })
+    const answer: AIProvider = {
+      id: 'x',
+      suggestCommand: async () => ({ command: 'ls', explanation: '' }),
+      explainError: async () => '',
+    }
+    const harness = createHarness(target, { wrap, ai: answer })
+    await settle(harness)
+    const silent = async (prompt: string) => {
+      const before = writes
+      state.prompt = prompt
+      state.host?.promptChanged?.()
+      await sleep(5)
+      expect(writes).toBe(before)
+    }
+    harness.session.input('slow\r')
+    await sleep(5)
+    await silent('/a $ ')
+    slow.open()
+    await settle(harness)
+    expect(screen(harness.term).at(-1)).toBe('/a $ ')
+    harness.session.input('echo a \\\r')
+    await settle(harness)
+    await silent('/b $ ')
+    harness.session.input('\x03')
+    await settle(harness)
+    harness.session.input('#list\r')
+    await until(() => screen(harness.term).at(-1) === 'run it? [y/N] ', 'the question')
+    await settle(harness)
+    await silent('/c $ ')
+    harness.session.input('n\r')
+    await settle(harness)
+    expect(screen(harness.term).at(-1)).toBe('/c $ ')
+    harness.session.dispose()
+    await silent('/d $ ')
+  })
+})
+
 describe('TerminalSession input pipeline', () => {
   it('runs a pasted block line by line, each with its own prompt', async () => {
     const harness = createHarness(backend())
