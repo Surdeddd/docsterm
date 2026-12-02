@@ -158,7 +158,7 @@ export async function dockerSecurityWarnings() {
   ]
 }
 
-const dockerCreateArgs = (config, name) => {
+export const dockerCreateArgs = (config, name) => {
   const [uid, gid] = config.sandboxUser.split(':')
   return [
     'create',
@@ -169,6 +169,8 @@ const dockerCreateArgs = (config, name) => {
     'never',
     '--network',
     'none',
+    '--log-driver',
+    'none',
     '--memory',
     config.memory,
     '--memory-swap',
@@ -177,6 +179,10 @@ const dockerCreateArgs = (config, name) => {
     config.cpus,
     '--pids-limit',
     String(config.pidsLimit),
+    '--ulimit',
+    'nofile=1024:1024',
+    '--shm-size',
+    '8m',
     '--read-only',
     '--tmpfs',
     `/work:rw,exec,size=${config.workSize},uid=${uid},gid=${gid},mode=0700`,
@@ -203,6 +209,15 @@ const dockerCreateArgs = (config, name) => {
     config.image,
     'sh',
   ]
+}
+
+export function createDetachGuard() {
+  let last = ''
+  return (data) => {
+    const safe = (last === '\u001e' ? data.replace(/^\u001f+/, '') : data).replace(/\u001e\u001f+/g, '\u001e')
+    if (safe) last = safe.at(-1)
+    return safe
+  }
 }
 
 const childEnv = () => {
@@ -280,7 +295,17 @@ async function createDockerSandbox(config, size) {
     await removeContainer(id)
     throw error
   }
+  return dockerSandbox(term, id, name)
+}
+
+export function dockerSandbox(term, id, name) {
   const sandbox = wrap(term, { kind: 'docker', name, home: DOCKER_HOME })
+  const guard = createDetachGuard()
+  const write = sandbox.write
+  sandbox.write = (data) => {
+    const safe = guard(data)
+    if (safe) write(safe)
+  }
   sandbox.killForeground = async () => {
     await run('docker', ['exec', id, 'sh', '-c', FOREGROUND_KILL], 5000)
   }

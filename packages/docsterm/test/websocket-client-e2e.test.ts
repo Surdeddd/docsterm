@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { getMessages } from '../src/messages.js'
+import { splitKeys } from '../src/terminal-session.js'
 import { isInteractiveRun, type Backend, type InteractiveRun } from '../src/types.js'
 import { createWebSocketBackend } from '../src/websocket/index.js'
 
@@ -159,6 +160,17 @@ describe.skipIf(!existsSync(SERVER))('websocket client against the reference ser
     for (const key of ['A', 'd', 'a', '\r']) asking.run.onKey(key)
     expect(await asking.run.done).toEqual({ output: '', exitCode: 0 })
     expect(asking.output()).toBe('name? Ada\r\nhi Ada\r\n')
+  })
+
+  it('delivers a 300-line unbracketed paste into a running program intact', async () => {
+    const lines = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`)
+    const counting = await start(session.backend, "stty -echo; printf ready; wc -l | tr -d ' '")
+    await counting.until('ready')
+    for (const key of splitKeys(`${lines.join('\r')}\r`)) counting.run.onKey(key)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    counting.run.onKey('\x04')
+    expect(await counting.run.done).toEqual({ output: '', exitCode: 0 })
+    expect(counting.output()).toBe('ready300\r\n')
   })
 
   it('stops a sleeping command with a Ctrl+C key within a second', async () => {

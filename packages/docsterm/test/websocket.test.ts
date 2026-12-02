@@ -171,6 +171,17 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(42)).toBeNull()
   })
 
+  it('counts an exit code that is not a non-negative integer as a failure', () => {
+    const codes = ['1e999', '1.5', '-1', '0', '255']
+    expect(codes.map((code) => parseServerMessage(`{"type":"exit","id":1,"code":${code}}`))).toEqual([
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 1 },
+      { type: 'exit', id: 1, code: 0 },
+      { type: 'exit', id: 1, code: 255 },
+    ])
+  })
+
   it('treats a null id as a missing one', () => {
     expect(parseServerMessage('{"type":"output","id":null,"chunk":"hi"}')).toStrictEqual({
       type: 'output',
@@ -199,6 +210,17 @@ describe('createWebSocketBackend', () => {
     socket().emit({ type: 'exit', id: 1, code: 0 })
     await expect(running).resolves.toEqual({
       output: 'CONTAINER ID   IMAGE\na1b2c3         nginx',
+      exitCode: 0,
+    })
+  })
+
+  it('keeps only the last 1048576 characters of a run without a context, with a note in the host language', async () => {
+    const { socket, backend } = await connected({}, 'ru')
+    const running = backend.run('cat big.log')
+    for (const mark of ['a', 'b', 'c']) socket().emit({ type: 'output', id: 1, chunk: `${mark}${'x'.repeat(524_287)}` })
+    socket().emit({ type: 'exit', id: 1, code: 0 })
+    await expect(running).resolves.toEqual({
+      output: `вывод длиннее 1048576 символов; сохранён только его конец\nb${'x'.repeat(524_287)}c${'x'.repeat(524_287)}`,
       exitCode: 0,
     })
   })
@@ -668,6 +690,19 @@ describe('createWebSocketBackend', () => {
     expect(written).toEqual(['переподключаюсь...\n'])
   })
 
+  it('reports the close code and reason when the server refuses the reconnect', async () => {
+    const { socket, backend } = await connected()
+    socket().drop({ code: 1000, reason: 'idle limit reached' })
+    const { context, written } = runContext()
+    const running = backend.run('ls', context)
+    socket(1).open()
+    socket(1).drop({ code: 1008, reason: 'unauthorized' })
+    await expect(running).rejects.toThrow(
+      new Error('not connected to the server: connection closed by the server (1008: unauthorized)'),
+    )
+    expect(written).toEqual(['reconnecting...\n'])
+  })
+
   it('never sends a command whose run was aborted while reconnecting', async () => {
     const { socket, backend } = await connected()
     socket().drop({ code: 1006 })
@@ -840,9 +875,39 @@ describe('createWebSocketBackend protocol v2', () => {
     await expect(run.done).resolves.toEqual({ output: '', exitCode: 0 })
     run.onKey('x')
     expect(written).toEqual(['\x1b[?2004hname? ', 'Ad\x08 \x08\r\n'])
-    expect(ofType(socket(), 'stdin')).toEqual(
-      ['A', 'd', '\x7f', '\x1b[D', '\x03', '\r'].map((data) => ({ type: 'stdin', id: 1, data })),
-    )
+    expect(ofType(socket(), 'stdin')).toEqual([{ type: 'stdin', id: 1, data: 'Ad\x7f\x1b[D\x03\r' }])
+  })
+
+  it('sends the keys of one tick as one stdin message, in order with resize and cancel', async () => {
+    const { socket, backend } = await connectedV2(['pty', 'resize'])
+    const run = await interactive(backend.run('cat', runContext().context))
+    for (const key of ['l', 'ine 1', '\r', 'line 2', '\r']) run.onKey(key)
+    expect(ofType(socket(), 'stdin')).toEqual([])
+    await flush()
+    run.onKey('a')
+    run.resize?.(100, 30)
+    run.onKey('\x04')
+    run.cancel?.()
+    expect(socket().messages()).toEqual([
+      { type: 'run', id: 1, command: 'cat', columns: 80, rows: 24 },
+      { type: 'stdin', id: 1, data: 'line 1\rline 2\r' },
+      { type: 'stdin', id: 1, data: 'a' },
+      { type: 'resize', columns: 100, rows: 30 },
+      { type: 'stdin', id: 1, data: '\x04' },
+      { type: 'cancel', id: 1 },
+    ])
+  })
+
+  it('splits a long paste into stdin messages of at most 4096 characters without breaking a character', async () => {
+    const { socket, backend } = await connectedV2(['pty'])
+    const run = await interactive(backend.run('cat', runContext().context))
+    run.onKey(`${'x'.repeat(4095)}🙂${'y'.repeat(5000)}`)
+    await flush()
+    expect(ofType(socket(), 'stdin')).toEqual([
+      { type: 'stdin', id: 1, data: 'x'.repeat(4095) },
+      { type: 'stdin', id: 1, data: `🙂${'y'.repeat(4094)}` },
+      { type: 'stdin', id: 1, data: 'y'.repeat(906) },
+    ])
   })
 
   it('passes the exit code of a pty run through, Ctrl+C included', async () => {
@@ -947,6 +1012,40 @@ describe('createWebSocketBackend protocol v2', () => {
     expect(backend.prompt).toBe('$ ')
   })
 
+  it('takes the prompt only from runs it knows and strips control sequences from prompt and banner', async () => {
+    const { socket, backend, writes } = await connectedV2(['pty', 'prompt'], {
+      prompt: '\x1b[1msandbox:~$ \x1b[0m',
+      banner: 'sandbox\x1b]52;c;aGk=\x07 up\r\nsecond line',
+    })
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    expect(writes).toEqual(['sandbox up\nsecond line\n'])
+    socket().emit({ type: 'exit', id: 99, code: 0, prompt: 'evil$ ' })
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    const run = await interactive(backend.run('cd app', runContext().context))
+    socket().emit({ type: 'exit', id: 1, code: 0, prompt: '\x1b]0;pwned\x07\x1b[2Jsandbox:~/app\n\t$ ' })
+    await run.done
+    expect(backend.prompt).toBe('sandbox:~/app$ ')
+  })
+
+  it('ignores a second ready on the same connection', async () => {
+    const { socket, backend, writes } = await connectedV2(['pty', 'resize', 'prompt'], {
+      prompt: 'sandbox:~$ ',
+      banner: 'B1',
+    })
+    const run = await interactive(backend.run('top', runContext().context))
+    socket().emit({ type: 'ready', protocol: 2, features: [], banner: 'B1' })
+    run.onKey('q')
+    run.resize?.(100, 30)
+    await flush()
+    expect(writes).toEqual(['B1\n'])
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    expect(socket().messages()).toEqual([
+      { type: 'run', id: 1, command: 'top', columns: 80, rows: 24 },
+      { type: 'stdin', id: 1, data: 'q' },
+      { type: 'resize', columns: 100, rows: 30 },
+    ])
+  })
+
   it('keeps its own prompt when the server lacks the prompt feature', async () => {
     const { socket, backend } = await connectedV2(['pty'], { prompt: 'root# ' }, { prompt: 'docs$ ' })
     expect(backend.prompt).toBe('docs$ ')
@@ -992,8 +1091,7 @@ describe('createWebSocketBackend protocol v2', () => {
     await sleeping
     expect(socket().messages()).toEqual([
       { type: 'run', id: 1, command: 'read name; cd app', columns: 100, rows: 30, locale: 'en' },
-      { type: 'stdin', id: 1, data: 'A' },
-      { type: 'stdin', id: 1, data: '\r' },
+      { type: 'stdin', id: 1, data: 'A\r' },
       { type: 'resize', columns: 120, rows: 40 },
       { type: 'run', id: 2, command: 'sleep 100', columns: 100, rows: 30, locale: 'en' },
       { type: 'stdin', id: 2, data: '\x03' },
@@ -1350,6 +1448,23 @@ describe('createWebSocketBackend shell input and run metadata', () => {
     expect(written).toEqual([`${NEW_SESSION.en}\n`])
     expect(writes).toEqual([`${SILENT.en}\n`, attemptNotice(1)])
     run.cancel?.()
+  })
+
+  it('stops the v1 silence timer of the running command when a late ready brings pty', async () => {
+    vi.useFakeTimers()
+    const { socket, backend, host } = setup({ readyTimeoutMs: 50, timeoutMs: 1000 })
+    const init = backend.init(host)
+    socket().open()
+    await vi.advanceTimersByTimeAsync(50)
+    await init
+    const running = track(backend.run('read x', runContext().context))
+    socket().emit({ type: 'ready', protocol: 2, features: ['pty'] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(running.settled).toBe(false)
+    expect(socket().messages()).toEqual([{ type: 'run', id: 1, command: 'read x' }])
+    socket().emit({ type: 'exit', id: 1, code: 0 })
+    await flush()
+    expect(running.value).toEqual({ output: '', exitCode: 0 })
   })
 
   it('runs a command the v1 way when the reconnected server never sends ready', async () => {

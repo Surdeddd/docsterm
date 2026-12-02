@@ -296,25 +296,27 @@ const backend = createWebSocketBackend({
 | server → client | `{"type":"exit","id":1,"code":0,"prompt":"sandbox:~/app$ "}` | `prompt` follows the working directory |
 | server → client | `{"type":"pong"}` | answer to `ping` |
 
-- `pty`: `run()` returns an interactive run. Every key, Ctrl+C included, goes to the server as `stdin`, so the remote line discipline echoes, edits lines and turns Ctrl+C into SIGINT; a second Ctrl+C within a second sends `cancel`. Output reaches xterm untouched, so `vi`, `top`, `less` and `read` prompts work. Pty commands have no client time limit; the server's own limit applies.
+- `pty`: `run()` returns an interactive run. Every key, Ctrl+C included, goes to the server as `stdin`; keys that arrive together, such as a paste, go as one message (split every 4096 characters). The remote line discipline echoes, edits lines and turns Ctrl+C into SIGINT; a second Ctrl+C within a second sends `cancel`. Output reaches xterm untouched, so `vi`, `top`, `less` and `read` prompts work. Pty commands have no client time limit; the server's own limit applies.
 - `resize`: resizes during a pty command are sent at once; a resize while idle reaches the server with the next command's `columns`/`rows`.
-- `prompt`: the widget's prompt follows `ready.prompt` and `exit.prompt`.
+- `prompt`: the widget's prompt follows `ready.prompt` and the `exit.prompt` of commands it sent; escape sequences, control characters, line breaks and tabs are removed from it. Banners from `ready` are printed without escape sequences and control characters.
 - `ping`: the client pings every 20 s, and any valid server message counts as a sign of life. After 60 s of silence the running command ends with `the server stopped answering, connection dropped` (exit 1), and the client reconnects after 0.5, 1, 2, 4 and 8 s with a notice for each attempt. After five failures the next command tries again; a reconnect to a v2 server says that a new session started.
 
 Rules for servers:
 
 - Echo the `id` of every `output` and `exit`. Messages without an id (or with `null`) are accepted only while no cancelled command is waiting for its `exit`.
 - Answer `cancel` with an `exit` (130 by convention).
+- Send the exit status as a non-negative integer; any other number counts as 1.
 - Send `ready` right after accepting the connection.
 
 What the client does:
 
-- `init()` resolves on `ready` or `readyTimeoutMs` after the socket opens, whichever comes first; until a `ready` arrives the client speaks v1, and a later `ready` banner is printed above the prompt.
+- `init()` resolves on `ready` or `readyTimeoutMs` after the socket opens, whichever comes first; until a `ready` arrives the client speaks v1, and a later `ready` banner is printed above the prompt. Only the first `ready` of a connection counts; any further one is ignored. A late `ready` with `pty` lifts the `timeoutMs` limit of a command already running the v1 way, since the server's own limit applies to it.
 - A conservative POSIX check (quotes, `$( )`, backticks, here-documents, `if`/`case`/loops, `{ }`, `( )`, a trailing `\`, `|`, `&&`, `||`) keeps an unfinished command open with the `'> '` prompt, and the lines go to the server as one command. The check leans towards "complete", so a real syntax error comes back from the server; Ctrl+C drops an unfinished command. A non-shell program behind the server gets the same shell rules.
-- When the server closes the connection, the terminal prints `connection closed by the server (code: reason)`, a running command ends with exit 1, and the next command reconnects once (`reconnecting...`) or fails with `not connected to the server`. Features, protocol and prompt reset on every disconnect. A command typed while an automatic reconnect waits for `ready` waits for it (or `readyTimeoutMs`) before choosing v1 or v2.
+- When the server closes the connection, the terminal prints `connection closed by the server (code: reason)`, a running command ends with exit 1, and the next command reconnects once (`reconnecting...`) or fails with `not connected to the server`, followed by the close notice with code and reason when the server closed that reconnect. Features, protocol and prompt reset on every disconnect. A command typed while an automatic reconnect waits for `ready` waits for it (or `readyTimeoutMs`) before choosing v1 or v2.
 - Connection errors show only the scheme, host, port and path of the server URL; tokens, credentials and fragments are never printed.
+- `run()` called without a run context collects the output and returns it at `exit`; it keeps the last 1048576 characters, under a line that says the output was cut.
 
-The [reference server](../examples/websocket-server/README.md) speaks v2 and adds limits of its own, all configurable. Its notices start with `docsterm-server:` and follow the `locale` of the command. `ready` may arrive without a prompt, which then comes with the first `exit`. A session ends after 30 minutes with a notice and close code 1000; a client that stops reading output is dropped (the browser sees close code 1006); input beyond its rate budget, such as a very long paste, is dropped.
+The [reference server](../examples/websocket-server/README.md) speaks v2 and adds limits of its own, all configurable. Its notices start with `docsterm-server:` and follow the `locale` of the command. `ready` may arrive without a prompt, which then comes with the first `exit`. A session ends after 30 minutes with a notice and close code 1000; a client that stops reading output is dropped (the browser sees close code 1006); input beyond its rate budget, such as a very long paste, is dropped, and the running command gets one notice about it.
 
 The token is visible to every script on the page and to the reader. Use short-lived per-reader tokens that your docs backend issues, and prefer the `token` option to a `?token=` URL parameter: URLs end up in logs. The sandbox, every limit and its setting are described in the [reference server README](../examples/websocket-server/README.md).
 

@@ -6,6 +6,7 @@ import {
   normalizeCommand,
   promptFor,
   recoveryLine,
+  releaseLine,
   runLine,
 } from './boundary.mjs'
 import { createLogLimiter, createTokenBucket } from './limits.mjs'
@@ -21,12 +22,15 @@ const EXIT_TIMED_OUT = 124
 const EXIT_UNAVAILABLE = 125
 const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
-const PROMPT_WAIT_MS = 1000
+const SIGNAL_KEY = /[\u0003\u001a\u001c]/
+const HOLD_MS = 150
+const RELEASE_RETRY_MS = 1000
 const INIT_FALLBACK_MS = 3000
 const SIZE_LIMIT = 1000
 const SMALL_STDIN = 16
 const PONG_INTERVAL_MS = 500
 const RESIZE_COALESCE_MS = 50
+const IDLE_OUTPUT_BYTES = 64 * 1024
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -51,6 +55,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let size = { columns: 80, rows: 24 }
   let sandbox = null
   let scanner = null
+  let release = ''
   let shell = 'down'
   let home = ''
   let pwd = ''
@@ -69,11 +74,14 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let resizeTimer
   let resizePending = false
   let throttled = false
+  let idlePaused = false
+  let lostBoundary = false
   let lastPong = 0
   let creation = null
   const destroyings = new Set()
   const stdinBucket = createTokenBucket({ capacity: config.stdinBurstBytes, perSecond: config.stdinBytesPerSecond })
   const messageBucket = createTokenBucket({ capacity: config.messageBurst, perSecond: config.messagesPerSecond })
+  const idleOutputBucket = createTokenBucket({ capacity: IDLE_OUTPUT_BYTES, perSecond: IDLE_OUTPUT_BYTES })
   const limitedLog = createLogLimiter(log, { perWindow: 1, windowMs: 10_000 })
 
   const currentPrompt = () => promptFor(pwd || home, home)
@@ -82,6 +90,38 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     clearTimeout(run.timeout)
     clearTimeout(run.escalation)
     clearTimeout(run.reset)
+    clearTimeout(run.holdTimer)
+    clearTimeout(run.startTimer)
+  }
+
+  const holdKeys = (run) => {
+    run.holding = true
+    clearTimeout(run.holdTimer)
+    run.holdTimer = setTimeout(() => releaseKeys(run), HOLD_MS)
+  }
+
+  const writeKeys = (run, data) => {
+    const at = data.search(SIGNAL_KEY)
+    if (at === -1) {
+      sandbox.write(data)
+      return
+    }
+    sandbox.write(data.slice(0, at + 1))
+    run.held = data.slice(at + 1)
+    holdKeys(run)
+  }
+
+  const releaseKeys = (run) => {
+    if (active !== run || shell !== 'running' || !run.started) return
+    const data = run.held
+    run.held = ''
+    run.holding = false
+    if (data) writeKeys(run, data)
+  }
+
+  const dropKeys = (run) => {
+    clearTimeout(run.holdTimer)
+    run.held = ''
   }
 
   const armTimeout = (run) => {
@@ -107,6 +147,22 @@ export function createSession({ config, send, close, log, authenticated, verifyT
 
   const notice = (run, key, params) => {
     output(run, `${run.atLineStart ? '' : '\r\n'}${noticeText(run.locale, key, params)}\r\n`)
+  }
+
+  const inputDropped = () => {
+    if (!active || active.dropped) return
+    active.dropped = true
+    notice(active, 'inputDropped')
+  }
+
+  const overflowed = (run) => {
+    if (run.started) inputDropped()
+    else run.overflow = true
+  }
+
+  const dropInput = (id) => {
+    if (queued && (id === undefined || queued.id === id)) queued.overflow = true
+    else if (active && (id === undefined || active.id === id)) overflowed(active)
   }
 
   const answer = (request, key, params, code) => {
@@ -152,6 +208,15 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       bytes: 0,
       atLineStart: true,
       discarding: false,
+      dropped: false,
+      started: false,
+      recoveryStarted: false,
+      abortCode: null,
+      held: request.input,
+      overflow: request.overflow,
+      holding: true,
+      holdTimer: undefined,
+      startTimer: undefined,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -160,10 +225,35 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     active = run
     shell = 'running'
     clearTimeout(idleTimer)
+    if (idlePaused) {
+      idlePaused = false
+      if (!throttled) sandbox.resume()
+    }
     flushResize()
     armTimeout(run)
+    if (lostBoundary) {
+      lostBoundary = false
+      notice(run, 'lostBoundary')
+    }
+    run.startTimer = setTimeout(() => {
+      if (active !== run || run.started || shell !== 'running') return
+      log('start-lost', { id: run.id })
+      restart(run, 'lostBoundary', {}, EXIT_INTERRUPTED)
+    }, config.boundaryTimeoutMs)
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
-    if (request.input) sandbox.write(request.input)
+  }
+
+  const onStart = (event) => {
+    const run = active
+    if (run?.seq !== event.seq) return
+    if (event.recovery) {
+      run.recoveryStarted = true
+      return
+    }
+    run.started = true
+    clearTimeout(run.startTimer)
+    if (run.overflow) inputDropped()
+    holdKeys(run)
   }
 
   const startQueued = () => {
@@ -176,11 +266,41 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const enterPromptWait = () => {
     shell = 'prompt-wait'
     clearTimeout(promptTimer)
-    promptTimer = setTimeout(() => {
-      if (shell !== 'prompt-wait') return
-      shell = 'prompt'
-      startQueued()
-    }, PROMPT_WAIT_MS)
+    const since = Date.now()
+    const retry = () => {
+      promptTimer = setTimeout(() => {
+        if (shell !== 'prompt-wait') return
+        if (Date.now() - since < config.boundaryTimeoutMs) {
+          sandbox.write(release)
+          retry()
+          return
+        }
+        log('boundary-lost')
+        if (lostBoundary) abandonSession()
+        else void replaceLost()
+      }, RELEASE_RETRY_MS)
+    }
+    retry()
+  }
+
+  const abandonSession = () => {
+    if (queued) {
+      const request = queued
+      queued = null
+      answer(request, 'restartFailed', {}, EXIT_UNAVAILABLE)
+    }
+    close(1011, 'sandbox unavailable')
+  }
+
+  const replaceLost = async () => {
+    lostBoundary = true
+    await teardown()
+    if (disposed) return
+    try {
+      await boot()
+    } catch {
+      if (!disposed) close(1011, 'sandbox unavailable')
+    }
   }
 
   const interrupt = (reason) => {
@@ -190,7 +310,10 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     log('interrupt', { id: run.id, reason })
     if (reason === 'timeout') notice(run, 'timedOut', { seconds: formatSeconds(config.commandTimeoutMs, run.locale) })
     if (shell !== 'running' && shell !== 'recovering') return
-    if (shell === 'running') sandbox.write(INTERRUPT)
+    if (shell === 'running') {
+      sandbox.write(INTERRUPT)
+      holdKeys(run)
+    }
     run.escalation = setTimeout(async () => {
       if (active !== run || !sandbox) return
       log('kill-foreground', { id: run.id })
@@ -202,20 +325,23 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }, config.cancelGraceMs)
   }
 
-  const onPrompt = () => {
+  const onPrompt = (event) => {
     if (shell === 'prompt-wait') {
       clearTimeout(promptTimer)
       shell = 'prompt'
       startQueued()
-    } else if (shell === 'running' && active) {
+    } else if (shell === 'running' && active && (active.started || active.reason)) {
+      active.abortCode = event.status
+      dropKeys(active)
       shell = 'recovering'
       sandbox.write(recoveryLine(active.seq))
-    } else if (shell === 'recovering' && active) {
+    } else if (shell === 'recovering' && active?.recoveryStarted) {
       restart(active, 'lostBoundary', {}, EXIT_INTERRUPTED)
     }
   }
 
   const onBoundary = (event) => {
+    sandbox.write(release)
     if (shell === 'starting') {
       if (event.seq !== 0) return
       pwd = event.pwd
@@ -226,16 +352,30 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       return
     }
     if (!active || event.seq !== active.seq || (shell !== 'running' && shell !== 'recovering')) return
+    if (shell === 'running' && !active.started) {
+      log('start-lost', { id: active.id })
+      restart(active, 'lostBoundary', {}, event.code)
+      return
+    }
     pwd = event.pwd
     enterPromptWait()
-    finish(event.code)
+    finish(active.abortCode ?? event.code)
+  }
+
+  const holdIdleOutput = (text) => {
+    if (shell !== 'prompt' || idlePaused || idleOutputBucket.take(Buffer.byteLength(text))) return
+    idlePaused = true
+    sandbox.pause()
+    log('paused-idle-output')
   }
 
   const onData = (data) => {
     for (const event of scanner.push(data)) {
       if (event.kind === 'data') {
-        if (shell === 'running') forward(event.text)
-      } else if (event.kind === 'prompt') onPrompt()
+        if (shell !== 'running') holdIdleOutput(event.text)
+        else if (active?.started) forward(event.text)
+      } else if (event.kind === 'prompt') onPrompt(event)
+      else if (event.kind === 'start') onStart(event)
       else onBoundary(event)
     }
   }
@@ -245,6 +385,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     sandbox = null
     scanner = null
     shell = 'down'
+    idlePaused = false
     clearTimeout(promptTimer)
     if (!current) return Promise.resolve()
     const destroying = current.destroy().catch(() => undefined)
@@ -256,7 +397,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const onExit = (box, code) => {
     if (disposed || box !== sandbox) return
     const rest = scanner?.flush() ?? ''
-    if (shell === 'running' && rest) forward(rest)
+    if (shell === 'running' && active?.started && rest) forward(rest)
     if (booting) {
       log('sandbox-failed', { code })
       const failed = booting
@@ -302,6 +443,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       const nonce = createNonce()
       sandbox = box
       scanner = createBoundaryScanner(nonce)
+      release = releaseLine(nonce)
       home = box.home
       pwd = box.home
       shell = 'starting'
@@ -413,7 +555,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (throttled === on) return
     throttled = on
     if (on) sandbox?.pause()
-    else sandbox?.resume()
+    else if (!idlePaused) sandbox?.resume()
   }
 
   const commandProblem = (command) => {
@@ -434,7 +576,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       answer({ id, locale }, problem[0], problem[1], EXIT_REJECTED)
       return
     }
-    const request = { id, locale, command: normalizeCommand(command), input: '' }
+    const request = { id, locale, command: normalizeCommand(command), input: '', overflow: false }
     if (!active && !queued && shell === 'prompt') {
       startRun(request)
       return
@@ -458,19 +600,27 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const onStdin = ({ id, data }) => {
-    if (!isId(id) || typeof data !== 'string' || data.length > config.maxStdinLength || !data) return
-    if (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data))) {
+    if (!isId(id) || typeof data !== 'string' || !data) return
+    if (data.length > config.maxStdinLength || (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data)))) {
       limitedLog('stdin-dropped', { id })
+      dropInput(id)
       return
     }
     if (queued?.id === id) {
       if (queued.input.length + data.length <= config.maxStdinLength) queued.input += data
+      else queued.overflow = true
       return
     }
     if (!active || active.id !== id || shell !== 'running') return
     flushResize()
     if (!active.reason) armTimeout(active)
-    sandbox.write(data)
+    if (!active.holding) writeKeys(active, data)
+    else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
+    else if (active.started) {
+      active.held += data
+      clearTimeout(active.holdTimer)
+      releaseKeys(active)
+    } else overflowed(active)
   }
 
   const onResize = ({ columns, rows }) => {
@@ -503,6 +653,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
+      dropInput(undefined)
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {

@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Duplex } from 'node:stream'
@@ -72,11 +72,22 @@ interface LimitsModule {
   ): (event: string, fields?: Record<string, unknown>) => void
 }
 
+interface SandboxModule {
+  dockerCreateArgs(config: Record<string, unknown>, name: string): string[]
+  createDetachGuard(): (data: string) => string
+  dockerSandbox(term: unknown, id: string, name: string): { kind: string; name: string; write(data: string): void }
+}
+
+interface ConfigModule {
+  loadConfig(env: Record<string, string>): Record<string, unknown>
+}
+
 interface TestServer {
   url: string
   port: number
   pid: number
   logs(): string
+  signal(name: NodeJS.Signals): Promise<number | null>
   hardKill(): Promise<void>
   stop(): Promise<void>
 }
@@ -125,9 +136,9 @@ const exited = (child: ChildProcess): Promise<number | null> =>
     ? Promise.resolve(child.exitCode)
     : new Promise((resolve) => child.once('exit', (code) => resolve(code)))
 
-const startServer = (overrides: Record<string, string> = {}): Promise<TestServer> =>
+const startServer = (overrides: Record<string, string> = {}, nodeArgs: string[] = []): Promise<TestServer> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverPath], {
+    const child = spawn(process.execPath, [...nodeArgs, serverPath], {
       env: baseEnv(overrides),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -159,6 +170,10 @@ const startServer = (overrides: Record<string, string> = {}): Promise<TestServer
         port: parsed.port,
         pid,
         logs: () => stderr,
+        signal: (name) => {
+          child.kill(name)
+          return ended
+        },
         hardKill: async () => {
           child.kill('SIGKILL')
           await ended
@@ -217,12 +232,12 @@ class Client {
     for (const waiter of this.waiters) waiter()
   }
 
-  until<T>(probe: () => T | undefined, label: string): Promise<T> {
+  until<T>(probe: () => T | undefined, label: string, limit = WAIT_MS): Promise<T> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiters.delete(check)
         reject(new Error(`timed out waiting for ${label}`))
-      }, WAIT_MS)
+      }, limit)
       const check = (): void => {
         const value = probe()
         if (value === undefined && !this.isClosed) return
@@ -251,7 +266,7 @@ class Client {
     this.socket.send(JSON.stringify(message))
   }
 
-  start(id: number, command: string, extra: Record<string, unknown> = {}) {
+  start(id: number, command: string, extra: Record<string, unknown> = {}, limit = WAIT_MS) {
     let output = ''
     const chunks: string[] = []
     let result: RunResult | undefined
@@ -265,7 +280,7 @@ class Client {
       }
     })
     this.send({ type: 'run', id, command, ...extra })
-    const done = this.until(() => result, `exit of run ${id}`)
+    const done = this.until(() => result, `exit of run ${id}`, limit)
     done.catch(() => undefined)
     return {
       done,
@@ -377,7 +392,7 @@ describe('websocket reference server: boundary module', () => {
     expect(script).not.toContain(start)
     expect(script).not.toContain(end)
     expect(script).not.toMatch(/[\u001e\u001f]/)
-    expect(script).toContain("PS1='${__dt_a}${__dt_n}P${__dt_n}${__dt_b}'")
+    expect(script).toContain("PS1='${__dt_a}${__dt_n}P$?${__dt_n}${__dt_b}'")
   })
 
   it('formats notice units per locale and maps run locales to en or ru', () => {
@@ -400,7 +415,7 @@ describe('websocket reference server: boundary module', () => {
 
   it('strips a sentinel split at every position without touching the output around it', () => {
     const { start, end } = boundary.markersFor(nonce)
-    const stream = `out\r\nno newline${start}X7;3;/work/app${end}${start}P${end}after`
+    const stream = `out\r\nno newline${start}X7;3;/work/app${end}${start}P130${end}after`
     for (let cut = 0; cut <= stream.length; cut += 1) {
       const scanner = boundary.createBoundaryScanner(nonce)
       const events = [...scanner.push(stream.slice(0, cut)), ...scanner.push(stream.slice(cut))]
@@ -411,7 +426,7 @@ describe('websocket reference server: boundary module', () => {
       expect(data).toBe('out\r\nno newlineafter')
       expect(events.filter((event) => event.kind !== 'data')).toEqual([
         { kind: 'exit', seq: 7, code: 3, pwd: '/work/app' },
-        { kind: 'prompt' },
+        { kind: 'prompt', status: 130 },
       ])
       expect(scanner.flush()).toBe('')
     }
@@ -517,6 +532,95 @@ describe('websocket reference server: limits module', () => {
   })
 })
 
+describe('websocket reference server: docker sandbox arguments', () => {
+  let sandbox: SandboxModule
+  let config: ConfigModule
+
+  beforeAll(async () => {
+    sandbox = (await import(pathToFileURL(`${serverDir}sandbox.mjs`).href)) as SandboxModule
+    config = (await import(pathToFileURL(`${serverDir}config.mjs`).href)) as ConfigModule
+  })
+
+  it('creates an isolated container whose output is never logged on the host', () => {
+    expect(sandbox.dockerCreateArgs(config.loadConfig({}), 'docsterm-test')).toEqual([
+      'create',
+      '--rm',
+      '-i',
+      '-t',
+      '--pull',
+      'never',
+      '--network',
+      'none',
+      '--log-driver',
+      'none',
+      '--memory',
+      '256m',
+      '--memory-swap',
+      '256m',
+      '--cpus',
+      '0.5',
+      '--pids-limit',
+      '128',
+      '--ulimit',
+      'nofile=1024:1024',
+      '--shm-size',
+      '8m',
+      '--read-only',
+      '--tmpfs',
+      '/work:rw,exec,size=64m,uid=65534,gid=65534,mode=0700',
+      '--tmpfs',
+      '/tmp:rw,size=16m,uid=65534,gid=65534,mode=1777',
+      '-w',
+      '/work',
+      '--user',
+      '65534:65534',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      '-e',
+      'HOME=/work',
+      '-e',
+      'TERM=xterm-256color',
+      '--label',
+      'docsterm.sandbox=1',
+      '--label',
+      `docsterm.owner=${hostname()}/${process.pid}`,
+      '--name',
+      'docsterm-test',
+      'alpine:3',
+      'sh',
+    ])
+  })
+
+  it("never lets Docker's detach keys Ctrl+^ Ctrl+_ reach the attached CLI as a pair", () => {
+    const guard = sandbox.createDetachGuard()
+    const written = ['a\u001e\u001fb', '\u001e', '\u001f\u001fc', '\u001e\u001e\u001f', '\u001e', '\u001f', 'x\u001f']
+    expect(written.map(guard)).toEqual(['a\u001eb', '\u001e', 'c', '\u001e\u001e', '\u001e', '', 'x\u001f'])
+  })
+
+  it('sends every write of a Docker sandbox through the detach guard', () => {
+    const writes: string[] = []
+    const term = {
+      pid: 4242,
+      onData: () => undefined,
+      onExit: () => undefined,
+      write: (data: string) => writes.push(data),
+      resize: () => undefined,
+      pause: () => undefined,
+      resume: () => undefined,
+      kill: () => undefined,
+    }
+    const box = sandbox.dockerSandbox(term, 'abc123', 'docsterm-test')
+    for (const data of ['echo a\u001e', '\u001f\u001fb\r', '\u001e\u001fc']) box.write(data)
+    expect({ kind: box.kind, name: box.name, writes }).toEqual({
+      kind: 'docker',
+      name: 'docsterm-test',
+      writes: ['echo a\u001e', 'b\r', '\u001ec'],
+    })
+  })
+})
+
 describe('websocket reference server: sessions', () => {
   let server: TestServer
 
@@ -584,7 +688,7 @@ describe('websocket reference server: sessions', () => {
     multi.stdin('first\r')
     multi.stdin('second\r')
     expect((await multi.done).output.endsWith('second-first\r\n')).toBe(true)
-  })
+  }, 20_000)
 
   it('forwards raw keys to a program in non-canonical mode', async () => {
     const client = await connectReady(server.url)
@@ -664,6 +768,105 @@ describe('websocket reference server: sessions', () => {
     })
   })
 
+  it('never runs keys that arrive in the last moments of a command as commands', async () => {
+    const client = await connectReady(server.url)
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'sleep 0.2')
+      let finished = false
+      void run.done.then(() => {
+        finished = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 170))
+      for (let sent = 0; !finished && sent < 150; sent += 1) {
+        run.stdin(`touch STRAY${round}_${sent}\r`)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+      await run.done
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+    expect(await client.run(10, 'ls')).toMatchObject({ output: '', code: 0 })
+  }, 20_000)
+
+  it('starts the next command only once a slow boundary has finished, so its prompt and input stay intact', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'stty() { sleep 0.7; command stty "$@"; }')).toMatchObject({ output: '', code: 0 })
+    const asking = client.start(2, 'printf "name? "; read name; echo "hello $name"')
+    await asking.waitFor('name? ')
+    asking.stdin('Ada\r')
+    expect(await asking.done).toMatchObject({ output: 'name? Ada\r\nhello Ada\r\n', code: 0 })
+    expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+  }, 30_000)
+
+  it('holds the keys of a queued command until it has started, so a Ctrl+C among them cannot flush its line', async () => {
+    const client = await connectReady(server.url)
+    const sleeper = client.start(1, SLEEPER)
+    await sleeper.waitFor('started')
+    sleeper.cancel()
+    const next = client.start(2, 'echo two')
+    next.stdin('\u0003')
+    next.stdin('touch HELD\r')
+    expect((await sleeper.done).code).toBe(130)
+    expect(await next.done).toMatchObject({ output: 'two\r\n', code: 0 })
+    expect(await client.run(3, 'ls')).toMatchObject({ output: '', code: 0 })
+  }, 20_000)
+
+  it('replaces the sandbox only for a prompt marker that comes after the recovery line started', async () => {
+    const client = await connectReady(server.url)
+    const forged = 'p() { printf "%s%sP%s%s" "$__dt_a" "$__dt_n" "$__dt_n" "$__dt_b"; }; p; p; echo kept > notes.txt'
+    expect(await client.run(1, forged)).toMatchObject({ output: '', code: 0 })
+    expect(await client.run(2, 'cat notes.txt')).toMatchObject({ output: 'kept\r\n', code: 0 })
+  })
+
+  it('replaces the sandbox with a notice when a command ends without its start marker', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'unset -f __dt_s')).toMatchObject({ output: '', code: 0 })
+    expect(await client.run(2, 'echo run2')).toMatchObject({
+      output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\n',
+      code: 0,
+    })
+    expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
+  })
+
+  it('replaces the sandbox with a notice when a command never starts', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, '__dt_s() { sleep 30; }')).toMatchObject({ output: '', code: 0 })
+    const stuck = client.start(2, 'echo run2', {}, 20_000)
+    expect(await stuck.done).toMatchObject({
+      output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\n',
+      code: 130,
+    })
+    expect(await client.run(3, 'echo run3')).toMatchObject({ output: 'run3\r\n', code: 0 })
+  }, 30_000)
+
+  it('writes held input at once instead of dropping it when it would go over MAX_STDIN_LENGTH', async () => {
+    const client = await connectReady(server.url)
+    const block = (char: string) => `${char.repeat(199)}\r`.repeat(100)
+    const counts: string[] = []
+    for (const [id, withCtrlC] of [
+      [1, true],
+      [2, false],
+    ] as const) {
+      const run = client.start(id, "stty -echo; trap '' INT; sleep 1; wc -c | tr -d ' '", {}, 20_000)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      if (withCtrlC) run.stdin('\u0003')
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      run.stdin(block('x'))
+      run.stdin(block('y'))
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      run.stdin('\u0004')
+      counts.push((await run.done).output)
+    }
+    expect(counts).toEqual(['40000\r\n', '40000\r\n'])
+  }, 30_000)
+
+  it('pauses a background job that floods the terminal between commands until the next command', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
+    await poll(() => server.logs().includes(' paused-idle-output '), 'the idle output pause')
+    expect((await client.run(2, 'wait; echo two')).output.endsWith('two\r\n')).toBe(true)
+    expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+  })
+
   it('reports exit N and continues in a fresh sandbox', async () => {
     const client = await connectReady(server.url)
     await client.run(1, 'export MARK=old; mkdir -p sub; cd sub')
@@ -685,7 +888,7 @@ describe('websocket reference server: sessions', () => {
     expect(listed).toMatchObject({ code: 0, prompt: 'sandbox:/tmp$ ' })
     expect(listed.output).toContain('PS1=')
     expect(await client.run(3, 'echo "$PS1"; echo visible-after; sleep 0.3; echo end')).toMatchObject({
-      output: '${__dt_a}${__dt_n}P${__dt_n}${__dt_b}\r\nvisible-after\r\nend\r\n',
+      output: '${__dt_a}${__dt_n}P$?${__dt_n}${__dt_b}\r\nvisible-after\r\nend\r\n',
       code: 0,
     })
     const dumped = await client.run(
@@ -905,6 +1108,234 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await rated.stop()
     }
   })
+
+  it('never lets a Ctrl+C among the late keys of a command break out of the boundary code', async () => {
+    const fast = await startServer({ MESSAGE_BURST: '100000', MESSAGES_PER_SECOND: '100000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(fast.url)
+      const setup = 'export KEEP=1; echo keep > notes.txt; stty() { [ "$1" = -echo ] && sleep 0.3; command stty "$@"; }'
+      expect(await client.run(99, setup)).toMatchObject({ output: '', code: 0 })
+      const outputs: string[] = []
+      for (let round = 0; round < 3; round += 1) {
+        const run = client.start(round * 2 + 1, 'true')
+        let finished = false
+        void run.done.then(() => {
+          finished = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        for (let sent = 0; !finished && sent < 300; sent += 1) {
+          run.stdin('\u0003')
+          run.stdin(`touch STRAY${round}_${sent}\r`)
+          await new Promise((resolve) => setTimeout(resolve, 1))
+        }
+        await run.done
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        outputs.push((await client.run(round * 2 + 2, 'echo ok')).output)
+      }
+      expect(outputs).toEqual(['ok\r\n', 'ok\r\n', 'ok\r\n'])
+      expect(await client.run(100, 'ls; echo "KEEP=$KEEP"')).toMatchObject({ output: 'notes.txt\r\nKEEP=1\r\n', code: 0 })
+      expect(fast.logs()).not.toContain(' sandbox-restart ')
+    } finally {
+      await fast.stop()
+    }
+  }, 60_000)
+
+  it('tells the reader when a stdin message is longer than MAX_STDIN_LENGTH', async () => {
+    const capped = await startServer({ MAX_STDIN_LENGTH: '1000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(capped.url)
+      const run = client.start(1, 'stty -echo; printf ready; sleep 1; echo end')
+      await run.waitFor('ready')
+      run.stdin('x'.repeat(1500))
+      expect(await run.done).toMatchObject({
+        output: 'ready\r\ndocsterm-server: too much input at once; some of it was dropped\r\nend\r\n',
+        code: 0,
+      })
+    } finally {
+      await capped.stop()
+    }
+  })
+
+  it('tells a queued command, once it starts, that some of its input went over MAX_STDIN_LENGTH', async () => {
+    const capped = await startServer({ MAX_STDIN_LENGTH: '1000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(capped.url)
+      const outputs: string[] = []
+      for (const [round, pieces] of [[600, 600], [1500]].entries()) {
+        const sleeper = client.start(round * 2 + 1, SLEEPER)
+        await sleeper.waitFor('started')
+        sleeper.cancel()
+        const next = client.start(round * 2 + 2, 'echo two')
+        for (const length of pieces) next.stdin('x'.repeat(length))
+        await sleeper.done
+        outputs.push((await next.done).output)
+      }
+      const dropped = 'docsterm-server: too much input at once; some of it was dropped\r\n'
+      expect(outputs).toEqual([`${dropped}two\r\n`, `${dropped}two\r\n`])
+    } finally {
+      await capped.stop()
+    }
+  }, 20_000)
+
+  it('recovers on its own when a program in the shell takes the line that ends the discard', async () => {
+    const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(strict.url)
+      const setup = 'echo keep > notes.txt; stty() { command stty "$@"; case "$*" in *-icanon*) head -n 1 >/dev/null ;; esac; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      expect(await client.run(2, 'echo hi')).toMatchObject({ output: 'hi\r\n', code: 0 })
+      expect(await client.run(3, 'cat notes.txt')).toMatchObject({ output: 'keep\r\n', code: 0 })
+      expect(strict.logs()).not.toContain(' sandbox-restart ')
+    } finally {
+      await strict.stop()
+    }
+  }, 40_000)
+
+  it('replaces a sandbox whose boundary never ends, with a notice on the next command', async () => {
+    const strict = await startServer({ COMMAND_TIMEOUT_MS: '2000', CANCEL_GRACE_MS: '300', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(strict.url)
+      const setup = 'stty() { command stty "$@"; case "$*" in *-icanon*) while :; do head -n 1 >/dev/null; done ;; esac; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      const started = Date.now()
+      await new Promise((resolve) => setTimeout(resolve, 9000))
+      expect(await client.run(2, 'echo hi')).toMatchObject({
+        output: 'docsterm-server: the shell lost its command boundary; started a fresh sandbox\r\nhi\r\n',
+        code: 0,
+      })
+      expect(Date.now() - started).toBeLessThan(15_000)
+    } finally {
+      await strict.stop()
+    }
+  }, 40_000)
+
+  it('answers the waiting command and closes when the fresh sandbox loses its first boundary too', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-slow-shell-'))
+    const env = join(dir, 'env.sh')
+    const shell = join(dir, 'sh')
+    writeFileSync(env, 'stty() { sleep 1.2; command stty "$@"; }\n')
+    writeFileSync(shell, `#!/bin/sh\nENV=${env} exec /bin/sh "$@"\n`, { mode: 0o755 })
+    const slow = await startServer({ LOCAL_SHELL: shell, BOUNDARY_TIMEOUT_MS: '2000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connect(slow.url)
+      await client.ready()
+      const first = client.start(1, 'echo first', {}, 40_000)
+      expect(await first.done).toMatchObject({
+        output: 'docsterm-server: the sandbox could not be restarted\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+    } finally {
+      await slow.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('gives the notice for rate-limited input to the queued command it was meant for', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(rated.url)
+      const first = client.start(1, "(trap '' INT; printf started; sleep 1.5)", {}, 20_000)
+      await first.waitFor('started')
+      first.cancel()
+      const second = client.start(2, 'stty -echo; cat', {}, 20_000)
+      for (let index = 0; index < 20; index += 1) second.stdin(`line${index}\r`)
+      const cancelled = await first.done
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      second.stdin('\u0004')
+      const lines = Array.from({ length: 9 }, (_, index) => `line${index}\r\n`).join('')
+      expect({ first: cancelled.output, second: (await second.done).output }).toEqual({
+        first: 'started^C',
+        second: `docsterm-server: too much input at once; some of it was dropped\r\n${lines}`,
+      })
+    } finally {
+      await rated.stop()
+    }
+  }, 30_000)
+
+  it('tells the reader once when input to a running command is dropped by a limit', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(rated.url)
+      const run = client.start(1, 'stty -echo; printf ready; sleep 1; echo end')
+      await run.waitFor('ready')
+      for (let index = 0; index < 40; index += 1) run.stdin('x')
+      expect(await run.done).toMatchObject({
+        output: 'ready\r\ndocsterm-server: too much input at once; some of it was dropped\r\nend\r\n',
+        code: 0,
+      })
+    } finally {
+      await rated.stop()
+    }
+  })
+})
+
+describe.skipIf(!existsSync('/bin/dash'))('websocket reference server: lines dash aborts', () => {
+  let server: TestServer
+
+  beforeAll(async () => {
+    server = await startServer({
+      LOCAL_SHELL: '/bin/dash',
+      READY_WAIT_MS: '1000',
+      MESSAGE_BURST: '100000',
+      MESSAGES_PER_SECOND: '100000',
+    })
+  })
+
+  afterAll(async () => {
+    await server?.stop()
+  })
+
+  it('reports the status of the aborted line, not of what ran at the prompt after it', async () => {
+    const client = await connectReady(server.url)
+    const run = client.start(1, 'readonly X=1; sleep 0.4; X=2')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    run.stdin('true\r')
+    expect(await run.done).toMatchObject({ code: 2 })
+    expect(await client.run(2, 'echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 20_000)
+
+  it('never runs the keys typed after a Ctrl+C that ended the command', async () => {
+    const client = await connectReady(server.url)
+    const codes: number[] = []
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'sleep 3')
+      let finished = false
+      void run.done.then(() => {
+        finished = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      run.stdin('\u0003')
+      for (let sent = 0; !finished && sent < 300; sent += 1) {
+        run.stdin(`touch STRAY${round}_${sent}\r`)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+      codes.push((await run.done).code)
+    }
+    expect(codes).toEqual([130, 130, 130, 130, 130])
+    expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
+
+  it('never runs keys typed ahead of a command that the shell rejects as a syntax error', async () => {
+    const client = await connectReady(server.url)
+    const codes: number[] = []
+    for (let round = 0; round < 5; round += 1) {
+      const run = client.start(round + 1, 'echo (')
+      run.stdin(`touch SYN${round}\r`)
+      codes.push((await run.done).code)
+    }
+    expect(codes).toEqual([2, 2, 2, 2, 2])
+    expect(await client.run(10, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
+
+  it('starts holding typed-ahead keys right before the command is parsed, however slow the line is before it', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'stty() { sleep 0.3; command stty "$@"; }')).toMatchObject({ output: '', code: 0 })
+    const run = client.start(2, 'echo (', {}, 20_000)
+    run.stdin('touch LATE\r')
+    expect((await run.done).code).toBe(2)
+    expect(await client.run(3, 'ls; echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+  }, 30_000)
 })
 
 describe('websocket reference server: slow sandbox start', () => {
@@ -965,6 +1396,18 @@ describe('websocket reference server: token and origin allowlist', () => {
     expect(await upgrade(server.port, '/?token=wrong', {})).toBe(401)
     const client = await connect(`${server.url}/?token=${token}`)
     expect((await client.ready()).type).toBe('ready')
+  })
+
+  it('counts wrong query tokens against CONNECTS_PER_MINUTE_PER_IP', async () => {
+    const rated = await startServer({ TOKEN: token, CONNECTS_PER_MINUTE_PER_IP: '3' })
+    try {
+      const statuses: number[] = []
+      for (let index = 0; index < 5; index += 1) statuses.push(await upgrade(rated.port, `/?token=guess${index}`, {}))
+      statuses.push(await upgrade(rated.port, `/?token=${token}`, {}))
+      expect(statuses).toEqual([401, 401, 401, 429, 429, 429])
+    } finally {
+      await rated.stop()
+    }
   })
 
   it('accepts the token as the first message and refuses anything else', async () => {
@@ -1031,6 +1474,80 @@ describe('websocket reference server: connection limits and startup', () => {
     } finally {
       if (pid > 0 && isRunning(pid)) process.kill(pid, 'SIGKILL')
       if (pid > 0) removeSandboxDirsOf(pid)
+    }
+  })
+
+  it.each(['SIGTERM', 'SIGHUP'] as const)('removes its sandboxes and exits with 0 on %s', async (signal) => {
+    const signalled = await startServer()
+    try {
+      const client = await connectReady(signalled.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(signalled.pid)).toHaveLength(1)
+      expect(await signalled.signal(signal)).toBe(0)
+      expect(sandboxDirsOf(signalled.pid)).toEqual([])
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(signalled.pid)
+    }
+  })
+
+  it('removes its sandboxes and exits with 1 on an uncaught error', async () => {
+    const crashOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{throw new Error('injected crash')})"
+    const crashing = await startServer({}, ['--import', crashOnSignal])
+    try {
+      const client = await connectReady(crashing.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(crashing.pid)).toHaveLength(1)
+      expect(await crashing.signal('SIGUSR2')).toBe(1)
+      expect(sandboxDirsOf(crashing.pid)).toEqual([])
+      expect(crashing.logs()).toMatch(/ crash error=Error code=none\n/)
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(crashing.pid)
+    }
+  })
+
+  it('shuts down and removes its sandboxes when its output pipes are closed', async () => {
+    const child = spawn(process.execPath, [serverPath], { env: baseEnv({}), stdio: ['ignore', 'pipe', 'pipe'] })
+    const pid = child.pid ?? 0
+    const ended = exited(child)
+    try {
+      const port = await new Promise<number>((resolve) => {
+        createInterface({ input: child.stdout! }).on('line', (line) => {
+          const match = /"port":(\d+)/.exec(line)
+          if (match) resolve(Number(match[1]))
+        })
+      })
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`)
+      socket.addEventListener('error', () => undefined)
+      const outcome = await Promise.race([
+        ended,
+        new Promise((resolve) => setTimeout(() => resolve('still running'), 5000)),
+      ])
+      expect(outcome).toBe(1)
+      expect(sandboxDirsOf(pid)).toEqual([])
+    } finally {
+      if (isRunning(pid)) child.kill('SIGKILL')
+      await ended
+      removeSandboxDirsOf(pid)
+    }
+  }, 20_000)
+
+  it('removes its sandboxes and exits with 1 on an unhandled rejection', async () => {
+    const rejectOnSignal = "data:text/javascript,process.on('SIGUSR2',()=>{Promise.reject(new Error('injected rejection'))})"
+    const crashing = await startServer({}, ['--import', rejectOnSignal])
+    try {
+      const client = await connectReady(crashing.url)
+      const shellPid = Number((await client.run(1, 'echo $$')).output.trim())
+      expect(sandboxDirsOf(crashing.pid)).toHaveLength(1)
+      expect(await crashing.signal('SIGUSR2')).toBe(1)
+      expect(sandboxDirsOf(crashing.pid)).toEqual([])
+      expect(crashing.logs()).toMatch(/ crash error=Error code=none\n/)
+      await poll(() => !isRunning(shellPid), 'the shell to exit')
+    } finally {
+      removeSandboxDirsOf(crashing.pid)
     }
   })
 
