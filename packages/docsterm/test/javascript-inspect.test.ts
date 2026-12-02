@@ -257,6 +257,7 @@ describe('inspect: built-in objects', () => {
     const event = Object.defineProperty(new FakeResponse(404), 'isTrusted', { get: native(() => false), enumerable: true })
     expect(inspect(event, { breakLength: 120 })).toBe(`FakeResponse { status: 404, ok: false, ${headers}, isTrusted: false }`)
     expect(inspect({ deep: { deeper: { response: new FakeResponse(200) } } })).toBe('{ deep: { deeper: { response: [FakeResponse] } } }')
+    expect(inspect(new Intl.NumberFormat('en'))).toBe('NumberFormat [Intl.NumberFormat] {}')
     const form = new FormData()
     form.append('name', 'ada')
     expect([new URLSearchParams('a=1&b=2'), form, new Headers()].map((value) => inspect(value))).toEqual([

@@ -762,7 +762,7 @@ export function createInspector(): Inspector {
         } else {
           const prefix = prefixFor(constructor, label, 'Object')
           const pairs = entryPairs(value, label)
-          const fields = pairs === null ? nativeFields(value, chain, keys) : []
+          const fields = pairs === null && label.slice(0, 5) !== 'Intl.' ? nativeFields(value, chain, keys) : []
           if (keys.length === 0 && fields.length === 0 && (pairs === null || pairs.length === 0)) return prefix + '{}'
           braces[0] = prefix + '{'
           formatter = (depth) => {
