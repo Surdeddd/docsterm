@@ -1287,6 +1287,7 @@ const copies = (ctx: CommandContext, transfer: Transfer, noClobber: boolean): st
   walk(ctx, { path: sourcePath, display: source, depth: 0 }, Infinity, (entry) => {
     const relative = entry.path.slice(sourcePath.length).replace(/^\//, '')
     const destination = relative === '' ? targetPath : joinPath(targetPath, relative)
+    if (ctx.fs.isDevice(entry.path)) return
     if (ctx.fs.isDir(entry.path) ? ctx.fs.isDir(destination) : noClobber && ctx.fs.exists(destination)) return
     report += `'${entry.display}' -> '${relative === '' ? target : joinDisplay(target, relative)}'\n`
   })
@@ -1357,8 +1358,14 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       return
     }
     if (options.flags.has('n') && ctx.fs.exists(targetPath)) return
+    const fromStdin = standardStream(sourcePath) === 0
+    const stream = standardStream(targetPath)
     try {
-      ctx.fs.copy(sourcePath, targetPath)
+      const text = fromStdin ? takeStdin(ctx) : (ctx.fs.read(sourcePath) ?? '')
+      if (stream === 1) io.out(text)
+      else if (stream === 2) io.note(text)
+      else if (fromStdin) ctx.fs.write(targetPath, text)
+      else ctx.fs.copy(sourcePath, targetPath)
     } catch (error) {
       io.err(`cp: cannot create regular file '${target}': ${errorMessage(error)}\n`)
       return

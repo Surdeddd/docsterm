@@ -1992,6 +1992,18 @@ describe('review round 1', () => {
     expect(sb.fs.list('/project')).toEqual(['README.md', 'access.log', 'nums.txt', 'regions.csv', 'src'])
   })
 
+  it('cp reads /dev/stdin, writes /dev/stdout and /dev/stderr, and never lists devices it does not copy [R-4]', async () => {
+    expect(await sb.sh('echo hi | cp /dev/stdin s.txt | cat s.txt')).toEqual(ok('hi\n'))
+    expect(await sb.sh('cp nums.txt /dev/stdout')).toEqual(ok(NUMS))
+    expect(await sb.sh('cp -v nums.txt /dev/stderr')).toEqual({
+      stdout: "'nums.txt' -> '/dev/stderr'\n",
+      stderr: NUMS,
+      exitCode: 0,
+    })
+    expect(await sb.sh('cp -rv /dev devcopy')).toEqual(ok("'/dev' -> 'devcopy'\n"))
+    expect(sb.fs.list('/project/devcopy')).toEqual([])
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =
