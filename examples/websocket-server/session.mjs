@@ -160,6 +160,11 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     else run.overflow = true
   }
 
+  const dropInput = (id) => {
+    if (queued && (id === undefined || queued.id === id)) queued.overflow = true
+    else if (active && (id === undefined || active.id === id)) overflowed(active)
+  }
+
   const answer = (request, key, params, code) => {
     send({ type: 'output', id: request.id, chunk: `${noticeText(request.locale, key, params)}\r\n` })
     const exit = { type: 'exit', id: request.id, code }
@@ -596,15 +601,9 @@ export function createSession({ config, send, close, log, authenticated, verifyT
 
   const onStdin = ({ id, data }) => {
     if (!isId(id) || typeof data !== 'string' || !data) return
-    if (data.length > config.maxStdinLength) {
+    if (data.length > config.maxStdinLength || (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data)))) {
       limitedLog('stdin-dropped', { id })
-      if (queued?.id === id) queued.overflow = true
-      else if (active?.id === id) overflowed(active)
-      return
-    }
-    if (data.length > SMALL_STDIN && !stdinBucket.take(Buffer.byteLength(data))) {
-      limitedLog('stdin-dropped', { id })
-      inputDropped()
+      dropInput(id)
       return
     }
     if (queued?.id === id) {
@@ -650,7 +649,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
-      inputDropped()
+      dropInput(undefined)
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {

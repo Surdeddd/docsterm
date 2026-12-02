@@ -1210,6 +1210,28 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
+  it('gives the notice for rate-limited input to the queued command it was meant for', async () => {
+    const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(rated.url)
+      const first = client.start(1, "(trap '' INT; printf started; sleep 1.5)", {}, 20_000)
+      await first.waitFor('started')
+      first.cancel()
+      const second = client.start(2, 'stty -echo; cat', {}, 20_000)
+      for (let index = 0; index < 20; index += 1) second.stdin(`line${index}\r`)
+      const cancelled = await first.done
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      second.stdin('\u0004')
+      const lines = Array.from({ length: 9 }, (_, index) => `line${index}\r\n`).join('')
+      expect({ first: cancelled.output, second: (await second.done).output }).toEqual({
+        first: 'started^C',
+        second: `docsterm-server: too much input at once; some of it was dropped\r\n${lines}`,
+      })
+    } finally {
+      await rated.stop()
+    }
+  }, 30_000)
+
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })
     try {
