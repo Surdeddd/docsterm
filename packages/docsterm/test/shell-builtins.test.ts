@@ -1557,6 +1557,15 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh("grep -oE '(ab)+?'", { stdin: 'ababx\n' })).toEqual(ok('abab\n'))
     expect(await sb.sh("grep -cE 'a**' regions.csv")).toEqual(ok('4\n'))
   })
+
+  it('grep -m -1 means no limit [SB-13]', async () => {
+    expect(await sb.sh('grep -m -1 200 access.log')).toEqual(
+      ok('GET /index.html 200\nGET /docs 200\nPOST /api/deploy 200\n'),
+    )
+    expect(await sb.sh('grep -c --max-count=-5 200 access.log')).toEqual(ok('3\n'))
+    expect(await sb.sh('grep -m 0 200 access.log')).toEqual(failed(''))
+    expect(await sb.sh('grep -m x 200 access.log')).toEqual(failed('grep: invalid max count\n', 2))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {

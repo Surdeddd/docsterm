@@ -1627,11 +1627,11 @@ const grep = withOptions(GREP_SPEC, (ctx, options, io) => {
     return io.result()
   }
   const maxRaw = lastValue(options, 'm')
-  if (maxRaw !== undefined && !/^\d+$/.test(maxRaw)) {
+  if (maxRaw !== undefined && !/^-?\d+$/.test(maxRaw)) {
     io.err('grep: invalid max count\n', 2)
     return io.result()
   }
-  const max = maxRaw === undefined ? Infinity : Number(maxRaw)
+  const max = maxRaw === undefined || maxRaw.startsWith('-') ? Infinity : Number(maxRaw)
   const compiled = buildMatcher(patterns, has, ctx.locale ?? 'en')
   if ('error' in compiled) {
     io.err(`grep: ${compiled.error}\n`, 2)
