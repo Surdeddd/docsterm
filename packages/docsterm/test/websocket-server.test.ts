@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1187,6 +1187,28 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await strict.stop()
     }
   }, 40_000)
+
+  it('answers the waiting command and closes when the fresh sandbox loses its first boundary too', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-slow-shell-'))
+    const env = join(dir, 'env.sh')
+    const shell = join(dir, 'sh')
+    writeFileSync(env, 'stty() { sleep 1.2; command stty "$@"; }\n')
+    writeFileSync(shell, `#!/bin/sh\nENV=${env} exec /bin/sh "$@"\n`, { mode: 0o755 })
+    const slow = await startServer({ LOCAL_SHELL: shell, BOUNDARY_TIMEOUT_MS: '2000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connect(slow.url)
+      await client.ready()
+      const first = client.start(1, 'echo first', {}, 40_000)
+      expect(await first.done).toMatchObject({
+        output: 'docsterm-server: the sandbox could not be restarted\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+    } finally {
+      await slow.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   it('tells the reader once when input to a running command is dropped by a limit', async () => {
     const rated = await startServer({ MESSAGE_BURST: '20', MESSAGES_PER_SECOND: '5', READY_WAIT_MS: '1000' })

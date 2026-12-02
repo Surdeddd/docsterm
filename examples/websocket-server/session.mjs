@@ -25,7 +25,6 @@ const INTERRUPT = '\u0003'
 const SIGNAL_KEY = /[\u0003\u001a\u001c]/
 const HOLD_MS = 150
 const RELEASE_RETRY_MS = 1000
-const PROMPT_WAIT_MS = 10_000
 const INIT_FALLBACK_MS = 3000
 const SIZE_LIMIT = 1000
 const SMALL_STDIN = 16
@@ -235,7 +234,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (active !== run || run.started || shell !== 'running') return
       log('start-lost', { id: run.id })
       restart(run, 'lostBoundary', {}, EXIT_INTERRUPTED)
-    }, PROMPT_WAIT_MS)
+    }, config.boundaryTimeoutMs)
     sandbox.write(runLine({ command: request.command, seq, columns: size.columns, rows: size.rows }))
   }
 
@@ -266,16 +265,26 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     const retry = () => {
       promptTimer = setTimeout(() => {
         if (shell !== 'prompt-wait') return
-        if (Date.now() - since < PROMPT_WAIT_MS) {
+        if (Date.now() - since < config.boundaryTimeoutMs) {
           sandbox.write(release)
           retry()
           return
         }
         log('boundary-lost')
-        void replaceLost()
+        if (lostBoundary) abandonSession()
+        else void replaceLost()
       }, RELEASE_RETRY_MS)
     }
     retry()
+  }
+
+  const abandonSession = () => {
+    if (queued) {
+      const request = queued
+      queued = null
+      answer(request, 'restartFailed', {}, EXIT_UNAVAILABLE)
+    }
+    close(1011, 'sandbox unavailable')
   }
 
   const replaceLost = async () => {
