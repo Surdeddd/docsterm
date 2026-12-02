@@ -76,6 +76,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let idleTimer
   let authTimer
   let promptTimer
+  let releaseTimer
   let readyTimer
   let resizeTimer
   let resizePending = false
@@ -269,24 +270,24 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     startRun(request)
   }
 
+  const stopPromptWait = () => {
+    clearTimeout(promptTimer)
+    clearInterval(releaseTimer)
+  }
+
   const enterPromptWait = () => {
     shell = 'prompt-wait'
-    clearTimeout(promptTimer)
-    const since = Date.now()
-    const retry = () => {
-      promptTimer = setTimeout(() => {
-        if (shell !== 'prompt-wait') return
-        if (Date.now() - since < config.boundaryTimeoutMs) {
-          sandbox.write(release)
-          retry()
-          return
-        }
-        log('boundary-lost')
-        if (lostBoundary) abandonSession()
-        else void replaceLost()
-      }, RELEASE_RETRY_MS)
-    }
-    retry()
+    stopPromptWait()
+    releaseTimer = setInterval(() => {
+      if (shell === 'prompt-wait') sandbox.write(release)
+    }, Math.min(RELEASE_RETRY_MS, Math.floor(config.boundaryTimeoutMs / 2)))
+    promptTimer = setTimeout(() => {
+      clearInterval(releaseTimer)
+      if (shell !== 'prompt-wait') return
+      log('boundary-lost')
+      if (lostBoundary) abandonSession()
+      else void replaceLost()
+    }, config.boundaryTimeoutMs)
   }
 
   const abandonSession = () => {
@@ -333,7 +334,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
 
   const onPrompt = (event) => {
     if (shell === 'prompt-wait') {
-      clearTimeout(promptTimer)
+      stopPromptWait()
       shell = 'prompt'
       startQueued()
     } else if (shell === 'running' && active && (active.started || active.reason)) {
@@ -392,7 +393,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     scanner = null
     shell = 'down'
     idlePaused = false
-    clearTimeout(promptTimer)
+    stopPromptWait()
     if (!current) return Promise.resolve()
     const destroying = current.destroy().catch(() => undefined)
     destroyings.add(destroying)
@@ -686,7 +687,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     disposed = true
     clearTimeout(idleTimer)
     clearTimeout(authTimer)
-    clearTimeout(promptTimer)
+    stopPromptWait()
     clearTimeout(readyTimer)
     clearTimeout(resizeTimer)
     clearTimeout(lifeTimer)

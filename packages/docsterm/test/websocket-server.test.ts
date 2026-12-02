@@ -1231,6 +1231,41 @@ describe('websocket reference server: flow control and abuse limits', () => {
     }
   }, 60_000)
 
+  it('gives up a prompt marker that comes later than a BOUNDARY_TIMEOUT_MS of 1500', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-slow-shell-'))
+    const env = join(dir, 'env.sh')
+    const shell = join(dir, 'sh')
+    writeFileSync(env, 'stty() { sleep 0.8; command stty "$@"; }\n')
+    writeFileSync(shell, `#!/bin/sh\nENV=${env} exec /bin/sh "$@"\n`, { mode: 0o755 })
+    const slow = await startServer({ LOCAL_SHELL: shell, BOUNDARY_TIMEOUT_MS: '1500', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connect(slow.url)
+      await client.ready()
+      const first = client.start(1, 'echo first', {}, 40_000)
+      expect(await first.done).toMatchObject({
+        output: 'docsterm-server: the sandbox could not be restarted\r\n',
+        code: 125,
+      })
+      expect(await client.closed).toEqual({ code: 1011, reason: 'sandbox unavailable' })
+    } finally {
+      await slow.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('writes the release line again before a BOUNDARY_TIMEOUT_MS of 1000 runs out', async () => {
+    const strict = await startServer({ BOUNDARY_TIMEOUT_MS: '1000', READY_WAIT_MS: '1000' })
+    try {
+      const client = await connectReady(strict.url)
+      const setup = 'stty() { command stty "$@"; case "$*" in *-icanon*) head -n 1 >/dev/null ;; esac; }'
+      expect(await client.run(1, setup)).toMatchObject({ output: '', code: 0 })
+      expect(await client.run(2, 'echo two')).toMatchObject({ output: 'two\r\n', code: 0 })
+      expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+    } finally {
+      await strict.stop()
+    }
+  }, 30_000)
+
   it('gives the notice for rate-limited input to the queued command it was meant for', async () => {
     const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
     try {
