@@ -495,6 +495,9 @@ function statementStart(source: string, comments: readonly Comment[], from: numb
   }
 }
 
+const endsInsideToken = (failure: unknown): boolean =>
+  /^Unterminated (template|comment)/.test(String((failure as { message?: unknown }).message))
+
 function splitWith(acorn: Acorn, text: string): string[] {
   if (text.trim() === '') return []
   const source = text.startsWith('#!') ? `//${text.slice(2)}` : text
@@ -506,10 +509,13 @@ function splitWith(acorn: Acorn, text: string): string[] {
     acorn.parse(source, { ...OPTIONS, onComment: comments, program })
   } catch (error) {
     if (wrapObject(acorn, source) !== null) return [trimBlankLines(text)]
-    if (!isRecoverable(acorn, source)) return /^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`) ? [trimUnfinished(text)] : [text]
+    if (!isRecoverable(acorn, source)) {
+      const object = /^\s*\{/.test(source) && isRecoverable(acorn, `(${source}`)
+      return [(object && endsInsideToken(parseFailure(acorn, `(${source}`)) ? trimUnfinished : trimBlankLines)(text)]
+    }
     markDirectives(program.body, source)
     tail = { start: statementStart(source, comments, program.body[program.body.length - 1]?.end ?? 0), end: source.length }
-    if (/^Unterminated (template|comment)/.test(String((error as { message?: unknown }).message))) finish = trimUnfinished
+    if (endsInsideToken(error)) finish = trimUnfinished
   }
   const statements = program.body.filter((statement) => statement.type !== 'EmptyStatement')
   const later = tail === null ? undefined : tailHoisted(acorn, source.slice(tail.start))
