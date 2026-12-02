@@ -166,8 +166,8 @@ const backend = createPyodideBackend({ packages: ['micropip', 'numpy'] })
 ```
 
 - The banner shows the real versions (`Python 3.x (pyodide 314.0.7)`); expression results print with `repr()`, and `_` holds the last one. As in the CPython REPL, the last top-level statement of a command is echoed, also when it ends with `;` and for expressions inside a top-level `for`, `if` or `with`.
-- Blocks continue with the `'... '` prompt and end with an empty line; top-level `await` works.
-- A pasted block, a Run button's code and a `run()` argument are dedented and cut into top-level statements (`split`), so a class with blank lines between its methods runs whole; `pip` lines stay commands of their own.
+- Blocks continue with the `'... '` prompt and end with an empty line. When a line at column 0 follows a block, the lines run together once that last statement is complete: a simple statement runs them at once, a compound one after its own empty line. Top-level `await` works.
+- A pasted block, a Run button's code and a `run()` argument are dedented and cut into top-level statements (`split`), so a class with blank lines between its methods runs whole; `pip` lines stay commands of their own. When the last statement is unfinished (`for i in range(2):` without a body), the statements before it run and it continues on `'... '` lines, as in the Python REPL; through `run()` it ends with exit 2, or with exit 1 and Python's `SyntaxError` when its last line ends with a backslash.
 - Imports of packages that ship with Pyodide (numpy, pandas…) load automatically.
 - `pip install <package>` (also `%pip`, `!pip`, `pip3` and `!pip3`; `-q`, `--pre`, `--no-deps` and `-U` are accepted, `--user`, `--no-cache-dir` and `--disable-pip-version-check` are ignored with a note, a `# comment` is dropped) installs pure-Python wheels from PyPI and Pyodide packages through micropip. `pip list`, `pip show <package>` and `pip uninstall <package>` work on the same packages.
 - `input()` prints its prompt and raises `EOFError: reading input is not supported in this terminal`.

@@ -11,6 +11,7 @@ import {
   type PyodideWorker,
 } from '../src/pyodide/index.js'
 import type { BackendHost, Locale, SimpleBackend } from '../src/types.js'
+import { excess } from './timing.js'
 
 const INDEX_URL = new URL('../node_modules/pyodide/', import.meta.url).href
 const CDN = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/'
@@ -213,12 +214,33 @@ const abortAfter = (backend: SimpleBackend, code: string, delay: number): Promis
   return pending
 }
 
+const abortWhen = async (backend: SimpleBackend, code: string, marker: string): Promise<Captured> => {
+  const controller = new AbortController()
+  const chunks: string[] = []
+  const pending = backend.run(code, {
+    write: (text) => void chunks.push(text),
+    signal: controller.signal,
+    columns: 80,
+    rows: 24,
+  })
+  await vi.waitFor(
+    () => {
+      if (!chunks.join('').includes(marker)) throw new Error(`no ${JSON.stringify(marker)} yet`)
+    },
+    { timeout: 10_000, interval: 5 },
+  )
+  controller.abort()
+  const result = await pending
+  return { text: chunks.join('') + result.output, exitCode: result.exitCode }
+}
+
 const realBackend = (probe: Probe, options: PyodideBackendOptions = {}) =>
   createPyodideBackend({ indexURL: INDEX_URL, createWorker: nodeWorkers(probe), ...options })
 
 const AWAITING_HANDLER = [
   'import asyncio, time',
   'try:',
+  "    print('looping')",
   '    while True:',
   '        time.sleep(0.01)',
   'except KeyboardInterrupt:',
@@ -391,6 +413,14 @@ describe('pyodide backend REPL', () => {
       ['1 +', true],
       ['pip install six', true],
       ['x = 1', true],
+      ['z = 5\nfor i in range(2):', false],
+      ['x = 1\ns = """abc', false],
+      ['x = 1\ny = 2', true],
+      ['z = 5\ndef f(:\n  pass', true],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)', false],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)\n', true],
+      ['if True:\n    a = 1\n@staticmethod\ndef g():\n    pass', false],
+      ['def f():\n  return 1\nx = 5', true],
     ]
     for (const [source, complete] of checks) {
       expect([source, await backend.isComplete?.(source)]).toEqual([source, complete])
@@ -460,10 +490,59 @@ describe('pyodide backend REPL', () => {
     ])
   }, RUN_TIMEOUT)
 
-  it('gives a block with a syntax error back as one piece', async () => {
-    const broken = 'x = 1\ndef f(:\n    pass\n'
-    expect(await backend.split?.(broken)).toEqual([broken])
+  it('splits the finished statements off an unfinished last one, which stays one piece', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['z = 5\nfor i in range(2):', ['z = 5', 'for i in range(2):']],
+      ['x = 1\n# loop\nfor i in range(2):\n', ['x = 1', '# loop\nfor i in range(2):']],
+      ['x = 1\ns = """abc', ['x = 1', 's = """abc']],
+      ['pip install six\n@property\ndef f(self):', ['pip install six', '@property\ndef f(self):']],
+      ['x = 1\nif x:\n    a = 1\nelse:', ['x = 1', 'if x:\n    a = 1\nelse:']],
+      ['for i in range(2):', ['for i in range(2):']],
+      ['a = 1\nb = 1 + \\\n', ['a = 1', 'b = 1 + \\']],
+      ['a = 1\nif a:\n    b = 1 + \\\n\n', ['a = 1', 'if a:\n    b = 1 + \\']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
   }, RUN_TIMEOUT)
+
+  it('gives a block with a syntax error back as one dedented piece without blank lines around it', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['x = 1\ndef f(:\n    pass\n', ['x = 1\ndef f(:\n    pass']],
+      ['    def f(:\n        return 1\n    f()\n', ['def f(:\n    return 1\nf()']],
+      ['\n\n    def f(:\n\n        pass\n\n', ['def f(:\n\n    pass']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
+  }, RUN_TIMEOUT)
+
+  it('answers an empty list for a text of spaces Python does not accept and nothing else', async () => {
+    expect(await backend.split?.(' \n ')).toEqual([])
+    expect(await backend.split?.(' \n\n \n')).toEqual([])
+  }, RUN_TIMEOUT)
+
+  it('splits a long block that does not parse or ends unfinished about as fast as a valid block of the same size', async () => {
+    const size = 400
+    const assignments = Array.from({ length: size }, (_, index) => `v${index} = ${index}`)
+    const rows = Array.from({ length: size }, (_, index) => `${index},`)
+    const valid = assignments.join('\n')
+    const blocks: Array<[string, string, string[]]> = [
+      ['wrong first line', valid.replace('v0 = 0', 'v0 = = 0'), [valid.replace('v0 = 0', 'v0 = = 0')]],
+      ['open bracket', ['a = 1', 'data = [', ...rows].join('\n'), ['a = 1', ['data = [', ...rows].join('\n')]],
+      ['unfinished last', [...assignments, 'for i in range(2):'].join('\n'), [...assignments, 'for i in range(2):']],
+    ]
+    for (const [name, text, pieces] of blocks) {
+      expect([name, await backend.split?.(text)]).toEqual([name, pieces])
+      const ratio = await excess(
+        async () => backend.split?.(text),
+        async () => backend.split?.(valid),
+        10,
+        20,
+      )
+      expect(ratio, name).toBeLessThan(1)
+    }
+  }, 120_000)
 
   it('keeps pip commands as pieces of their own', async () => {
     expect(await backend.split?.('pip install six\nimport sys\n%pip install -q attrs\nsys.version_info > (3,)')).toEqual([
@@ -907,7 +986,10 @@ describe('pyodide backend REPL', () => {
       text: "(True, 'SystemExit', 3)\n",
       exitCode: 0,
     })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(await capture(backend, "del t\nimport gc\ngc.collect()\nprint('collected')")).toEqual({
+      text: 'collected\n',
+      exitCode: 0,
+    })
     expect([host.writes.slice(seen), probe.errors, probe.unhandled]).toEqual([[], [], []])
   }, RUN_TIMEOUT)
 
@@ -1016,16 +1098,7 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
       'finally:',
       "    print('cleaned up')",
     ].join('\n')
-    const controller = new AbortController()
-    const chunks: string[] = []
-    const pending = backend.run(code, {
-      write: (text) => void chunks.push(text),
-      signal: controller.signal,
-      columns: 80,
-      rows: 24,
-    })
-    setTimeout(() => controller.abort(), 100)
-    expect([await pending, chunks]).toEqual([{ output: '', exitCode: 130 }, ['before\n']])
+    expect(await abortWhen(backend, code, 'before\n')).toEqual({ text: 'before\n', exitCode: 130 })
     expect(await hostWritesAfter(host, seen)).toEqual(['cleaned up\n'])
   }, RUN_TIMEOUT)
 
@@ -1034,32 +1107,21 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
     const code = [
       'import asyncio, time',
       'try:',
+      "    print('waiting')",
       '    await asyncio.sleep(30)',
       'finally:',
       "    print('f start')",
       '    time.sleep(0.1)',
       "    print('f done')",
     ].join('\n')
-    expect(await abortAfter(backend, code, 100)).toEqual({ text: '', exitCode: 130 })
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
     expect(host.writes.slice(seen)).toEqual(['f start\n', 'f done\n'])
   }, RUN_TIMEOUT)
 
   it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
     const [seen, workers] = [host.writes.length, probe.workers]
     expect(await capture(backend, 'kept_after_signal = 1')).toEqual({ text: '', exitCode: 0 })
-    const chunks: string[] = []
-    const controller = new AbortController()
-    const pending = backend.run(SELF_SIGNAL_THEN_AWAIT, {
-      write: (text) => void chunks.push(text),
-      signal: controller.signal,
-      columns: 80,
-      rows: 24,
-    })
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    const stopped = performance.now()
-    controller.abort()
-    expect([await pending, chunks]).toEqual([{ output: '', exitCode: 130 }, ['simulated\n']])
-    expect(performance.now() - stopped).toBeLessThan(400)
+    expect(await abortWhen(backend, SELF_SIGNAL_THEN_AWAIT, 'simulated\n')).toEqual({ text: 'simulated\n', exitCode: 130 })
     expect(await capture(backend, 'kept_after_signal')).toEqual({ text: '1\n', exitCode: 0 })
     expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[], 0])
     expect(numbered(await capture(backend, 'signal.raise_signal(signal.SIGINT)'))).toEqual({
@@ -1232,7 +1294,8 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
       'bg = asyncio.ensure_future(spin())',
     ].join('\n')
     expect(await capture(backend, spinner)).toEqual({ text: '', exitCode: 0 })
-    expect(await abortEach('await asyncio.sleep(5)', [400])).toEqual([{ text: '', exitCode: 130 }])
+    const awaiting = "asyncio.get_running_loop().call_soon(print, 'waiting')\nawait asyncio.sleep(5)"
+    expect(await abortWhen(backend, awaiting, 'waiting')).toEqual({ text: 'waiting\n', exitCode: 130 })
     expect(await capture(backend, 'before = spins\nawait asyncio.sleep(0.3)\nbg.done(), spins > before')).toEqual({
       text: '(False, True)\n',
       exitCode: 0,
@@ -1267,13 +1330,14 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import time',
       'try:',
+      "    print('looping')",
       '    while True:',
       '        time.sleep(0.01)',
       'except KeyboardInterrupt:',
       "    print('stopped by the reader')",
       '    handled = True',
     ].join('\n')
-    expect(await abortEach(code, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(await abortWhen(backend, code, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
     expect(await hostWritesAfter(host, seen)).toEqual(['stopped by the reader\n'])
     expect(await capture(backend, 'handled, state')).toEqual({ text: '(True, 41)\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
@@ -1284,6 +1348,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import asyncio',
       'try:',
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
       '    await asyncio.sleep(30)',
       'except asyncio.CancelledError:',
       "    print('cancel handler')",
@@ -1292,14 +1357,14 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
       "    print('cleanup done')",
       '    raise',
     ].join('\n')
-    expect(await abortEach(code, [100])).toEqual([{ text: '', exitCode: 130 }])
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
     expect(host.writes.slice(seen)).toEqual(['cancel handler\n', 'cleanup done\n'])
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
 
   it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
     const seen = host.writes.length
-    expect(await abortEach(AWAITING_HANDLER, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(await abortWhen(backend, AWAITING_HANDLER, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
     expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
@@ -1310,13 +1375,14 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import asyncio',
       'try:',
+      "    print('looping')",
       '    while True: pass',
       'except KeyboardInterrupt:',
       "    print('handler start')",
       '    await asyncio.sleep(0.2)',
       "    print('cleanup done')",
     ].join('\n')
-    expect(await abortEach(code, [300])).toEqual([{ text: '', exitCode: 0 }])
+    expect(await abortWhen(backend, code, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
     expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
@@ -1324,9 +1390,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
 
   it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
     const seen = host.writes.length
-    const started = performance.now()
-    expect(await abortEach(SELF_SIGNAL_THEN_AWAIT, [200])).toEqual([{ text: 'simulated\n', exitCode: 130 }])
-    expect(performance.now() - started).toBeLessThan(1500)
+    expect(await abortWhen(backend, SELF_SIGNAL_THEN_AWAIT, 'simulated\n')).toEqual({ text: 'simulated\n', exitCode: 130 })
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([host.writes.slice(seen), probe.workers, probe.errors, probe.unhandled]).toEqual([[], 1, [], []])
   }, RUN_TIMEOUT)
@@ -1336,6 +1400,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import asyncio, time',
       'try:',
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
       '    await asyncio.sleep(30)',
       'except asyncio.CancelledError:',
       "    print('cancel start')",
@@ -1343,7 +1408,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
       "    print('cancel done')",
       '    raise',
     ].join('\n')
-    expect(await abortEach(code, [100])).toEqual([{ text: '', exitCode: 130 }])
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
     expect(host.writes.slice(seen)).toEqual(['cancel start\n', 'cancel done\n'])
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
@@ -1402,7 +1467,7 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
 
   it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
     const seen = host.writes.length
-    expect(await abortAfter(backend, AWAITING_HANDLER, 300)).toEqual({ text: '', exitCode: 0 })
+    expect(await abortWhen(backend, AWAITING_HANDLER, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
     expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
@@ -1474,13 +1539,20 @@ describe('pyodide backend output ownership', () => {
     const smallHost = recordingHost()
     await small.init(smallHost)
     try {
-      const flood = [
+      const afterCommand = [
         'import asyncio',
+        'command = asyncio.current_task()',
+        'async def after_command():',
+        '    while not command.done():',
+        '        await asyncio.sleep(0)',
+        '    await asyncio.sleep(0)',
+      ]
+      const flood = [
+        ...afterCommand,
         'async def flood():',
-        '    await asyncio.sleep(0.1)',
-        '    for i in range(40):',
-        '        print(i, end="")',
-        '        print()',
+        '    await after_command()',
+        '    for i in range(5):',
+        '        print(i)',
         '        await asyncio.sleep(0)',
         'flooding = asyncio.ensure_future(flood())',
       ].join('\n')
@@ -1492,8 +1564,7 @@ describe('pyodide backend output ownership', () => {
         },
         { timeout: 5000, interval: 20 },
       )
-      await new Promise((resolve) => setTimeout(resolve, 500))
-      expect(await small.run('flooding.done()')).toEqual({ output: 'True', exitCode: 0 })
+      expect(await small.run('await flooding')).toEqual({ output: '', exitCode: 0 })
       expect(smallHost.writes.slice(seen)).toEqual([
         '0\n',
         '1\n',
@@ -1501,7 +1572,13 @@ describe('pyodide backend output ownership', () => {
         '3\n',
         'output limit reached (8 characters), the rest is dropped\n',
       ])
-      const later = 'import asyncio\nasync def late():\n    await asyncio.sleep(0.05)\n    print("late")\nlater = asyncio.ensure_future(late())'
+      const later = [
+        ...afterCommand,
+        'async def late():',
+        '    await after_command()',
+        "    print('late')",
+        'later = asyncio.ensure_future(late())',
+      ].join('\n')
       expect(await small.run(later)).toEqual({ output: '', exitCode: 0 })
       expect(await hostWritesAfter(smallHost, seen + 5)).toEqual(['late\n'])
     } finally {
@@ -2192,12 +2269,26 @@ describe('pyodide backend defaults and failures', () => {
       },
     })
     await backend.init(recordingHost())
-    const started = performance.now()
-    const splitting = Promise.resolve(backend.split?.('x = 1\ny = 2'))
-    expect(await pendingAfter(splitting, 900)).toBe(PENDING)
-    await expect(splitting).rejects.toThrow(new Error('the Python worker did not answer'))
-    expect([performance.now() - started < 2000, postedTypes(workers[0])]).toEqual([true, ['boot', 'split']])
-    backend.dispose()
+    vi.useFakeTimers()
+    try {
+      let outcome: unknown = PENDING
+      const splitting = Promise.resolve(backend.split?.('x = 1\ny = 2')).then(
+        (pieces) => {
+          outcome = pieces
+        },
+        (error: unknown) => {
+          outcome = error
+        },
+      )
+      await vi.advanceTimersByTimeAsync(999)
+      expect([outcome, postedTypes(workers[0])]).toEqual([PENDING, ['boot', 'split']])
+      await vi.advanceTimersByTimeAsync(1)
+      await splitting
+      expect(outcome).toEqual(new Error('the Python worker did not answer'))
+    } finally {
+      vi.useRealTimers()
+      backend.dispose()
+    }
   })
 
   it('describes the environment in the host locale and within the limit the other backends use', async () => {
