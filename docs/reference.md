@@ -761,7 +761,7 @@ split: (text) =>
 
 `run()` may return an `InteractiveRun` instead of a result:
 
-- `onKey(data)` receives every key as raw terminal data while the program runs. A paste arrives as xterm sends it: line breaks become `\r`, and the text is wrapped in `\x1b[200~`…`\x1b[201~` only if the program enabled bracketed paste (`\x1b[?2004h`). Return `done`, a promise of the final result.
+- `onKey(data)` receives every key as raw terminal data while the program runs. A paste arrives as xterm sends it: line breaks become `\r`, and the text is wrapped in `\x1b[200~`…`\x1b[201~` only if the program enabled bracketed paste (`\x1b[?2004h`). A paste made while the command was still starting arrives the same way, in one go. Return `done`, a promise of the final result.
 - The first Ctrl+C is passed to `onKey` as `\x03`, so the program decides what it means; handle it. A second Ctrl+C within one second calls `cancel()` and abandons the run, and the prompt returns.
 - `cancel()` is also called when an interactive run arrives after the reader already pressed Ctrl+C. Writes made inside `cancel()` still reach the screen, so leave the alternate screen there; during `dispose()` they are dropped, because the terminal is being removed.
 - `resize(columns, rows)` is called when the terminal is resized.
