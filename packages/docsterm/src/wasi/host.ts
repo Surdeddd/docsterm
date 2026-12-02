@@ -81,8 +81,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   const view = () => new DataView(buffer())
   const bytes = () => new Uint8Array(buffer())
   const isStdio = (fd: number) => fd === 0 || fd === 1 || fd === 2
-  const fits = (pointer: number, length: number) =>
-    pointer >= 0 && length >= 0 && pointer + length <= buffer().byteLength
+  const fits = (pointer: number, length: number) => pointer + length <= buffer().byteLength
   const iovecsFit = (iovs: number, count: number) => {
     if (!fits(iovs, count * 8)) return false
     const data = view()
@@ -348,6 +347,12 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
       exited = true
       throw exitSignal
     },
+  }
+
+  for (const field of Object.keys(implemented)) {
+    const call = implemented[field] as (...args: Array<number | bigint>) => number
+    implemented[field] = (...args: Array<number | bigint>) =>
+      call(...args.map((arg) => (typeof arg === 'number' ? arg >>> 0 : arg)))
   }
 
   const unsupported = () => {

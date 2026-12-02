@@ -1001,6 +1001,41 @@ describe('wasi preview1 host', () => {
     })
   })
 
+  it('reads pointer arguments above 2 GiB as unsigned, as wasmtime does', () => {
+    const memory = new WebAssembly.Memory({ initial: 32_769 })
+    const chunks: string[] = []
+    const host = createWasiHost({ argv: ['demo'], env: [], stdin: new Uint8Array(), write: (text) => chunks.push(text) })
+    const wasi = host.imports.wasi_snapshot_preview1 as unknown as Record<string, (...args: Array<number | bigint>) => number>
+    const high = 0x8000_0010
+    const signed = (pointer: number) => pointer | 0
+    const codes: number[] = []
+    let filled = false
+    let clock = 0n
+    host.run({
+      exports: {
+        memory,
+        _start: () => {
+          codes.push(wasi.random_get?.(signed(high), 16) ?? -1)
+          filled = new Uint8Array(memory.buffer, high, 16).some((byte) => byte !== 0)
+          const view = new DataView(memory.buffer)
+          new Uint8Array(memory.buffer).set(new TextEncoder().encode('high\n'), high + 64)
+          view.setUint32(high + 32, high + 64, true)
+          view.setUint32(high + 36, 5, true)
+          codes.push(wasi.fd_write?.(1, signed(high + 32), 1, signed(high + 48)) ?? -1)
+          codes.push(wasi.clock_time_get?.(1, 0n, signed(high + 56)) ?? -1)
+          clock = view.getBigUint64(high + 56, true)
+          codes.push(wasi.random_get?.(signed(0xffff_fff0), 32) ?? -1)
+        },
+      },
+    })
+    expect({ codes, filled, written: chunks.join(''), clocked: clock > 0n }).toEqual({
+      codes: [0, 0, 0, 21],
+      filled: true,
+      written: 'high\n',
+      clocked: true,
+    })
+  })
+
   it('decodes UTF-8 split across fd_write calls and iovecs', () => {
     const written: number[] = []
     const { output } = exercise((tools) => {
