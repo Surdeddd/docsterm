@@ -5,21 +5,19 @@ import {
   onMounted,
   toRaw,
   watch,
-  type ExtractPublicPropTypes,
+  type AllowedComponentProps,
+  type ComponentCustomProps,
+  type ComponentPublicInstance,
   type PropType,
+  type VNodeProps,
 } from 'vue'
-import {
-  CONTROL_NAMES,
-  OPTION_NAMES,
-  createTerminalBinding,
-  terminalHandle,
-  type TerminalBindingOptions,
-} from '../binding.js'
+import { OPTION_NAMES, createTerminalBinding, terminalHandle, type TerminalBindingOptions } from '../binding.js'
 import type { DocsTerminal as DocsTerminalWidget } from '../index.js'
 import type {
   AIProvider,
   Backend,
   DocsTerminalEvent,
+  DocsTerminalOptions,
   Locale,
   PageContext,
   RunReport,
@@ -32,6 +30,23 @@ export interface DocsTerminalHandle {
   insert(text: string): void
   focus(): void
   clear(): void
+}
+
+export interface DocsTerminalProps extends Omit<DocsTerminalOptions, 'backend' | 'onEvent'> {
+  backend?: Backend
+}
+
+export interface DocsTerminalComponent {
+  new (): ComponentPublicInstance &
+    DocsTerminalHandle & {
+      $props: DocsTerminalProps & {
+        onReady?: (terminal: DocsTerminalWidget) => void
+        onError?: (error: unknown) => void
+        onEvent?: (event: DocsTerminalEvent) => void
+      } & VNodeProps &
+        AllowedComponentProps &
+        ComponentCustomProps
+    }
 }
 
 type PropName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
@@ -49,11 +64,7 @@ const terminalProps = {
   screenReaderMode: { type: Boolean, default: undefined },
 } satisfies Record<PropName, object>
 
-export type DocsTerminalProps = ExtractPublicPropTypes<typeof terminalProps>
-
 const PROP_NAMES = OPTION_NAMES.filter((name): name is PropName => name !== 'onEvent')
-
-const HANDLE_KEYS = [...CONTROL_NAMES, 'element'] as const
 
 function optionsOf(props: Record<PropName, unknown>): TerminalBindingOptions {
   const options: Record<string, unknown> = {}
@@ -72,8 +83,7 @@ export const DocsTerminal = defineComponent({
     error: (_error: unknown) => true,
     event: (_event: DocsTerminalEvent) => true,
   },
-  expose: [...HANDLE_KEYS],
-  setup(props, { emit }) {
+  setup(props, { emit, expose }) {
     const binding = createTerminalBinding(optionsOf(props), {
       onReady: (terminal) => emit('ready', terminal),
       onError: (error) => emit('error', error),
@@ -88,13 +98,12 @@ export const DocsTerminal = defineComponent({
     watch(() => PROP_NAMES.map((name) => props[name]), update)
     onMounted(() => binding.attach(host as HTMLElement))
     onBeforeUnmount(() => binding.detach())
-    const handle: DocsTerminalHandle = Object.defineProperty(terminalHandle(binding), 'element', {
-      get: () => binding.element ?? host,
-      enumerable: true,
-    })
-    return Object.assign(handle, { setHost })
+    expose(
+      Object.defineProperty(terminalHandle(binding), 'element', {
+        get: () => binding.element ?? host,
+        enumerable: true,
+      }),
+    )
+    return () => h('div', { ref: setHost })
   },
-  render() {
-    return h('div', { ref: this.setHost })
-  },
-})
+}) as unknown as DocsTerminalComponent

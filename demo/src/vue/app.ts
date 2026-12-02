@@ -28,6 +28,7 @@ export const App = defineComponent({
     const theme = ref<PageTheme>(pageTheme())
     const shown = ref(true)
     const notifications = ref({ count: 0, last: '' })
+    const members = ref('')
     const terminal = shallowRef<InstanceType<typeof DocsTerminal> | null>(null)
 
     const notify = (text: string) => {
@@ -39,6 +40,11 @@ export const App = defineComponent({
       document.documentElement.dataset.theme = next
       remember(THEME_KEY, next)
       theme.value = next
+    }
+
+    const toggleTerminal = () => {
+      shown.value = !shown.value
+      if (!shown.value) members.value = ''
     }
 
     const runStatus = () => {
@@ -60,7 +66,7 @@ export const App = defineComponent({
           ),
           h(
             'button',
-            { type: 'button', class: 'action ghost', id: 'vue-toggle', onClick: () => (shown.value = !shown.value) },
+            { type: 'button', class: 'action ghost', id: 'vue-toggle', onClick: toggleTerminal },
             shown.value ? strings.unmount : strings.mount,
           ),
         ]),
@@ -75,6 +81,7 @@ export const App = defineComponent({
             { id: 'vue-notifications', 'data-count': notifications.value.count },
             fill(strings.notifications, { count: notifications.value.count }),
           ),
+          members.value ? h('span', { id: 'vue-handle' }, fill(strings.handleMembers, { members: members.value })) : null,
           notifications.value.last
             ? h('span', { id: 'vue-last' }, fill(strings.lastNotification, { text: notifications.value.last }))
             : null,
@@ -95,7 +102,12 @@ export const App = defineComponent({
                 pageContext,
                 fontFamily: TERMINAL_FONT,
                 fontSize: TERMINAL_FONT_SIZE,
-                onReady: () => notify(strings.notifyReady),
+                onReady: () => {
+                  members.value = Object.keys(terminal.value ?? {})
+                    .sort()
+                    .join(', ')
+                  notify(strings.notifyReady)
+                },
                 onError: (error: unknown) =>
                   notify(fill(strings.notifyError, { message: error instanceof Error ? error.message : String(error) })),
                 onEvent: (event: DocsTerminalEvent) =>

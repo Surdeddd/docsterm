@@ -17,6 +17,7 @@ import {
   shallowRef,
   Suspense,
   type App,
+  type Component,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { TerminalHandle } from '../src/binding.js'
@@ -241,9 +242,14 @@ describe('DocsTerminal vue component', () => {
     expect(instances[0]?.calls).toEqual([])
   })
 
+  it('exposes its handle from setup, not through the expose option that needs the Options API', () => {
+    expect((DocsTerminal as unknown as { expose?: unknown }).expose).toBeUndefined()
+  })
+
   it('declares exactly the option names of the core as props, onEvent excluded', () => {
-    expect(Object.keys(DocsTerminal.props)).toEqual(OPTION_NAMES.filter((name) => name !== 'onEvent'))
-    expect(DocsTerminal.emits).toEqual({
+    const declared = DocsTerminal as unknown as { props: object; emits: object }
+    expect(Object.keys(declared.props)).toEqual(OPTION_NAMES.filter((name) => name !== 'onEvent'))
+    expect(declared.emits).toEqual({
       ready: expect.any(Function),
       error: expect.any(Function),
       event: expect.any(Function),
@@ -855,6 +861,10 @@ describe('DocsTerminal vue component', () => {
     expectTypeOf<NonNullable<Instance['$props']['onError']>>().parameter(0).toEqualTypeOf<unknown>()
     expectTypeOf<NonNullable<Instance['$props']['onEvent']>>().parameter(0).toEqualTypeOf<DocsTerminalEvent>()
     expectTypeOf<DocsTerminalProps>().not.toHaveProperty('onEvent')
+    expectTypeOf<Instance>().not.toHaveProperty('setHost')
+    expectTypeOf(DocsTerminal).not.toBeAny()
+    expectTypeOf(DocsTerminal).toExtend<Component>()
+    h(DocsTerminal, { key: 'terminal', class: 'term', style: { height: '320px' }, ref: 'shell', id: 'python' })
     // @ts-expect-error
     h(DocsTerminal, { fontSize: 'big' })
     // @ts-expect-error

@@ -15,6 +15,7 @@ test.describe('vue page', () => {
     await expect(page.locator(`${SLOT} .xterm`)).toHaveCount(1)
     expect(screen.rows.filter((row) => row === BANNER)).toHaveLength(1)
     await expect(page.locator('#vue-mounted')).toHaveAttribute('data-mounted', 'true')
+    await expect(page.locator('#vue-handle')).toHaveText('handle: clear, element, focus, insert, run')
     expect(await runCommand(page, SLOT, 'echo typed by the reader')).toEqual(['typed by the reader'])
     expect(await runCommand(page, SLOT, 'orbit help')).toEqual(['commands: init, deploy, status, destroy [--force], help'])
     expect(problems(messages)).toEqual([])
@@ -81,6 +82,7 @@ test.describe('vue page', () => {
     expect(screen.rows.filter((row) => row === BANNER)).toHaveLength(1)
     expect(screen.rows).not.toContain(`${SHELL}echo before`)
     expect(await runCommand(page, SLOT, 'echo after')).toEqual(['after'])
+    await expect(page.locator('#vue-handle')).toHaveText('handle: clear, element, focus, insert, run')
 
     await page.locator('#vue-run').click()
     expect(await waitForOutput(page, SLOT, `${SHELL}orbit status`, SHELL)).toEqual([
@@ -95,6 +97,7 @@ test.describe('vue page', () => {
     await page.goto('/vue.html?locale=ru')
     await expect(page).toHaveTitle('docsterm - компонент для Vue')
     await expect(page.locator('#vue-theme')).toHaveText('сменить тему')
+    await expect(page.locator('#vue-handle')).toHaveText('хэндл: clear, element, focus, insert, run')
     const screen = await waitForPrompt(page, SLOT, SHELL)
     expect(screen.rows.join(' ')).toContain('docsterm готов')
   })
