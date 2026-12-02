@@ -632,7 +632,8 @@ const catTransform = (given: ReadonlySet<string>): ((text: string) => string) | 
           result += `${String(lineNumber).padStart(6)}\t`
         }
       }
-      const visible = flags.has('v') ? caretNotation(body) : body
+      const marked = ended && flags.has('E') && body.endsWith('\r') ? `${body.slice(0, -1)}^M` : body
+      const visible = flags.has('v') ? caretNotation(marked) : marked
       result += flags.has('T') ? visible.replaceAll('\t', '^I') : visible
       if (ended) result += flags.has('E') ? '$\n' : '\n'
       atLineStart = ended

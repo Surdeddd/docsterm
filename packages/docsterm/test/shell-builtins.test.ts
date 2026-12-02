@@ -1200,6 +1200,14 @@ describe('cat [sb-29 ordering inside the builtin, sb-33]', () => {
     expect(await sb.sh('cat -e raw.txt')).toEqual(ok('a\tb^A^?$\n'))
     expect(await sb.sh('cat -t raw.txt')).toEqual(ok('a^Ib^A^?\n'))
   })
+
+  it('cat -E shows CRLF endings as ^M$ [SB-15]', async () => {
+    sb.fs.write('/project/crlf.txt', 'a\r\nb\r\nx\ry\n\r\r\nend\r')
+    expect(await sb.sh('cat -E crlf.txt')).toEqual(ok('a^M$\nb^M$\nx\ry$\n\r^M$\nend\r'))
+    expect(await sb.sh('cat -nE crlf.txt')).toEqual(
+      ok('     1\ta^M$\n     2\tb^M$\n     3\tx\ry$\n     4\t\r^M$\n     5\tend\r'),
+    )
+  })
 })
 
 describe('operand order through write/writeError [sb-29]', () => {
