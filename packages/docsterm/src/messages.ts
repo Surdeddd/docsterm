@@ -278,7 +278,7 @@ const ru: Messages = {
   shellDescription:
     'POSIX-подобная оболочка поверх виртуальной файловой системы. Встроенные команды: {builtins}. Синтаксис: | && || ! ; и переводы строк, перенаправления > >> < 2> 2>&1 &> /dev/null, кавычки, $VAR ${VAR:-default} ${VAR%шаблон} $? $(cmd), шаблоны * ? [abc] [[:alpha:]], фигурные скобки {a,b} {1..3}, ~, комментарии #. Не поддерживается: фоновые задачи &, here-документы, подоболочки ( ), циклы, if/case, функции, time, $(( )).',
   shellDescriptionPage: 'Команды страницы: {names}.',
-  jsTimeoutNote: 'Команда дольше {seconds} с прерывается; цикл без await перезапускает среду без переменных.',
+  jsTimeoutNote: 'Команда дольше {seconds} с прерывается; цикл без await перезапускает среду, и переменные теряются.',
   jsGlobals: 'Заранее заданные глобальные переменные: {names}.',
   jsGlobalNotCloneable:
     'глобальную переменную "{name}" нельзя передать в воркер: допустимы только клонируемые данные (без функций и DOM-объектов)',
@@ -286,7 +286,7 @@ const ru: Messages = {
   jsWorkerWithoutToken:
     'JavaScript-воркер ответил без токена из init, то есть говорит на протоколе 0.8: запусти в нём текущий WORKER_SOURCE или возвращай этот токен в каждом сообщении (протокол 0.9)',
   jsReplDescription:
-    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() нужен абсолютный URL.',
+    'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, await работает на верхнем уровне, объявления живут между командами. console.log, table, dir, count, time и group выводят в терминал. DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() требует абсолютный URL.',
   jsParserFailed: 'не удалось загрузить парсер JavaScript',
   aiDoesNotFit: 'предложенная команда не помещается на экране; попроси команду покороче.',
   noOutputTimeout: 'нет вывода {seconds} с, команда отменена',

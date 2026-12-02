@@ -956,8 +956,8 @@ describe('REPL metadata', () => {
         'await работает на верхнем уровне, объявления живут между командами. ' +
         'console.log, table, dir, count, time и group выводят в терминал. ' +
         'DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в ' +
-        'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() нужен абсолютный URL. ' +
-        'Команда дольше 5 с прерывается; цикл без await перезапускает среду без переменных.',
+        'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() требует абсолютный URL. ' +
+        'Команда дольше 5 с прерывается; цикл без await перезапускает среду, и переменные теряются.',
     )
     backend.dispose()
   })
