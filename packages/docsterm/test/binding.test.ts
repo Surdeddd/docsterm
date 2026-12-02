@@ -1,0 +1,436 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import type { DocsTerminal as RealDocsTerminal, DocsTerminalLiveOptions } from '../src/docs-terminal.js'
+import type { AIProvider, Backend, DocsTerminalOptions, RunReport } from '../src/types.js'
+
+type WidgetSurface = Pick<RealDocsTerminal, 'mount' | 'dispose' | 'setOptions' | 'run' | 'insert' | 'focus' | 'clear'>
+
+const { FakeWidget } = vi.hoisted(() => {
+  class FakeWidget implements WidgetSurface {
+    static readonly instances: FakeWidget[] = []
+    readonly calls: Array<[string, unknown]> = []
+    element: HTMLElement | null = null
+    private settle: { resolve: () => void; reject: (error: unknown) => void } | null = null
+
+    constructor(readonly options: DocsTerminalOptions) {
+      FakeWidget.instances.push(this)
+    }
+
+    mount(element: HTMLElement): Promise<void> {
+      this.element = element
+      return new Promise<void>((resolve, reject) => {
+        this.settle = { resolve, reject }
+      })
+    }
+
+    finishMount(): void {
+      this.settle?.resolve()
+    }
+
+    failMount(error: unknown): void {
+      this.settle?.reject(error)
+    }
+
+    dispose(): void {
+      this.calls.push(['dispose', undefined])
+      this.settle?.reject(new DOMException('disposed', 'AbortError'))
+    }
+
+    setOptions(patch: DocsTerminalLiveOptions): void {
+      this.calls.push(['setOptions', patch])
+    }
+
+    run(text: string): Promise<RunReport> {
+      this.calls.push(['run', text])
+      return Promise.resolve({ exitCode: 0, output: `fake ${text}` })
+    }
+
+    insert(text: string): void {
+      this.calls.push(['insert', text])
+    }
+
+    focus(): void {
+      this.calls.push(['focus', undefined])
+    }
+
+    clear(): void {
+      this.calls.push(['clear', undefined])
+    }
+  }
+  return { FakeWidget }
+})
+
+vi.mock('../src/index', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/index.js')>()
+  function DocsTerminal(options: DocsTerminalOptions) {
+    return new FakeWidget(options)
+  }
+  return { ...actual, DocsTerminal }
+})
+
+import {
+  CONTROL_NAMES,
+  createTerminalBinding,
+  LIVE_OPTIONS,
+  OPTION_NAMES,
+  terminalHandle,
+  type TerminalBinding,
+  type TerminalHandle,
+} from '../src/binding.js'
+
+const backend: Backend = {
+  id: 'fake',
+  prompt: '$ ',
+  init: async () => {},
+  run: async () => ({ output: '', exitCode: 0 }),
+  dispose: () => {},
+}
+
+const otherBackend: Backend = { ...backend, id: 'other' }
+
+const ai: AIProvider = {
+  id: 'fake-ai',
+  suggestCommand: async () => ({ command: 'ls', explanation: 'list files' }),
+  explainError: async () => 'explained',
+}
+
+const instances = FakeWidget.instances
+const unhandled: unknown[] = []
+const onUnhandled = (reason: unknown) => {
+  unhandled.push(reason)
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+let host: HTMLElement
+const bindings: TerminalBinding[] = []
+
+const bind = (...args: Parameters<typeof createTerminalBinding>) => {
+  const binding = createTerminalBinding(...args)
+  bindings.push(binding)
+  return binding
+}
+
+const widget = (index = 0) => {
+  const found = instances[index]
+  if (!found) throw new Error(`no widget #${index}`)
+  return found
+}
+
+beforeEach(() => {
+  instances.length = 0
+  unhandled.length = 0
+  process.on('unhandledRejection', onUnhandled)
+  host = document.createElement('div')
+  document.body.append(host)
+})
+
+afterEach(async () => {
+  for (const binding of bindings.splice(0)) binding.detach()
+  host.remove()
+  await settle()
+  process.off('unhandledRejection', onUnhandled)
+  vi.restoreAllMocks()
+})
+
+describe('createTerminalBinding', () => {
+  it('mounts one widget into the host on attach and hands it the options', () => {
+    const binding = bind({ backend, theme: 'dark', welcome: 'hi' })
+    expect([instances.length, binding.terminal, binding.element]).toEqual([0, null, null])
+    binding.attach(host)
+    expect(instances).toHaveLength(1)
+    expect(widget().options).toEqual({ backend, theme: 'dark', welcome: 'hi' })
+    expect([widget().element, binding.terminal, binding.element]).toEqual([host, widget(), host])
+    expect(widget().calls).toEqual([])
+  })
+
+  it('waits for a late backend and mounts once update brings it', () => {
+    const binding = bind({ theme: 'light' })
+    binding.attach(host)
+    expect([instances.length, binding.terminal, binding.element]).toEqual([0, null, host])
+    binding.update({ theme: 'light' })
+    expect(instances).toHaveLength(0)
+    binding.update({ backend, theme: 'dark' })
+    expect(instances).toHaveLength(1)
+    expect(widget().options).toEqual({ backend, theme: 'dark' })
+    expect(widget().calls).toEqual([])
+  })
+
+  it('remounts with the latest options when the backend object changes and reports nothing for the old widget', async () => {
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const binding = bind({ backend, theme: 'light' }, { onReady, onError })
+    binding.attach(host)
+    binding.update({ backend, theme: 'light' })
+    binding.update({ backend: otherBackend, theme: 'dark' })
+    await settle()
+    expect(instances).toHaveLength(2)
+    expect(widget(0).calls).toEqual([['dispose', undefined]])
+    expect([widget(1).options, widget(1).calls, binding.terminal]).toEqual([
+      { backend: otherBackend, theme: 'dark' },
+      [],
+      widget(1),
+    ])
+    binding.update({ theme: 'dark' })
+    expect([widget(1).calls, binding.terminal, instances.length]).toEqual([[['dispose', undefined]], null, 2])
+    expect([onReady.mock.calls, onError.mock.calls, unhandled]).toEqual([[], [], []])
+  })
+
+  it('sends only the changed live options to setOptions, theme and page context by value', () => {
+    const binding = bind({ backend, theme: { background: '#000000' }, pageContext: { title: 'Install' }, locale: 'en' })
+    binding.attach(host)
+    binding.update({ backend, theme: { background: '#000000' }, pageContext: { title: 'Install' }, locale: 'en' })
+    binding.update({ backend, theme: { background: '#ffffff' }, pageContext: { title: 'Install' }, locale: 'en' })
+    binding.update({ backend, theme: { background: '#ffffff' }, pageContext: { title: 'Install' }, locale: 'ru', ai })
+    binding.update({
+      backend,
+      theme: { background: '#ffffff' },
+      pageContext: { title: 'Install' },
+      locale: 'ru',
+      ai,
+      welcome: 'ignored after mount',
+      fontFamily: 'Iosevka',
+      fontSize: 16,
+      ariaLabel: 'Shell',
+      screenReaderMode: true,
+    })
+    binding.update({ backend })
+    expect(widget().calls).toStrictEqual([
+      ['setOptions', { theme: { background: '#ffffff' } }],
+      ['setOptions', { locale: 'ru', ai }],
+      ['setOptions', { fontFamily: 'Iosevka', fontSize: 16, ariaLabel: 'Shell', screenReaderMode: true }],
+      [
+        'setOptions',
+        {
+          theme: undefined,
+          locale: undefined,
+          ai: undefined,
+          pageContext: undefined,
+          fontFamily: undefined,
+          fontSize: undefined,
+          ariaLabel: undefined,
+          screenReaderMode: undefined,
+        },
+      ],
+    ])
+    expect(instances).toHaveLength(1)
+  })
+
+  it('passes a new onEvent listener live and measures changes of a remount against its own mount options', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const binding = bind({ backend, onEvent: first, theme: 'light' })
+    binding.attach(host)
+    binding.update({ backend, onEvent: second, theme: 'light' })
+    binding.update({ backend: otherBackend, onEvent: second, theme: 'dark' })
+    binding.update({ backend: otherBackend, onEvent: second, theme: 'dark' })
+    binding.update({ backend: otherBackend, onEvent: second, theme: 'light' })
+    expect(widget(0).calls).toStrictEqual([['setOptions', { onEvent: second }], ['dispose', undefined]])
+    expect(widget(1).calls).toStrictEqual([['setOptions', { theme: 'light' }]])
+  })
+
+  it('applies run, insert and clear made before the widget exists in their order once it does', async () => {
+    const binding = bind({})
+    const report = binding.run('ls')
+    binding.insert('git status')
+    binding.clear()
+    binding.attach(host)
+    const later = binding.run('pwd')
+    expect(instances).toHaveLength(0)
+    binding.update({ backend })
+    expect(widget().calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'git status'],
+      ['clear', undefined],
+      ['run', 'pwd'],
+    ])
+    await expect(Promise.all([report, later])).resolves.toEqual([
+      { exitCode: 0, output: 'fake ls' },
+      { exitCode: 0, output: 'fake pwd' },
+    ])
+  })
+
+  it('calls the widget at once when it exists, also before its mount settled', async () => {
+    const binding = bind({ backend })
+    binding.attach(host)
+    const report = binding.run('ls')
+    binding.insert('pwd')
+    binding.focus()
+    binding.clear()
+    expect(widget().calls).toEqual([
+      ['run', 'ls'],
+      ['insert', 'pwd'],
+      ['focus', undefined],
+      ['clear', undefined],
+    ])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('focuses once the widget is ready when focus() came before it existed', async () => {
+    const binding = bind({ backend })
+    binding.focus()
+    binding.attach(host)
+    expect(widget().calls).toEqual([])
+    widget().finishMount()
+    await settle()
+    expect(widget().calls).toEqual([['focus', undefined]])
+  })
+
+  it('fails waiting calls one microtask after detach, and later calls at once', async () => {
+    const binding = bind({})
+    binding.attach(host)
+    const waiting = binding.run('ls').then(
+      () => 'resolved',
+      (error: unknown) => error,
+    )
+    binding.insert('pwd')
+    binding.focus()
+    binding.detach()
+    expect(binding.element).toBeNull()
+    const failure = await waiting
+    expect(failure).toBeInstanceOf(DOMException)
+    expect([(failure as DOMException).name, (failure as DOMException).message]).toEqual([
+      'AbortError',
+      'DocsTerminal is not mounted',
+    ])
+    await expect(binding.run('later')).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+    binding.insert('dropped')
+    binding.focus()
+    binding.clear()
+    binding.update({ backend })
+    expect(instances).toHaveLength(0)
+    binding.attach(host)
+    expect(widget().calls).toEqual([])
+    widget().finishMount()
+    await settle()
+    expect(widget().calls).toEqual([])
+    expect(unhandled).toEqual([])
+  })
+
+  it('keeps the waiting calls when attach comes again in the same tick', async () => {
+    const binding = bind({})
+    const report = binding.run('ls')
+    binding.focus()
+    binding.attach(host)
+    binding.detach()
+    binding.attach(host)
+    binding.update({ backend })
+    expect(widget().calls).toEqual([['run', 'ls']])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+    widget().finishMount()
+    await settle()
+    expect(widget().calls).toEqual([
+      ['run', 'ls'],
+      ['focus', undefined],
+    ])
+  })
+
+  it('disposes on detach, mounts a fresh widget on the next attach and reports only for the live one', async () => {
+    const onReady = vi.fn()
+    const binding = bind({ backend }, { onReady })
+    binding.attach(host)
+    binding.detach()
+    binding.attach(host)
+    expect(instances).toHaveLength(2)
+    expect([widget(0).calls, widget(1).calls]).toEqual([[['dispose', undefined]], []])
+    widget(1).finishMount()
+    await settle()
+    expect(onReady.mock.calls).toEqual([[widget(1)]])
+    expect(unhandled).toEqual([])
+  })
+
+  it('logs a dispose() that throws instead of rethrowing it, on detach and on a backend change', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('dispose blew up')
+    vi.spyOn(FakeWidget.prototype, 'dispose').mockImplementation(() => {
+      throw failure
+    })
+    const binding = bind({ backend })
+    binding.attach(host)
+    expect(() => binding.update({ backend: otherBackend })).not.toThrow()
+    expect(() => binding.detach()).not.toThrow()
+    expect([instances.length, binding.terminal, consoleError.mock.calls]).toEqual([2, null, [[failure], [failure]]])
+  })
+
+  it('reports a mount that rejects to onError, or logs it without one', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('cannot connect to wss://sandbox.example/shell')
+    const onError = vi.fn()
+    const reported = bind({ backend }, { onError })
+    reported.attach(host)
+    widget(0).failMount(failure)
+    const logged = bind({ backend })
+    logged.attach(document.createElement('div'))
+    widget(1).failMount(failure)
+    await settle()
+    expect([onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[[failure]], [[failure]], []])
+  })
+
+  it('calls the newest callbacks, keeps them when update brings none, and logs a callback that throws', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stale = vi.fn()
+    const bug = new Error('onReady bug')
+    const latest = vi.fn(() => {
+      throw bug
+    })
+    const binding = bind({ backend }, { onReady: stale })
+    binding.attach(host)
+    binding.update({ backend }, { onReady: latest })
+    binding.update({ backend })
+    widget().finishMount()
+    await settle()
+    expect([stale.mock.calls, latest.mock.calls, consoleError.mock.calls, unhandled]).toEqual([
+      [],
+      [[widget()]],
+      [[bug]],
+      [],
+    ])
+  })
+
+  it('reports nothing for a widget detached before its mount settled', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const rejected = bind({ backend }, { onReady, onError })
+    rejected.attach(host)
+    rejected.detach()
+    widget(0).finishMount()
+    const resolved = bind({ backend }, { onReady, onError })
+    resolved.attach(document.createElement('div'))
+    widget(1).finishMount()
+    resolved.detach()
+    await settle()
+    expect([widget(0).calls, widget(1).calls]).toEqual([[['dispose', undefined]], [['dispose', undefined]]])
+    expect([onReady.mock.calls, onError.mock.calls, consoleError.mock.calls, unhandled]).toEqual([[], [], [], []])
+  })
+
+  it('gives a handle with only the element and the control methods, all bound to the binding', async () => {
+    const binding = bind({})
+    const handle = terminalHandle(binding)
+    expect(Object.keys(handle).sort()).toEqual(['clear', 'element', 'focus', 'insert', 'run'])
+    const report = handle.run('ls')
+    handle.insert('pwd')
+    binding.attach(host)
+    expect(handle.element).toBe(host)
+    binding.update({ backend })
+    expect([handle.element, widget().calls]).toEqual([
+      host,
+      [
+        ['run', 'ls'],
+        ['insert', 'pwd'],
+      ],
+    ])
+    await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+
+  it('derives the option, live option and control lists from the widget types', () => {
+    expectTypeOf<(typeof LIVE_OPTIONS)[number]>().toEqualTypeOf<keyof DocsTerminalLiveOptions>()
+    expectTypeOf<(typeof OPTION_NAMES)[number]>().toEqualTypeOf<keyof DocsTerminalOptions>()
+    expectTypeOf<(typeof CONTROL_NAMES)[number] | 'element'>().toEqualTypeOf<keyof TerminalHandle>()
+    expect([LIVE_OPTIONS.length, OPTION_NAMES.length, [...CONTROL_NAMES]]).toEqual([
+      9,
+      11,
+      ['run', 'insert', 'focus', 'clear'],
+    ])
+  })
+})
