@@ -2155,6 +2155,10 @@ describe('review round 2', () => {
     expect(ran).toEqual([['help']])
   })
 
+  it('uniq -i matches every form of sigma wherever it falls [N-3]', async () => {
+    expect(await sb.sh('uniq -i', { stdin: 'ΣΑΣ\nσασ\nσας\nΣΑΣ x\nσας x\n' })).toEqual(ok('ΣΑΣ\nΣΑΣ x\n'))
+  })
+
   describe('. in a removed working directory [N-1]', () => {
     const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
       const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })

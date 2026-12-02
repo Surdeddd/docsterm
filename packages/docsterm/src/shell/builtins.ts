@@ -2239,7 +2239,8 @@ const UNIQ_SPEC: OptionSpec = {
 }
 
 const simpleFold = (line: string): string =>
-  line.includes('İ') ? line.split('İ').map((part) => part.toLowerCase()).join('İ') : line.toLowerCase()
+  (line.includes('İ') ? line.split('İ').map((part) => part.toLowerCase()).join('İ') : line.toLowerCase())
+    .replaceAll('ς', 'σ')
 
 const uniq = withOptions(UNIQ_SPEC, (ctx, options, io) => {
   const has = (flag: string): boolean => options.flags.has(flag)
