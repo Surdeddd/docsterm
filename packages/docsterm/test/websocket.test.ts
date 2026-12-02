@@ -1003,6 +1003,25 @@ describe('createWebSocketBackend protocol v2', () => {
     expect(backend.prompt).toBe('sandbox:~/app$ ')
   })
 
+  it('ignores a second ready on the same connection', async () => {
+    const { socket, backend, writes } = await connectedV2(['pty', 'resize', 'prompt'], {
+      prompt: 'sandbox:~$ ',
+      banner: 'B1',
+    })
+    const run = await interactive(backend.run('top', runContext().context))
+    socket().emit({ type: 'ready', protocol: 2, features: [], banner: 'B1' })
+    run.onKey('q')
+    run.resize?.(100, 30)
+    await flush()
+    expect(writes).toEqual(['B1\n'])
+    expect(backend.prompt).toBe('sandbox:~$ ')
+    expect(socket().messages()).toEqual([
+      { type: 'run', id: 1, command: 'top', columns: 80, rows: 24 },
+      { type: 'stdin', id: 1, data: 'q' },
+      { type: 'resize', columns: 100, rows: 30 },
+    ])
+  })
+
   it('keeps its own prompt when the server lacks the prompt feature', async () => {
     const { socket, backend } = await connectedV2(['pty'], { prompt: 'root# ' }, { prompt: 'docs$ ' })
     expect(backend.prompt).toBe('docs$ ')

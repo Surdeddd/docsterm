@@ -391,6 +391,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     let connectTimer: Timer | undefined
     let readyTimer: Timer | undefined
     let settled = false
+    let readied = false
     let resolveAttempt: () => void = () => undefined
     let rejectAttempt: (error: Error) => void = () => undefined
     const promise = new Promise<void>((resolve, reject) => {
@@ -438,6 +439,8 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       if (!message) return
       missed = 0
       if (message.type === 'ready') {
+        if (readied) return
+        readied = true
         adopt(message)
         const banner = sanitizeProse(message.banner ?? '')
         if (banner) host?.write(`${banner}\n`)
