@@ -206,6 +206,33 @@ describe('Python blocks through a terminal session', () => {
     expect(screen().slice(rows - 1)).toEqual(['>>> w = 7', '>>> for j in range(2):', '... ', '^C', '>>> '])
   }, RUN_TIMEOUT)
 
+  it('keeps a continuation open when a line pasted into it starts an unfinished statement after a finished one', async () => {
+    await inspect("globals().pop('a', None)")
+    const rows = screen().length
+    const ran = commands()
+    await type('if True:\r')
+    await until(() => session.ready && screen().length === rows + 1 && screen().at(-1) === '... ', 'the continuation')
+    await type('    a = 1\r')
+    await until(() => session.ready && screen().length === rows + 2 && screen().at(-1) === '... ', 'the next continuation')
+    session.input(paste('for i in range(2):\n'))
+    await until(
+      () => session.ready && screen().length >= rows + 3 && ['... ', '>>> '].includes(screen().at(-1) ?? ''),
+      'the pasted line',
+    )
+    await sleep(30)
+    expect([commands() - ran, screen().slice(rows - 1)]).toEqual([
+      0,
+      ['>>> if True:', '...     a = 1', '... for i in range(2):', '... '],
+    ])
+    await type('\x03')
+    await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt after Ctrl+C')
+    expect([commands() - ran, screen().slice(rows - 1)]).toEqual([
+      0,
+      ['>>> if True:', '...     a = 1', '... for i in range(2):', '... ^C', '>>> '],
+    ])
+    expect(await inspect("print('a' in globals())")).toBe('False')
+  }, RUN_TIMEOUT)
+
   it('runs the statements before a trailing backslash and a final line break, through a paste and run()', async () => {
     const blocks: Array<[string, string[], string[], string[], string[]]> = [
       [
