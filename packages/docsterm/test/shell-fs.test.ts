@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { FsError, ShellFileSystem } from '../src/shell/fs.js'
+import { FsError, ShellFileSystem, type FileTree } from '../src/shell/fs.js'
 
 const codeOf = (action: () => void): string | null => {
   try {
@@ -9,6 +9,27 @@ const codeOf = (action: () => void): string | null => {
     return error instanceof FsError ? error.code : 'other'
   }
 }
+
+describe('seeding', () => {
+  const seedError = (tree: FileTree): [string, string] | null => {
+    try {
+      new ShellFileSystem(tree)
+      return null
+    } catch (error) {
+      return error instanceof FsError ? [error.code, error.path] : ['other', String(error)]
+    }
+  }
+
+  it('seeding never produces a path that is both a file and a directory', () => {
+    expect(seedError({ w: { 'a/b': 'y', a: 'x' } })).toEqual(['EEXIST', '/w/a'])
+    expect(seedError({ w: { a: 'x', 'a/b': 'y' } })).toEqual(['EEXIST', '/w/a'])
+    expect(seedError({ w: { '.': 'x' } })).toEqual(['EEXIST', '/w'])
+    expect(seedError({ '': 'x' })).toEqual(['EEXIST', '/'])
+    expect(seedError({ w: { 'a/b': 'y', a: { c: 'z' } } })).toBeNull()
+    const fs = new ShellFileSystem({ w: { 'a/b': 'y', a: { c: 'z' } } })
+    expect([fs.list('/w/a'), fs.isFile('/w/a')]).toEqual([['b', 'c'], false])
+  })
+})
 
 describe('ShellFileSystem invariants', () => {
   let fs: ShellFileSystem

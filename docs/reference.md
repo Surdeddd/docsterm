@@ -76,7 +76,7 @@ Options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory |
+| `files` | `{}` | File tree rooted at `/`: a string is a file, an object is a directory; a key may hold `/` (`'src/index.ts'`), and a path given as both a file and a directory throws an `EEXIST` error |
 | `cwd` | `/` | Start directory, created if missing |
 | `env` | `HOME=/`, `SHELL=docsterm` | Environment variables (`PWD` follows `cd`) |
 | `commands` | `{}` | Your commands, by name; they win over builtins with the same name |

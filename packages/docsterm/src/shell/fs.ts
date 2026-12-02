@@ -66,6 +66,7 @@ export class ShellFileSystem {
       const path = normalizePath(`${base}/${name}`)
       if (typeof value === 'string') {
         this.mkdir(dirnameOf(path), true)
+        if (this.dirs.has(path)) throw new FsError('EEXIST', path)
         this.files.set(path, value)
       } else {
         this.mkdir(path, true)
