@@ -10,6 +10,7 @@ docs/research-*.md
 .remember/
 test-results/
 playwright-report/
+.playwright-mcp/
 blob-report/
 e2e/screenshots/
 coverage/
