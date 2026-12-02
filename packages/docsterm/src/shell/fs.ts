@@ -135,13 +135,13 @@ export class ShellFileSystem {
   private assertWritable(target: string): void {
     if (this.isDir(target)) throw new FsError('EISDIR', target)
     const parent = dirnameOf(target)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', target)
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', target)
     if (!this.isDir(parent)) {
       let ancestor = dirnameOf(parent)
-      while (ancestor !== '/' && !this.isDir(ancestor) && !this.files.has(ancestor)) {
+      while (ancestor !== '/' && !this.isDir(ancestor) && !this.isFile(ancestor)) {
         ancestor = dirnameOf(ancestor)
       }
-      throw new FsError(this.files.has(ancestor) ? 'ENOTDIR' : 'ENOENT', target)
+      throw new FsError(this.isFile(ancestor) ? 'ENOTDIR' : 'ENOENT', target)
     }
   }
 
@@ -171,7 +171,7 @@ export class ShellFileSystem {
       throw new FsError('EEXIST', target)
     }
     const parent = dirnameOf(target)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', target)
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', target)
     if (!this.isDir(parent)) {
       if (!recursive) throw new FsError('ENOENT', target)
       this.mkdir(parent, true)

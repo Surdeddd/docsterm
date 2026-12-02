@@ -538,7 +538,7 @@ const formatListing = (ctx: CommandContext, entries: readonly Listed[], layout: 
     const width = sizes.reduce((widest, size) => Math.max(widest, size.length), 0)
     return entries
       .map((entry, index) => {
-        const mode = entry.isDir ? 'drwxr-xr-x' : '-rw-r--r--'
+        const mode = entry.isDir ? 'drwxr-xr-x' : ctx.fs.isDevice(entry.path) ? 'crw-rw-rw-' : '-rw-r--r--'
         return `${mode} ${(sizes[index] as string).padStart(width)} ${label(entry)}\n`
       })
       .join('')
@@ -2230,7 +2230,9 @@ const displayBase = (display: string): string => {
 const findTest = (ctx: CommandContext, token: string, value: string): FindTest | string => {
   if (token === '-empty') {
     return (entry) =>
-      ctx.fs.isDir(entry.path) ? (ctx.fs.list(entry.path) ?? []).length === 0 : ctx.fs.read(entry.path) === ''
+      ctx.fs.isDir(entry.path)
+        ? (ctx.fs.list(entry.path) ?? []).length === 0
+        : !ctx.fs.isDevice(entry.path) && ctx.fs.read(entry.path) === ''
   }
   if (token === '-type') {
     if (!FIND_TYPES.has(value)) return `find: Unknown argument to -type: ${value}`

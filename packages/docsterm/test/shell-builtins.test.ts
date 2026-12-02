@@ -2021,6 +2021,15 @@ describe('review round 1', () => {
     expect([sb.fs.list('/dev'), sb.fs.list('/')]).toEqual([['null', 'stderr', 'stdin', 'stdout'], []])
   })
 
+  it('treats devices as character devices, not empty regular files [R-6]', async () => {
+    expect(await sb.sh('touch /dev/null/x')).toEqual(failed("touch: cannot touch '/dev/null/x': Not a directory\n"))
+    expect(await sb.sh('mkdir /dev/null/x')).toEqual(failed("mkdir: cannot create directory '/dev/null/x': Not a directory\n"))
+    expect(await sb.sh('ls -l /dev')).toEqual(
+      ok('crw-rw-rw- 0 null\ncrw-rw-rw- 0 stderr\ncrw-rw-rw- 0 stdin\ncrw-rw-rw- 0 stdout\n'),
+    )
+    expect(await sb.sh('find /dev -empty')).toEqual(ok(''))
+  })
+
   it('resolves .. out of a removed working directory to its parent [R-2]', async () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     const line =
