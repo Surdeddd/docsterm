@@ -29,6 +29,22 @@ describe('seeding', () => {
     const fs = new ShellFileSystem({ w: { 'a/b': 'y', a: { c: 'z' } } })
     expect([fs.list('/w/a'), fs.isFile('/w/a')]).toEqual([['b', 'c'], false])
   })
+
+  it('ignores a seeded file or directory at or under a device path [F-11]', () => {
+    for (const name of ['null', 'stderr', 'stdin', 'stdout']) {
+      for (const tree of [{ dev: { [name]: 'x' } }, { dev: { [name]: {} } }, { dev: { [name]: { a: 'b' } } }, { [`dev/${name}/a`]: 'b' }]) {
+        const fs = new ShellFileSystem(tree)
+        expect([tree, fs.isDevice(`/dev/${name}`), fs.isDir(`/dev/${name}`), fs.read(`/dev/${name}`), fs.list('/'), fs.entries()]).toEqual([
+          tree,
+          true,
+          false,
+          '',
+          [],
+          ['/'],
+        ])
+      }
+    }
+  })
 })
 
 describe('ShellFileSystem invariants', () => {

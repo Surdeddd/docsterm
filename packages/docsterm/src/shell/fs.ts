@@ -24,7 +24,6 @@ export class FsError extends Error {
   }
 }
 
-export const DEV_NULL = '/dev/null'
 const DEV = '/dev'
 const DEVICES: readonly string[] = ['null', 'stderr', 'stdin', 'stdout']
 
@@ -67,9 +66,10 @@ export class ShellFileSystem {
   private seed(base: string, tree: FileTree): void {
     for (const [name, value] of Object.entries(tree)) {
       const path = normalizePath(`${base}/${name}`)
+      if (this.isDevice(path.split('/').slice(0, 3).join('/'))) continue
       if (typeof value === 'string') {
         this.mkdir(dirnameOf(path), true)
-        if (this.isDir(path) || this.isDevice(path)) throw new FsError('EEXIST', path)
+        if (this.isDir(path)) throw new FsError('EEXIST', path)
         this.files.set(path, value)
       } else {
         this.mkdir(path, true)

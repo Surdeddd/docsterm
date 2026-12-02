@@ -1724,6 +1724,31 @@ describe('/dev [SB-37]', () => {
     const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
     expect(await shell.run('cd /dev; pwd; ls')).toEqual({ output: '/dev\nnull  stderr  stdin  stdout', exitCode: 0 })
   })
+
+  const DEVICES_ONLY = 'home  project\nnull  stderr  stdin  stdout\n4\n/dev\n[]'
+  it.each<[string, FileTree, string]>([
+    ['the four device names as files', { dev: { null: 'x', stderr: 'x', stdin: 'x', stdout: 'x' } }, DEVICES_ONLY],
+    [
+      'the four device names as directories',
+      { dev: { null: { x: 'y' }, stderr: {}, stdin: { deep: { z: 'w' } }, stdout: { x: 'y' } } },
+      DEVICES_ONLY,
+    ],
+    [
+      'device names mixed with other names',
+      { dev: { null: '', stdin: { x: 'y' }, 'my.conf': 'c', sub: { a: 'b' } } },
+      'dev  home  project\nmy.conf  null  stderr  stdin  stdout  sub\n4\n/dev\n/dev/my.conf\n/dev/sub\n/dev/sub/a\n[]',
+    ],
+    [
+      'keys that hold a slash',
+      { 'dev/null': 'x', 'dev/stdout/deep/z': 'w', 'dev/keep': 'k' },
+      'dev  home  project\nkeep  null  stderr  stdin  stdout\n4\n/dev\n/dev/keep\n[]',
+    ],
+  ])('ignores a seeded entry at a device path and keeps the device: %s [F-11]', async (_name, extra, output) => {
+    const shell = createShellBackend({ files: { ...demoTree(), ...extra }, cwd: '/project', colors: false })
+    expect(
+      await shell.run('ls /; ls /dev; find /dev -type c | wc -l; find /dev ! -type c; echo "[$(cat /dev/null)]"'),
+    ).toEqual({ output, exitCode: 0 })
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {
