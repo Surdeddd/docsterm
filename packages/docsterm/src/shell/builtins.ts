@@ -1445,10 +1445,29 @@ const foreignEscape = (pattern: string): string | null => {
   return null
 }
 
+const countGroups = (source: string): number => {
+  let count = 0
+  let inClass = false
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    if (char === '\\') index += 1
+    else if (inClass) inClass = char !== ']'
+    else if (char === '[') inClass = true
+    else if (char === '(' && source[index + 1] !== '?') count += 1
+  }
+  return count
+}
+
+const shiftReferences = (source: string, offset: number): string =>
+  source.replace(/\\([\s\S])/g, (escape, char: string) =>
+    char >= '1' && char <= '9' ? `(?:\\${Number(char) + offset})` : escape,
+  )
+
 const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolean, locale: Locale): Compiled => {
   const sources: string[] = []
   const warnings: string[] = []
   let foldCase = has('i') || has('y')
+  let groups = 0
   for (const part of patterns.flatMap((pattern) => pattern.split('\n'))) {
     if (has('F')) {
       sources.push(escapeRegExp(part))
@@ -1462,7 +1481,8 @@ const buildMatcher = (patterns: readonly string[], has: (flag: string) => boolea
     }
     const translated = translateRegex(part, has('E'))
     if ('error' in translated) return translated
-    sources.push(translated.source)
+    sources.push(shiftReferences(translated.source, groups))
+    groups += countGroups(translated.source)
     for (const warning of translated.warnings) warnings.push(warning)
   }
   const compile = (unicode: boolean): RegExp | null => {

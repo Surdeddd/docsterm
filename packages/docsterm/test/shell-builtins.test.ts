@@ -1519,6 +1519,13 @@ describe('grep against GNU grep 3.11', () => {
     expect(await sb.sh("grep -cP 'id\\=\\d' kv.txt")).toEqual(ok('1\n'))
     expect(await sb.sh("grep -P '\\Qa.b\\E' kv.txt")).toEqual(failed('grep: unsupported Perl escape: \\Q\n', 2))
   })
+
+  it('back-references stay local to their -e pattern [SB-8]', async () => {
+    const stdin = 'aa\nbb\nab\na1\n'
+    expect(await sb.sh("grep -e '\\(a\\)\\1' -e '\\(b\\)\\1'", { stdin })).toEqual(ok('aa\nbb\n'))
+    expect(await sb.sh("grep -E -e '(a)\\1' -e '(b)\\1'", { stdin })).toEqual(ok('aa\nbb\n'))
+    expect(await sb.sh("grep -e x -e '\\(a\\)\\1'", { stdin })).toEqual(ok('aa\n'))
+  })
 })
 
 describe('standard stream paths as operands [SB-6]', () => {
