@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -1131,9 +1131,13 @@ describe('websocket reference server: sessions', () => {
   describe('input the program does not read', () => {
     const counter =
       'perl -e \'$| = 1; my ($n, $r) = (0, ""); vec($r, fileno(STDIN), 1) = 1; while (select(my $w = $r, undef, undef, 2) > 0) { my $got = sysread(STDIN, my $b, 65536); last unless $got; $n += $got } print "n=$n\\r\\n"\''
+    const digestCounter =
+      'perl -MDigest::SHA=sha256_hex -e \'$| = 1; my ($n, $all, $r) = (0, "", ""); vec($r, fileno(STDIN), 1) = 1; while (select(my $w = $r, undef, undef, 2) > 0) { my $got = sysread(STDIN, my $b, 65536); last unless $got; $n += $got; $all .= $b } print "n=$n sha=" . sha256_hex($all) . "\\r\\n"\''
     const notice = 'docsterm-server: too much input at once; some of it was dropped'
     const fast = { STDIN_BYTES_PER_SECOND: '1048576', MAX_STDIN_LENGTH: '1000', MESSAGE_BURST: '1000', MESSAGES_PER_SECOND: '1000' }
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const randomText = (length: number): string => randomBytes(length).toString('base64').slice(0, length)
+    const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
     const flood = async (send: (data: string) => void, ms: number): Promise<number> => {
       let sent = 0
       for (const started = Date.now(); Date.now() - started < ms; sent += 1000) {
@@ -1238,6 +1242,54 @@ describe('websocket reference server: sessions', () => {
         expect((await run.done).output).toBe(`readyn=${sent}\r\n`)
       } finally {
         await reading.stop()
+      }
+    }, 60_000)
+
+    it('ends a program that reads slowly within a second of a cancel, because the server discards the input waiting', async () => {
+      const slow = await startServer({ READY_WAIT_MS: '1000' })
+      try {
+        const client = await connectReady(slow.url)
+        const run = client.start(1, 'printf ready; while read -r l; do sleep 0.2; done', {}, 30_000)
+        await run.waitFor('ready')
+        const lines = Array.from({ length: 400 }, (_, index) => `${String(index).padStart(3, '0')} ${'x'.repeat(95)}\r`)
+        for (let at = 0; at < lines.length; at += 40) run.stdin(lines.slice(at, at + 40).join(''))
+        await sleep(500)
+        const cancelled = Date.now()
+        run.cancel()
+        const result = await run.done
+        const took = Date.now() - cancelled
+        expect({
+          code: result.code,
+          withinASecond: took < 1000,
+          killedForeground: slow.logs().includes(' kill-foreground '),
+        }).toEqual({ code: 130, withinASecond: true, killedForeground: false })
+        expect(await client.run(2, 'echo after')).toMatchObject({ output: 'after\r\n', code: 0 })
+      } finally {
+        await slow.stop()
+      }
+    }, 30_000)
+
+    it('delivers every character around a Ctrl+C the reader types, in order, to a program that reads it as data', async () => {
+      const typing = await startServer({ READY_WAIT_MS: '1000' })
+      try {
+        const client = await connectReady(typing.url)
+        const run = client.start(1, `stty raw -echo; printf ready; sleep 1; ${digestCounter}`, {}, 60_000)
+        await run.waitFor('ready')
+        const before = randomText(50_000)
+        const after = randomText(50_000)
+        for (let at = 0; at < before.length; at += 4096) run.stdin(before.slice(at, at + 4096))
+        await sleep(500)
+        run.stdin('\u0003')
+        for (let at = 0; at < after.length; at += 4096) run.stdin(after.slice(at, at + 4096))
+        const typed = `${before}\u0003${after}`
+        const result = await run.done
+        expect({ output: result.output, code: result.code }).toEqual({
+          output: `readyn=${typed.length} sha=${sha256(typed)}\r\n`,
+          code: 0,
+        })
+        expect(typing.logs()).not.toContain(' unread-input-dropped ')
+      } finally {
+        await typing.stop()
       }
     }, 60_000)
   })
