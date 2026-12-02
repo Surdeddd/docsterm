@@ -399,7 +399,8 @@ describe('DocsTerminal solid component', () => {
     setReader(undefined)
     flush()
     expect(instances).toHaveLength(1)
-    expect((widget?.calls[2]?.[1] as LiveOptions).ai).toBe(ai)
+    const providerPatch = widget?.calls[2]?.[1] as LiveOptions | undefined
+    expect(providerPatch?.ai).toBe(ai)
     expect(widget?.calls).toStrictEqual([
       ['setOptions', { theme: 'dark' }],
       ['setOptions', { locale: 'ru' }],

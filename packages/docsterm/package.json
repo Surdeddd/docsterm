@@ -132,10 +132,10 @@
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.50.1",
-    "@solidjs/web": "*",
+    "@solidjs/web": "^2.0.0",
     "preact": "*",
     "react": ">=18",
-    "solid-js": "*",
+    "solid-js": "^2.0.0",
     "svelte": "*",
     "vue": "*"
   },
