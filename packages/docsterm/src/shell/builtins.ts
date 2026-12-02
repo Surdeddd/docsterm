@@ -575,14 +575,7 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const operands = options.operands.length > 0 ? options.operands : ['.']
   const files: Listed[] = []
   const dirs: Listed[] = []
-  const removed = !ctx.fs.exists(ctx.cwd)
   for (const operand of operands) {
-    if (removed && operand.startsWith('.') && operand.split('/').every((part) => part === '' || part === '.')) {
-      const entry = { name: operand, path: ctx.cwd, isDir: true }
-      if (has('d')) files.push(entry)
-      else dirs.push(entry)
-      continue
-    }
     const located = locate(ctx, operand)
     if ('error' in located) {
       io.err(`ls: cannot access '${operand}': ${located.error}\n`)
