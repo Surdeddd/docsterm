@@ -11,6 +11,7 @@ export interface AngularStrings {
   mounts: string
   notifications: string
   lastNotification: string
+  report: string
   noTerminal: string
   back: string
   terminalLabel: string
@@ -27,6 +28,7 @@ const en: AngularStrings = {
   mounts: 'terminals mounted: {count}',
   notifications: 'notifications received: {count}',
   lastNotification: 'last notification: {kind} - {detail}',
+  report: 'run() report: exit {exitCode}, output: {output}',
   noTerminal: 'The terminal is unmounted.',
   back: 'back to the demo',
   terminalLabel: 'shell - docsterm/angular',
@@ -43,6 +45,7 @@ const ru: AngularStrings = {
   mounts: 'смонтировано терминалов: {count}',
   notifications: 'получено уведомлений: {count}',
   lastNotification: 'последнее уведомление: {kind} - {detail}',
+  report: 'отчёт run(): код {exitCode}, вывод: {output}',
   noTerminal: 'Терминал размонтирован.',
   back: 'назад к демо',
   terminalLabel: 'shell - docsterm/angular',

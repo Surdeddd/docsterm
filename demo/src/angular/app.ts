@@ -1,5 +1,5 @@
 import { Component, computed, signal, viewChild } from '@angular/core'
-import type { Backend, DocsTerminalEvent } from 'docsterm'
+import type { Backend, DocsTerminalEvent, RunReport } from 'docsterm'
 import { DocsTerminalComponent } from 'docsterm/angular'
 import { describeEvent } from '../event-log'
 import { fill, getPageStrings } from '../i18n'
@@ -49,6 +49,11 @@ interface Notification {
         <span id="angular-notifications" [attr.data-count]="notifications()">{{
           fill(text.notifications, { count: notifications() })
         }}</span>
+        @if (report(); as result) {
+          <span id="angular-report" [attr.data-exit-code]="result.exitCode">{{
+            fill(text.report, { exitCode: result.exitCode, output: oneLine(result.output) })
+          }}</span>
+        }
         @if (last(); as notification) {
           <span id="angular-last-notification" [attr.data-kind]="notification.kind">{{
             fill(text.lastNotification, { kind: notification.kind, detail: notification.detail })
@@ -89,6 +94,7 @@ export class App {
   protected readonly fontSize = TERMINAL_FONT_SIZE
   protected readonly home = `./${location.search}`
   protected readonly fill = fill
+  protected readonly oneLine = (output: string) => output.trim().split('\n').join(' / ')
 
   protected readonly theme = signal<PageTheme>(pageTheme())
   protected readonly terminalTheme = computed(() => ({ ...terminalThemes[this.theme()] }))
@@ -97,6 +103,7 @@ export class App {
   protected readonly mounts = signal(1)
   protected readonly notifications = signal(0)
   protected readonly last = signal<Notification | null>(null)
+  protected readonly report = signal<RunReport | null>(null)
 
   private readonly terminal = viewChild(DocsTerminalComponent)
 
@@ -114,7 +121,7 @@ export class App {
   protected runStatus(): void {
     const terminal = this.terminal()
     terminal?.focus()
-    terminal?.run('orbit status').catch(() => undefined)
+    terminal?.run('orbit status').then((report) => this.report.set(report), () => undefined)
   }
 
   protected toggleMounted(): void {

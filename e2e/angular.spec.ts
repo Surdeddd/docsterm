@@ -48,6 +48,10 @@ for (const [variant, url] of VARIANTS) {
         'region: eu-central',
         'version: 14',
       ])
+      await expect(page.locator('#angular-report')).toHaveText(
+        'run() report: exit 0, output: status: RUNNING / region: eu-central / version: 14',
+      )
+      await expect(page.locator('#angular-report')).toHaveAttribute('data-exit-code', '0')
       await expect.poll(() => count(page, '#angular-notifications')).toBe(3)
       await expect(page.locator('#angular-last-notification')).toHaveText(
         /^last notification: terminalEvent - orbit status · api · exit 0 · \d+ ms$/,
@@ -91,5 +95,9 @@ test.describe('angular page', () => {
     const screen = await waitForPrompt(page, SLOT, SHELL)
     expect(screen.rows.join(' ')).toContain('docsterm готов')
     await expect(page.locator('#angular-last-notification')).toContainText('последнее уведомление: ')
+    await page.locator('#angular-run').click()
+    await expect(page.locator('#angular-report')).toHaveText(
+      'отчёт run(): код 0, вывод: status: RUNNING / region: eu-central / version: 14',
+    )
   })
 })
