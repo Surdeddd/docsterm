@@ -12,6 +12,11 @@ English version: [reference.md](./reference.md) · Назад к [README](../REA
 - [Управляющий API](#управляющий-api)
 - [Кнопки запуска](#кнопки-запуска)
 - [React](#react)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [Элемент `<docs-terminal>`](#элемент-docs-terminal)
 - [Опции виджета](#опции-виджета)
 - [Свой бэкенд](#свой-бэкенд)
@@ -621,6 +626,99 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 - У ref-хэндла есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — `div`-контейнер). Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его, как у `DocsTerminal` и элемента; после размонтирования `run()` отклоняется с `AbortError`.
 - Последовательность StrictMode «смонтировать, размонтировать, смонтировать» оставляет ровно один рабочий терминал.
 - Модуль начинается с `'use client'`. В Next.js App Router создавайте бэкенд в клиентском компоненте; см. [рецепт](./embedding.ru.md#nextjs-app-router).
+
+## Vue
+
+`docsterm/vue` экспортирует компонент для Vue 3: опции как пропсы, события `ready`, `error` и `event` и хэндл через template ref.
+
+## Svelte
+
+`docsterm/svelte` экспортирует action `docsTerminal` и компонент `DocsTerminal.svelte` поверх него.
+
+## Solid
+
+`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+
+## Preact
+
+`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+
+## Angular
+
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`) и тип `DocsTerminalHandle`. Поддерживаемые версии: Angular 18.0 и новее (18, 19, 20, 21 и 22). Модуль собирает компилятор Angular 21 в частичном режиме (partial), а линкует его ваша сборка. 2026-12-03 упакованный пакет запускали вне этого репозитория из приложения с ahead-of-time-сборкой и строгими шаблонами на Angular 18.0.0, 18.2.14, 19.0.0, 19.2.25, 20.0.0, 20.3.36, 21.0.0 и 22.3.2, каждый раз с zone.js и без него (в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`): монтирование, смена входа, хэндл, уничтожение и серверный рендеринг. Тесты этого репозитория, демо и приложение с ahead-of-time-сборкой работают на Angular 22. Peer-зависимость `@angular/core` необязательна, с диапазоном `*`, так что npm ставит docsterm рядом с любым Angular; ниже 18.0 ничего не обещано (Angular 17.3.12 с zone.js в сокращённом прогоне собрался, слинковался и смонтировал терминал, более старые версии не пробовали). Установка — как в [рецепте](./embedding.ru.md#angular).
+
+```ts
+import { Component, viewChild } from '@angular/core'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminalComponent } from 'docsterm/angular'
+import { createShellBackend } from 'docsterm/shell'
+
+@Component({
+  selector: 'app-tutorial',
+  imports: [DocsTerminalComponent],
+  template: `
+    <button type="button" (click)="terminal().run('ls -la')">list files</button>
+    <docsterm-terminal
+      [backend]="backend"
+      [theme]="dark ? 'dark' : 'light'"
+      aria-label="Project shell"
+      style="height: 320px"
+      (terminalEvent)="track($event)"
+    />
+  `,
+})
+export class TutorialComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+  readonly terminal = viewChild.required(DocsTerminalComponent)
+  dark = false
+
+  track(event: DocsTerminalEvent) {
+    if (event.type === 'error') console.warn(event.message)
+  }
+}
+```
+
+Входы (inputs), по одному на каждую [опцию виджета](#опции-виджета), кроме `onEvent`:
+
+| Вход | Тип | Применяется |
+| --- | --- | --- |
+| `backend` | `Backend` | Новый объект перемонтирует терминал и стирает сеанс; `undefined` освобождает его и ждёт следующий. |
+| `ai` | `AIProvider` | На лету. |
+| `locale` | `'en' \| 'ru'` | На лету. |
+| `theme` | `'light' \| 'dark' \| 'auto' \| TerminalTheme` | На лету; объекты сравниваются по значению, в том числе изменённые на месте. |
+| `fontFamily` | `string` | На лету. |
+| `fontSize` | `number` | На лету. |
+| `pageContext` | `Partial<PageContext>` | На лету; сравнивается по значению, в том числе изменённый на месте. |
+| `welcome` | `string` | Только при монтировании. |
+| `ariaLabel` | `string` | На лету. |
+| `screenReaderMode` | `boolean` | На лету. |
+| `aria-label` | `string` | На лету. Атрибут или привязка `[aria-label]`; вход `ariaLabel` приоритетнее, а хост-элемент атрибут не сохраняет. |
+
+Выходы (outputs):
+
+| Выход | Данные | Когда вызывается |
+| --- | --- | --- |
+| `terminalReady` | `DocsTerminal` | Один раз, когда показано первое приглашение. |
+| `terminalError` | `unknown` | Когда монтирование не удалось; без подписчика ошибка уходит в `console.error`. |
+| `terminalEvent` | `DocsTerminalEvent` | На каждое [событие](#управляющий-api); заменяет опцию `onEvent`. |
+
+Хэндл — публичные методы компонента:
+
+| Метод или свойство | Что делает |
+| --- | --- |
+| `run(text)` | Выполняет `text`, как будто его вставили и нажали Enter; возвращает `RunReport`. |
+| `insert(text)` | Впечатывает `text` в позицию курсора без Enter; переводы строк становятся пробелами. |
+| `focus()` | Ставит фокус в терминал. |
+| `clear()` | Очищает экран и прокрутку, сохраняя набранную строку. |
+| `element` | Элемент терминала после монтирования, а до него — хост `<docsterm-terminal>` (только чтение). |
+
+- Вызовы до появления терминала, например пока `backend` равен `undefined`, ждут его и применяются по порядку; после уничтожения компонента `run()` отклоняется с `AbortError`, остальные ничего не делают. Исключение из `dispose()` бэкенда пишется в `console.error` и страницу не ломает.
+- Терминал монтируется внутрь элемента `<docsterm-terminal>`, поэтому атрибуты хоста (`id`, `class`, `style`, `title`, `role`, `aria-*`, `data-*`) остаются там, где вы их написали. Элемент имеет `display: block`, пока ваш CSS не скажет иначе. Атрибут `aria-label` или привязка `[aria-label]` задаёт `ariaLabel`, если этот вход не задан, и хост-элемент атрибут не сохраняет (как в React-компоненте); `[attr.aria-label]` не читается.
+- Объект `theme` или `pageContext`, изменённый на месте, уходит в терминал, когда родительский вид проверяется в следующий раз: после события, изменения сигнала или `markForCheck()`, как и для любого изменения на месте.
+- Терминал создаётся, вызывается и освобождается вне зоны Angular; выходы вызываются внутри неё. Компонент работает с `provideZonelessChangeDetection()` и с zone.js.
+- На сервере компонент рисует пустой хост-элемент и не трогает DOM; терминал монтируется в браузере после первого рендера.
+- `import 'docsterm/angular'` в чистом Node, без линкера Angular, падает, пока не загружен `@angular/compiler`: сначала `import '@angular/compiler'`. Сборке через Angular CLI или другой сборщик с линкером ничего не нужно.
+- Названия входов совпадают с опциями; у выходов есть префикс `terminal`, потому что `error` — ещё и имя DOM-события.
 
 ## Элемент `<docs-terminal>`
 

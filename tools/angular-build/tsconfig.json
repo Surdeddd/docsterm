@@ -1,0 +1,26 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "../../packages/docsterm/src",
+    "outDir": "node_modules/.out",
+    "types": [],
+    "sourceMap": false,
+    "paths": {
+      "@angular/core": [
+        "./node_modules/@angular/core/types/core.d.ts"
+      ],
+      "rxjs": [
+        "./node_modules/rxjs/dist/types/index.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "../../packages/docsterm/src/angular/index.ts"
+  ],
+  "angularCompilerOptions": {
+    "compilationMode": "partial",
+    "strictTemplates": true,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true
+  }
+}

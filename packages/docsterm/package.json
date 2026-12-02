@@ -89,6 +89,27 @@
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
     },
+    "./vue": {
+      "types": "./dist/vue/index.d.ts",
+      "default": "./dist/vue/index.js"
+    },
+    "./svelte": {
+      "types": "./dist/svelte/index.d.ts",
+      "svelte": "./dist/svelte/index.js",
+      "default": "./dist/svelte/index.js"
+    },
+    "./solid": {
+      "types": "./dist/solid/index.d.ts",
+      "default": "./dist/solid/index.js"
+    },
+    "./preact": {
+      "types": "./dist/preact/index.d.ts",
+      "default": "./dist/preact/index.js"
+    },
+    "./angular": {
+      "types": "./dist/angular/index.d.ts",
+      "default": "./dist/angular/index.js"
+    },
     "./element": {
       "types": "./dist/element/index.d.ts",
       "default": "./dist/element/index.js"
@@ -102,7 +123,7 @@
   ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "node -e \"require('node:fs').rmSync('.dist-next',{recursive:true,force:true})\" && tsc -p tsconfig.build.json --outDir .dist-next && node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.renameSync('.dist-next','dist')\"",
+    "build": "node -e \"require('node:fs').rmSync('.dist-next',{recursive:true,force:true})\" && tsc -p tsconfig.build.json --outDir .dist-next && node ../../tools/angular-build/build.mjs .dist-next/angular && node ../../scripts/copy-assets.mjs src .dist-next .svelte && node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.renameSync('.dist-next','dist')\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "prepack": "pnpm run build && node ../../scripts/sync-readme.mjs"
@@ -114,25 +135,64 @@
     "acorn": "^8.18.0"
   },
   "peerDependencies": {
+    "@angular/core": "*",
     "@anthropic-ai/sdk": ">=0.50.1",
-    "react": ">=18"
+    "@solidjs/web": "*",
+    "preact": "*",
+    "react": ">=18",
+    "solid-js": "*",
+    "svelte": "*",
+    "vue": "*"
   },
   "peerDependenciesMeta": {
+    "@angular/core": {
+      "optional": true
+    },
     "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "@solidjs/web": {
+      "optional": true
+    },
+    "preact": {
       "optional": true
     },
     "react": {
       "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
     }
   },
   "devDependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@angular/platform-server": "^22.3.0",
     "@anthropic-ai/sdk": "^0.131.0",
+    "@solidjs/web": "^2.0.4",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@xterm/headless": "^6.0.0",
+    "preact": "^11.2.0",
+    "preact-render-to-string": "^6.8.3",
     "pyodide": "314.0.7",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "rxjs": "^7.8.2",
+    "solid-js": "^2.0.4",
+    "svelte": "^5.59.2",
+    "svelte4": "npm:svelte@^4.2.20",
+    "vue": "^3.5.46",
+    "zone.js": "~0.16.0"
   }
 }

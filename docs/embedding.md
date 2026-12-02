@@ -11,6 +11,11 @@ Recipes for putting a terminal into a documentation site. The API itself is desc
 - [React](#react)
 - [Next.js App Router](#nextjs-app-router)
 - [Docusaurus](#docusaurus)
+- [Vue](#vue)
+- [Svelte](#svelte)
+- [Solid](#solid)
+- [Preact](#preact)
+- [Angular](#angular)
 - [The `<docs-terminal>` element](#the-docs-terminal-element)
 - [Vue and VitePress](#vue-and-vitepress)
 - [Astro and Starlight](#astro-and-starlight)
@@ -170,6 +175,96 @@ Project initialized.`}</code></pre>
 - The effect attaches Run buttons after the terminal is ready and returns the cleanup, so leaving the page removes them and the next page attaches its own.
 - Ordinary fenced code blocks get buttons too with `selector: 'pre.prism-code code'`: their `.token-line` rows are read line by line, and `$` prompts pick out the commands. That selector matches every code block, and a block without prompts runs whole, so keep `data-docsterm-run` on pages that mix languages.
 - The widget reads the page title, description and headings for the AI. Pass `pageContext` when they do not describe the content.
+
+## Vue
+
+`docsterm/vue` exports a Vue 3 component with the options as props, the `ready`, `error` and `event` events, and a handle through a template ref.
+
+## Svelte
+
+`docsterm/svelte` exports the `docsTerminal` action and a `DocsTerminal.svelte` component around it.
+
+## Solid
+
+`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+
+## Preact
+
+`docsterm/preact` exports a Preact component with the same props and handle as the React component.
+
+## Angular
+
+`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`): the options are inputs, the three notifications are outputs, and the handle is public methods. Supported: Angular 18.0 and newer (18 to 22), with and without zone.js, and with Angular's server-side rendering; the [reference](./reference.md#angular) says what was run and when. The peer dependency `@angular/core` is optional with the range `*`, so an application on an older Angular can still install docsterm, for example for its `<docs-terminal>` element.
+
+```sh
+npm install docsterm
+```
+
+Load the xterm stylesheet once for the whole application, in the `styles` array of `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) or at the top of `src/styles.css`:
+
+```css
+@import '@xterm/xterm/css/xterm.css';
+```
+
+```ts
+import { Component, viewChild } from '@angular/core'
+import { DocsTerminalComponent } from 'docsterm/angular'
+import { createShellBackend } from 'docsterm/shell'
+
+@Component({
+  selector: 'app-shell',
+  imports: [DocsTerminalComponent],
+  template: `
+    <button type="button" (click)="listFiles()">list files</button>
+    <docsterm-terminal
+      [backend]="backend"
+      theme="auto"
+      aria-label="Project shell"
+      style="height: 320px"
+      (terminalReady)="status = 'ready'"
+      (terminalError)="failure = $event"
+    />
+  `,
+})
+export class ShellComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+  readonly terminal = viewChild.required(DocsTerminalComponent)
+  status = 'starting'
+  failure: unknown = null
+
+  listFiles() {
+    void this.terminal().run('ls -la')
+  }
+}
+```
+
+- **Keep the backend stable.** A class field creates it once per component instance. The component remounts the terminal whenever `[backend]` is a different object, so `[backend]="createShellBackend()"` in a template would restart the session on every change-detection pass.
+- **Handle.** `run`, `insert`, `focus`, `clear` and the read-only `element` are public methods of the component. Reach them with `viewChild(DocsTerminalComponent)` or a template reference variable: `<docsterm-terminal #shell />` and `<button (click)="shell.run('ls')">`. Calls made before the terminal exists, for example while `[backend]` is still `undefined`, wait for it; after the component is destroyed `run()` rejects with an `AbortError`.
+- **Notifications.** `(terminalReady)` receives the `DocsTerminal` once the first prompt is shown, `(terminalError)` receives mount failures (without a listener they go to `console.error`), `(terminalEvent)` receives every [event](./reference.md#control-api). The names carry the prefix on purpose: `error` is also a DOM event name, and `(event)="log($event)"` reads badly. There is no `onEvent` input; `(terminalEvent)` replaces it.
+- **Live inputs.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal. `theme` and `pageContext` objects are compared by value, so an inline object is fine, and one changed in place is sent when the parent view is next checked (after an event, a signal change or `markForCheck()`, as for any change made in place); `welcome` is read only at mount.
+- **Host element.** The terminal mounts inside `<docsterm-terminal>` itself, so `id`, `class`, `style`, `title`, `role`, `aria-*` and `data-*` go where you write them. The element is `display: block` unless your CSS says otherwise; give it a height. An `aria-label` attribute or `[aria-label]` binding labels the terminal itself, not the host element, unless `ariaLabel` is set (as in the React component); `[attr.aria-label]` is not read, it only sets the attribute of the host element.
+- **Zone and zoneless.** The terminal is created and called outside the Angular zone, so keystrokes, resizes and command output start no change detection; the three outputs are emitted inside it, so a template listener refreshes the view with `provideZoneChangeDetection()` (with zone.js) and with `provideZonelessChangeDetection()` alike. Angular 21 and later run without zone.js by default; Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`.
+- **Server-side rendering.** With Angular's SSR (`ng add @angular/ssr`) the server renders the empty `<docsterm-terminal>` element with its attributes and nothing else: the component touches no DOM there and mounts the terminal after the first render in the browser. No `isPlatformBrowser` check is needed in your code.
+- **Linking.** The entry is compiled in Angular's partial mode, and your build (the Angular CLI, or any bundler with Angular's linker) links it like any other library. A script that imports `docsterm/angular` in plain Node, without a build, must load `@angular/compiler` first (`import '@angular/compiler'`); an application never needs to.
+
+If you prefer the custom element, `<docs-terminal>` works in Angular with `CUSTOM_ELEMENTS_SCHEMA`. Define it once in the browser, bind the backend as a property, and read its events with `(docsterm-ready)` and `(docsterm-error)`:
+
+```ts
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core'
+import { defineDocsTerminal } from 'docsterm/element'
+import { createShellBackend } from 'docsterm/shell'
+
+defineDocsTerminal()
+
+@Component({
+  selector: 'app-shell',
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  template: '<docs-terminal [backend]="backend" theme="auto" style="height: 320px"></docs-terminal>',
+})
+export class ShellComponent {
+  readonly backend = createShellBackend({ cwd: '/project' })
+}
+```
 
 ## The `<docs-terminal>` element
 

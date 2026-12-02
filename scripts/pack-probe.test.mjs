@@ -7,7 +7,24 @@ import { basename, delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { entryPoints, footprint, prepackProblems, typeCheckSource } from './pack-probe.mjs'
+import {
+  checkedBy,
+  declarationOf,
+  droppedNote,
+  entryPoints,
+  footprint,
+  importNote,
+  importProgram,
+  ignoredUsageFiles,
+  importVerdict,
+  isStub,
+  orphanFiles,
+  PEERS,
+  prepackProblems,
+  typeCheckSource,
+  usageFiles,
+  usageSummary,
+} from './pack-probe.mjs'
 
 const PROBE = fileURLToPath(new URL('./pack-probe.mjs', import.meta.url))
 const SYNC = fileURLToPath(new URL('./sync-readme.mjs', import.meta.url))
@@ -66,6 +83,50 @@ test('pack-probe: every subpath gets its own valid identifier in check.ts', () =
   )
 })
 
+test('pack-probe: the angular entry is imported after @angular/compiler and every other entry on its own', () => {
+  const program = (specifier, preload) =>
+    [
+      "import { readFileSync } from 'node:fs'",
+      `const specifier = ${JSON.stringify(specifier)}`,
+      ...preload,
+      'const entry = await import(specifier)',
+      "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8')",
+      'process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, module: text }))',
+    ].join('\n')
+  assert.equal(importProgram('docsterm/angular'), program('docsterm/angular', ['await import("@angular/compiler")']))
+  for (const specifier of ['docsterm', 'docsterm/react', 'docsterm/vue', 'docsterm/element']) {
+    assert.equal(importProgram(specifier), program(specifier, []))
+  }
+})
+
+test('pack-probe: a passing angular import says that the compiler was loaded first, others add nothing', () => {
+  assert.equal(importNote('docsterm/angular', { ok: true, detail: '' }), 'after importing @angular/compiler')
+  assert.equal(importNote('docsterm/angular', { ok: false, detail: 'boom' }), 'boom')
+  assert.equal(importNote('docsterm/vue', { ok: true, detail: '' }), '')
+  assert.equal(importNote('docsterm/vue', { ok: true, detail: 'stub: exports nothing yet' }), 'stub: exports nothing yet')
+})
+
+test('pack-probe: node10 skips an entry whose peer fails to resolve there, with the error in the note', () => {
+  const entries = [{ name: 'root' }, { name: 'react' }, { name: 'angular' }]
+  const usages = ['angular.ts', 'react.ts', 'shims.d.ts']
+  const unresolved = { angular: "x.d.ts(12,86): error TS2307: Cannot find module '@angular/core/primitives/di'" }
+  const checked = checkedBy('node10', entries, usages, unresolved)
+  assert.deepEqual(checked, {
+    entries: [{ name: 'root' }, { name: 'react' }],
+    usages: ['react.ts', 'shims.d.ts'],
+    dropped: [{ name: 'angular', peer: '@angular/core', error: unresolved.angular }],
+  })
+  assert.equal(
+    droppedNote(checked.dropped),
+    ", not checked: angular (the typings of @angular/core do not resolve under node10: x.d.ts(12,86): error TS2307: Cannot find module '@angular/core/primitives/di')",
+  )
+  assert.equal(droppedNote([]), '')
+  for (const mode of ['nodenext', 'bundler']) {
+    assert.deepEqual(checkedBy(mode, entries, usages, unresolved), { entries, usages, dropped: [] })
+  }
+  assert.deepEqual(checkedBy('node10', entries, usages, {}), { entries, usages, dropped: [] })
+})
+
 test('pack-probe: the prepack script and every script it runs point at existing files', () => {
   const manifest = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
   assert.deepEqual(prepackProblems(manifest, PACKAGE_DIR), [])
@@ -86,6 +147,17 @@ test('pack-probe: the prepack script and every script it runs point at existing 
     ],
   )
   assert.deepEqual(prepackProblems({ scripts: {} }, PACKAGE_DIR), ['no prepack script'])
+})
+
+test('pack-probe: consumer B installs every peer dependency of the manifest, @solidjs/web included', () => {
+  const manifest = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
+  assert.deepEqual(
+    Object.keys(manifest.peerDependencies).filter((name) => !PEERS.includes(name)),
+    [],
+  )
+  assert.equal(manifest.peerDependencies['@solidjs/web'], '*')
+  assert.deepEqual(manifest.peerDependenciesMeta['@solidjs/web'], { optional: true })
+  assert.ok(PEERS.includes('@solidjs/web'))
 })
 
 test('pack-probe: a docsterm-only install may hold @xterm/* and acorn and nothing else', () => {
@@ -117,6 +189,104 @@ test('pack-probe: a docsterm-only install may hold @xterm/* and acorn and nothin
       unexpected: ['@xterm-tools/x', 'acorn-walk', 'react', 'scheduler'],
     },
   )
+})
+
+test('pack-probe: an entry without exports passes only while it is the untouched export {} stub', () => {
+  assert.deepEqual(
+    [
+      importVerdict({ exports: 3, stub: false }),
+      importVerdict({ exports: 0, stub: true }),
+      importVerdict({ exports: 0, stub: false }),
+    ],
+    [
+      { ok: true, detail: '' },
+      { ok: true, detail: 'stub: exports nothing yet' },
+      { ok: false, detail: 'no exports' },
+    ],
+  )
+})
+
+test('pack-probe: an entry is a stub only while both its module and its declaration file are exactly export {}', () => {
+  const stub = 'export {};\n'
+  const filled = 'export type Props = { a: 1 };\n'
+  assert.deepEqual(
+    [
+      isStub(stub, stub),
+      isStub(`${stub}\n`, ` ${stub}`),
+      isStub(stub, filled),
+      isStub(filled, stub),
+      isStub(stub, ''),
+      isStub('import "solid-js";\nexport {};\n', stub),
+    ],
+    [true, true, false, false, false, false],
+  )
+  assert.deepEqual(importVerdict({ exports: 0, stub: isStub(stub, filled) }), { ok: false, detail: 'no exports' })
+  assert.deepEqual(importVerdict({ exports: 0, stub: isStub(stub, stub) }), { ok: true, detail: 'stub: exports nothing yet' })
+})
+
+test('pack-probe: the declaration file of an entry is the types file that the installed manifest names', () => {
+  const dir = mkdtempSync(join(temp, 'consumer-'))
+  const installed = join(dir, 'node_modules/docsterm')
+  mkdirSync(join(installed, 'dist/svelte'), { recursive: true })
+  writeFileSync(
+    join(installed, 'package.json'),
+    JSON.stringify({
+      exports: {
+        '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+        './svelte': { types: './dist/svelte/index.d.ts', default: './dist/svelte/index.js' },
+        './plain': './dist/plain.js',
+      },
+    }),
+  )
+  writeFileSync(join(installed, 'dist/index.d.ts'), 'export declare const root: 1;\n')
+  writeFileSync(join(installed, 'dist/svelte/index.d.ts'), 'export {};\n')
+  assert.deepEqual(
+    [declarationOf(dir, 'root'), declarationOf(dir, 'svelte'), declarationOf(dir, 'plain'), declarationOf(dir, 'missing')],
+    ['export declare const root: 1;\n', 'export {};\n', '', ''],
+  )
+})
+
+test('pack-probe: a usage file with an extension the probe does not check is named in the output', () => {
+  const dir = mkdtempSync(join(temp, 'ignored-'))
+  for (const name of ['vue.ts', 'shims.d.ts', 'preact.tsx', 'solid.mts', 'plain.js', 'notes.md']) writeFileSync(join(dir, name), '')
+  mkdirSync(join(dir, 'nested.tsx'))
+  assert.deepEqual(ignoredUsageFiles(dir), ['plain.js', 'preact.tsx', 'solid.mts'])
+  assert.deepEqual(ignoredUsageFiles(join(dir, 'missing')), [])
+  assert.equal(
+    usageSummary('Version 5.9.3', ['shims.d.ts', 'vue.ts'], ['preact.tsx']),
+    'Version 5.9.3, usage: shims.d.ts, vue.ts, ignored (not .ts): preact.tsx',
+  )
+  assert.equal(usageSummary('Version 5.9.3', ['vue.ts'], []), 'Version 5.9.3, usage: vue.ts')
+  assert.equal(usageSummary('Version 5.9.3', [], []), 'Version 5.9.3')
+  assert.equal(usageSummary('Version 5.9.3', [], ['preact.tsx']), 'Version 5.9.3, ignored (not .ts): preact.tsx')
+})
+
+test('pack-probe: a dist file is an orphan unless src holds its module source or the same file', () => {
+  const sources = new Set(['index.ts', 'react/index.tsx', 'svelte/index.ts', 'svelte/DocsTerminal.svelte'])
+  assert.deepEqual(
+    orphanFiles(
+      [
+        'package.json',
+        'dist/index.js',
+        'dist/index.d.ts',
+        'dist/react/index.js',
+        'dist/svelte/index.js',
+        'dist/svelte/DocsTerminal.svelte',
+        'dist/svelte/Stale.svelte',
+        'dist/old/index.js',
+      ],
+      (path) => sources.has(path),
+    ),
+    ['dist/svelte/Stale.svelte', 'dist/old/index.js'],
+  )
+})
+
+test('pack-probe: the usage files are the .ts files of the usage folder in name order', () => {
+  const dir = mkdtempSync(join(temp, 'usage-'))
+  for (const name of ['vue.ts', 'svelte.ts', 'shims.d.ts', 'notes.md', 'preact.tsx']) writeFileSync(join(dir, name), '')
+  mkdirSync(join(dir, 'nested.ts'))
+  assert.deepEqual(usageFiles(dir), ['shims.d.ts', 'svelte.ts', 'vue.ts'])
+  assert.deepEqual(usageFiles(join(dir, 'missing')), [])
 })
 
 const isAlive = (pid) => {

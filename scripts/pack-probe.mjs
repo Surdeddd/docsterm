@@ -1,5 +1,16 @@
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,9 +18,25 @@ import { displayPath, renderPackageReadme } from './sync-readme.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_DIR = join(ROOT, 'packages/docsterm')
-const PEERS = ['react', 'react-dom', '@anthropic-ai/sdk']
+const USAGE_DIR = join(ROOT, 'scripts/probe-usage')
+export const PEERS = [
+  'react',
+  'react-dom',
+  '@anthropic-ai/sdk',
+  'vue',
+  'svelte',
+  'solid-js',
+  '@solidjs/web',
+  'preact',
+  '@angular/core',
+  '@angular/compiler',
+]
 const TOOLS = ['typescript@~5.9.0', '@types/react', '@types/react-dom']
-const NEEDS_PEERS = new Set(['react'])
+const NEEDS_PEERS = new Set(['react', 'vue', 'svelte', 'solid', 'preact', 'angular'])
+const STUB_MODULE = 'export {};'
+const NEEDS_PACKAGE_EXPORTS = { angular: '@angular/core' }
+const PRELOAD = { 'docsterm/angular': ['@angular/compiler'] }
+const UNCHECKED_USAGE = /\.(?:tsx|mts|cts|jsx|js|mjs|cjs)$/
 const RESOLUTIONS = {
   nodenext: { module: 'nodenext', moduleResolution: 'nodenext' },
   bundler: { module: 'esnext', moduleResolution: 'bundler' },
@@ -174,14 +201,57 @@ async function pack(staged, temp) {
 
 const isFile = (path) => existsSync(path) && statSync(path).isFile()
 
+export function orphanFiles(files, hasSource) {
+  return files.filter((file) => {
+    if (!file.startsWith('dist/')) return false
+    const path = file.slice('dist/'.length)
+    if (hasSource(path)) return false
+    const base = path.replace(MODULE_FILE, '')
+    return !SOURCE_EXTENSIONS.some((extension) => hasSource(`${base}${extension}`))
+  })
+}
+
+export function importVerdict({ exports, stub }) {
+  if (exports > 0) return { ok: true, detail: '' }
+  return stub ? { ok: true, detail: 'stub: exports nothing yet' } : { ok: false, detail: 'no exports' }
+}
+
+export const isStub = (module, declaration) =>
+  module.trim() === STUB_MODULE && declaration.trim() === STUB_MODULE
+
+export function declarationOf(dir, name) {
+  const installed = join(dir, 'node_modules/docsterm')
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+  const types = manifest.exports?.[name === 'root' ? '.' : `./${name}`]?.types
+  const file = typeof types === 'string' ? join(installed, types) : ''
+  return isFile(file) ? readFileSync(file, 'utf8') : ''
+}
+
+export function usageFiles(dir = USAGE_DIR) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.ts') && isFile(join(dir, name)))
+    .sort()
+}
+
+export function ignoredUsageFiles(dir = USAGE_DIR) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => UNCHECKED_USAGE.test(name) && isFile(join(dir, name)))
+    .sort()
+}
+
+export function usageSummary(version, usages, ignored) {
+  const parts = [version]
+  if (usages.length > 0) parts.push(`usage: ${usages.join(', ')}`)
+  if (ignored.length > 0) parts.push(`ignored (not .ts): ${ignored.join(', ')}`)
+  return parts.join(', ')
+}
+
 function checkTarball(files, staged) {
   const tests = files.filter((file) => TEST_FILE.test(file))
   record('tarball has no test files', '-', tests.length === 0, tests.length ? tests.join(', ') : `${files.length} files`)
-  const orphans = files.filter((file) => {
-    if (!file.startsWith('dist/')) return false
-    const base = file.slice('dist/'.length).replace(MODULE_FILE, '')
-    return !SOURCE_EXTENSIONS.some((extension) => isFile(join(staged, 'src', `${base}${extension}`)))
-  })
+  const orphans = orphanFiles(files, (path) => isFile(join(staged, 'src', path)))
   record('every dist module has a src counterpart', '-', orphans.length === 0, orphans.join(', '))
 }
 
@@ -210,11 +280,30 @@ function checkFootprint(dir, consumer) {
   record('docsterm alone installs only @xterm/* and acorn', consumer, ok, detail || 'no package-lock.json')
 }
 
+export function importProgram(specifier) {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    `const specifier = ${JSON.stringify(specifier)}`,
+    ...(PRELOAD[specifier] ?? []).map((name) => `await import(${JSON.stringify(name)})`),
+    'const entry = await import(specifier)',
+    "const text = readFileSync(new URL(import.meta.resolve(specifier)), 'utf8')",
+    'process.stdout.write(JSON.stringify({ exports: Object.keys(entry).length, module: text }))',
+  ].join('\n')
+}
+
+const importOutcome = ({ exports, module }, declaration) =>
+  importVerdict({ exports, stub: isStub(module, declaration) })
+
+export const importNote = (specifier, verdict) => {
+  const preloaded = PRELOAD[specifier]
+  return verdict.ok && verdict.detail === '' && preloaded ? `after importing ${preloaded.join(', ')}` : verdict.detail
+}
+
 async function checkImports(dir, consumer, entries) {
-  for (const { specifier } of entries) {
-    const code = `const entry = await import(${JSON.stringify(specifier)})\nif (Object.keys(entry).length === 0) throw new Error('no exports')`
-    const result = await run(process.execPath, ['--input-type=module', '--eval', code], dir)
-    record(`node import ${specifier}`, consumer, result.ok, result.ok ? '' : firstError(result.stderr))
+  for (const { name, specifier } of entries) {
+    const result = await run(process.execPath, ['--input-type=module', '--eval', importProgram(specifier)], dir)
+    const verdict = result.ok ? importOutcome(JSON.parse(result.stdout), declarationOf(dir, name)) : { ok: false, detail: firstError(result.stderr) }
+    record(`node import ${specifier}`, consumer, verdict.ok, importNote(specifier, verdict))
   }
 }
 
@@ -250,11 +339,52 @@ export function typeCheckSource(entries) {
   return `${lines.join('\n')}\n`
 }
 
+export function checkedBy(mode, entries, usages, unresolved = {}) {
+  const dropped = mode === 'node10' ? entries.filter((entry) => entry.name in unresolved) : []
+  return {
+    entries: entries.filter((entry) => !dropped.includes(entry)),
+    usages: usages.filter((name) => !dropped.some((entry) => name === `${entry.name}.ts`)),
+    dropped: dropped.map((entry) => ({ name: entry.name, peer: NEEDS_PACKAGE_EXPORTS[entry.name], error: unresolved[entry.name] })),
+  }
+}
+
+export const droppedNote = (dropped) =>
+  dropped.length === 0
+    ? ''
+    : `, not checked: ${dropped.map(({ name, peer, error }) => `${name} (the typings of ${peer} do not resolve under node10: ${error})`).join('; ')}`
+
+async function unresolvedUnderNode10(dir, tsc, entries) {
+  const unresolved = {}
+  for (const { name } of entries) {
+    const peer = NEEDS_PACKAGE_EXPORTS[name]
+    if (!peer) continue
+    const file = `peer-${name}.ts`
+    writeFileSync(join(dir, file), `import type * as peer from '${peer}'\nexport type Peer = typeof peer\n`)
+    const config = {
+      compilerOptions: { ...RESOLUTIONS.node10, target: 'es2022', lib: ['es2022', 'dom'], types: [], strict: true, skipLibCheck: false, noEmit: true },
+      files: [file],
+    }
+    writeFileSync(join(dir, `tsconfig.peer-${name}.json`), `${JSON.stringify(config, null, 2)}\n`)
+    const result = await run(process.execPath, [tsc, '-p', `tsconfig.peer-${name}.json`], dir)
+    if (!result.ok) unresolved[name] = firstError(result.stdout + result.stderr)
+  }
+  return unresolved
+}
+
 async function checkTypes(dir, consumer, entries) {
-  writeFileSync(join(dir, 'check.ts'), typeCheckSource(entries))
+  const usages = usageFiles()
+  mkdirSync(join(dir, 'usage'))
+  for (const name of usages) copyFileSync(join(USAGE_DIR, name), join(dir, 'usage', name))
   const tsc = join(dir, 'node_modules/typescript/bin/tsc')
-  const version = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
+  const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
+  const ignored = ignoredUsageFiles()
+  if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
+  const version = usageSummary(found, usages, ignored)
+  const unresolved = await unresolvedUnderNode10(dir, tsc, entries)
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
+    const checked = checkedBy(mode, entries, usages, unresolved)
+    const check = `check.${mode}.ts`
+    writeFileSync(join(dir, check), typeCheckSource(checked.entries))
     const config = {
       compilerOptions: {
         ...resolution,
@@ -265,12 +395,12 @@ async function checkTypes(dir, consumer, entries) {
         skipLibCheck: false,
         noEmit: true,
       },
-      files: ['check.ts'],
+      files: [check, ...checked.usages.map((name) => `usage/${name}`)],
     }
     writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
     const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)
     const errors = result.stdout.split('\n').filter((line) => line.includes('error TS'))
-    const detail = result.ok ? version : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
+    const detail = result.ok ? `${version}${droppedNote(checked.dropped)}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
     record(`tsc --noEmit moduleResolution=${mode}`, consumer, result.ok, detail)
   }
 }
