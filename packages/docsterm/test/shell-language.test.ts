@@ -590,6 +590,13 @@ describe('a removed working directory', () => {
       [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
     ],
     [
+      'a redirect on the command does not hide the notice [P-1]',
+      [
+        ['mkdir d; cd d; rm -r ../d 2>/dev/null; pwd', `${MOVED}/project\n`],
+        ['mkdir e; cd e; rm -r ../e 2>/project/err.txt; echo "[$(cat /project/err.txt)]"', `${MOVED}[]\n`],
+      ],
+    ],
+    [
       'one notice after the output for a removal inside $( ) [P-2]',
       [['mkdir d; cd d; echo a $(rm -r ../d) b', `a b\n${MOVED}`]],
     ],
