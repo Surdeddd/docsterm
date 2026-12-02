@@ -314,11 +314,12 @@ function endsWithLineContinuation(source: string): boolean {
 function isRecoverable(acorn: Acorn, source: string): boolean {
   const failure = parseFailure(acorn, source)
   if (failure === null) return false
-  const position = (failure as { pos?: unknown }).pos
-  if (typeof position === 'number' && position >= source.length) return true
   const message = failure.message
   if (message.startsWith('Unterminated template') || message.startsWith('Unterminated comment')) return true
-  return message.startsWith('Unterminated string constant') && endsWithLineContinuation(source)
+  if (endsWithLineContinuation(source)) return message.startsWith('Unterminated string constant')
+  const position = (failure as { pos?: unknown }).pos
+  if (typeof position === 'number' && position >= source.length) return true
+  return source.trimEnd().endsWith('?.')
 }
 
 export async function isCompleteSource(source: string): Promise<boolean> {
