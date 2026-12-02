@@ -221,7 +221,7 @@ def split(text):
     except Exception:
         tail = _open_tail(lines)
         if tail is None:
-            return json.dumps([text])
+            return json.dumps([_trimmed(lines)])
         units = [*_units(lines[:tail]), (tail, tail)]
     ends = []
     for start, end in units:

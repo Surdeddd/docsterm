@@ -478,9 +478,15 @@ describe('pyodide backend REPL', () => {
     }
   }, RUN_TIMEOUT)
 
-  it('gives a block with a syntax error back as one piece', async () => {
-    const broken = 'x = 1\ndef f(:\n    pass\n'
-    expect(await backend.split?.(broken)).toEqual([broken])
+  it('gives a block with a syntax error back as one dedented piece without blank lines around it', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['x = 1\ndef f(:\n    pass\n', ['x = 1\ndef f(:\n    pass']],
+      ['    def f(:\n        return 1\n    f()\n', ['def f(:\n    return 1\nf()']],
+      ['\n\n    def f(:\n\n        pass\n\n', ['def f(:\n\n    pass']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
   }, RUN_TIMEOUT)
 
   it('keeps pip commands as pieces of their own', async () => {

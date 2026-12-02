@@ -206,6 +206,30 @@ describe('Python blocks through a terminal session', () => {
     expect(screen().slice(rows - 1)).toEqual(['>>> w = 7', '>>> for j in range(2):', '... ', '^C', '>>> '])
   }, RUN_TIMEOUT)
 
+  it('reports the real error of an indented wrong block once and runs none of it', async () => {
+    const rows = screen().length
+    const report = await session.run('    def wrong(:\n        return 1\n    wrong()\n')
+    await until(() => session.ready && screen().at(-1) === '>>> ', 'the prompt')
+    const error = [
+      '  File "<python-input-N>", line 1',
+      '    def wrong(:',
+      '              ^',
+      'SyntaxError: invalid syntax',
+    ]
+    expect({ ...report, output: report.output.replace(/<python-input-\d+>/g, '<python-input-N>') }).toEqual({
+      exitCode: 1,
+      output: `${error.join('\n')}\n`,
+    })
+    expect(screen().slice(rows - 1).map((row) => row.replace(/<python-input-\d+>/g, '<python-input-N>'))).toEqual([
+      '>>> def wrong(:',
+      '...     return 1',
+      '... wrong()',
+      ...error,
+      '>>> ',
+    ])
+    expect(await inspect("'wrong' in globals()")).toBe('False')
+  }, RUN_TIMEOUT)
+
   it('runs every finished statement of each prefix of a program once and continues an unfinished last one', async () => {
     const outcomes: unknown[] = []
     const expected: unknown[] = []
