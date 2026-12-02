@@ -21,6 +21,7 @@ export interface WasiExit {
   code: number
   error?: string
   timedOut?: boolean
+  trap?: string
 }
 
 export interface WasiHost {
@@ -357,6 +358,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
     if (exited) return { code: exitSignal.code }
     if (!failed) return { code: 0 }
     if (thrown === timeoutSignal) return { code: 124, timedOut: true }
+    if (thrown instanceof WebAssembly.RuntimeError) return { code: 134, trap: thrown.message }
     if (thrown instanceof Error) return { code: 1, error: `${thrown.name}: ${thrown.message}` }
     return { code: 1, error: String(thrown) }
   }

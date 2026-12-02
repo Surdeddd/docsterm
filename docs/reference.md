@@ -217,7 +217,7 @@ The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdo
 - One program per line. Quotes, backslash escapes and `#` comments work; a trailing `\` or an open quote continues with the `'> '` prompt; blank and comment-only lines are allowed.
 - Pipes, redirects, `&&`, `;`, variables, backticks, parentheses or a second command on another line print `pipes, redirects and variables are not supported in this terminal` (exit 2). Another program name prints `name: command not found (this terminal runs greet)` (exit 127).
 - Each command gets a fresh instance, so one run cannot corrupt the next.
-- Programs run in a Web Worker: Ctrl+C stops them (exit 130) and `timeoutMs` ends runaway loops (exit 124); a trap exits 1. On a page that is not cross-origin isolated, `sleep` busy-waits inside the worker, which keeps one CPU core busy but not the page.
+- Programs run in a Web Worker: Ctrl+C stops them (exit 130) and `timeoutMs` ends runaway loops (exit 124); a trap (a Rust panic, an `unreachable`, a memory fault) prints `program aborted (wasm trap: …)` and exits 134, as wasmtime does. On a page that is not cross-origin isolated, `sleep` busy-waits inside the worker, which keeps one CPU core busy but not the page.
 - There is no silent fallback. When the worker cannot start (a CSP that blocks `blob:` workers, no `Worker` in the environment, a failing custom worker, or no ready message within `initTimeoutMs`), `init()` rejects or the commands fail with exit 1 and a localized reason such as `blocked by the page Content-Security-Policy (needs worker-src blob:)`. Chromium reports a blocked `blob:` worker late, so the reason may appear at the first command instead of at start.
 - Programs run on the page only with `worker: false` or a custom `instantiate`. Then the page is blocked while a program runs, Ctrl+C cannot stop it, the time limit is checked only at system calls, `sleep` busy-waits, and a pure compute loop freezes the tab.
 
@@ -237,7 +237,7 @@ The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdo
 | `worker` | `true` | `false` runs programs on the page (see above) |
 | `createWorker` | a `blob:` worker | `(source) => WorkerLike`, for example a file served from your origin with `WASI_WORKER_SOURCE` |
 
-Exit codes: the program's status `& 255`; 1 for a trap or a crashed worker; 2 for a rejected command line; 124 for the time limit; 127 for another program name; 130 for Ctrl+C. Other exports: `createWasiHost`, `splitCommandLine` (throws `CommandLineError`), `isCompleteCommandLine`, `WASI_WORKER_SOURCE`.
+Exit codes: the program's status `& 255`; 1 for a crashed worker or a JavaScript error such as a stack overflow; 134 for a trap (128 + SIGABRT, as wasmtime and a native abort give); 2 for a rejected command line; 124 for the time limit; 127 for another program name; 130 for Ctrl+C. Other exports: `createWasiHost`, `splitCommandLine` (throws `CommandLineError`), `isCompleteCommandLine`, `WASI_WORKER_SOURCE`.
 
 ### `docsterm/websocket`
 

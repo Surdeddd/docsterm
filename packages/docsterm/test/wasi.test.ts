@@ -671,7 +671,10 @@ describe('createWasiBackend with real wasm32-wasip1 binaries', () => {
 
   it('prints the trap of a program that hits unreachable on a line of its own', async () => {
     const backend = await load('trap')
-    await expect(backend.run('trap')).resolves.toEqual({ output: 'partial\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap')).resolves.toEqual({
+      output: 'partial\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
   })
 })
 
@@ -1265,13 +1268,13 @@ describe('createWasiBackend with instantiate()', () => {
     })
     await backend.init(quietHost())
     await expect(backend.run('greet')).resolves.toEqual({
-      output: 'partial\nRuntimeError: unreachable executed',
-      exitCode: 1,
+      output: 'partial\nprogram aborted (wasm trap: unreachable executed)',
+      exitCode: 134,
     })
-    const { chunks, context } = runContext()
+    const { chunks, context } = runContext('ru')
     await expect(backend.run('greet', context)).resolves.toEqual({
-      output: '\nRuntimeError: unreachable executed',
-      exitCode: 1,
+      output: '\nпрограмма аварийно завершилась (wasm trap: unreachable executed)',
+      exitCode: 134,
     })
     expect(chunks).toEqual(['partial'])
   })
@@ -1453,9 +1456,15 @@ describe('createWasiBackend in a worker', () => {
     const backend = createWasiBackend({ bytes: fixture('trap'), program: 'trap', createWorker })
     await backend.init(quietHost())
     const { chunks, context } = runContext()
-    await expect(backend.run('trap', context)).resolves.toEqual({ output: '\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap', context)).resolves.toEqual({
+      output: '\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
     expect(chunks).toEqual(['partial'])
-    await expect(backend.run('trap')).resolves.toEqual({ output: 'partial\nRuntimeError: unreachable', exitCode: 1 })
+    await expect(backend.run('trap')).resolves.toEqual({
+      output: 'partial\nprogram aborted (wasm trap: unreachable)',
+      exitCode: 134,
+    })
     backend.dispose()
   })
 
