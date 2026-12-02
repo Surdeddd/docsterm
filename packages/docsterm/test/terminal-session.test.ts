@@ -1033,12 +1033,13 @@ describe('TerminalSession intro replay', () => {
 })
 
 describe('TerminalSession prompt changes', () => {
-  const changingPrompt = (overrides: Partial<Backend> = {}) => {
+  const changingPrompt = (overrides: Partial<Backend> = {}, booting?: Promise<void>) => {
     const state: { prompt: string; host?: BackendHost } = { prompt: '/project $ ' }
     const target = backend({
       ...overrides,
       init: async (given) => {
         state.host = given
+        await booting
       },
     })
     Object.defineProperty(target, 'prompt', { get: () => state.prompt })
@@ -1081,19 +1082,69 @@ describe('TerminalSession prompt changes', () => {
     const harness = createHarness(target, { cols: 20 })
     await settle(harness)
     harness.session.input('abcdefghijkl')
+    harness.session.input('\x1b[H')
+    for (const _ of 'abc') harness.session.input('\x1b[C')
     await flush(harness.term)
     const banner = ['welcome', 'loading', 'environment...']
-    const steps: Array<[string, string[]]> = [
-      ['/a/much/longer $ ', ['/a/much/longer $ abc', 'defghijkl']],
-      ['dir /x\n$ ', ['dir /x', '$ abcdefghijkl']],
-      ['$ ', ['$ abcdefghijkl']],
+    const steps: Array<[string, string[], { x: number; y: number }]> = [
+      ['/a/much/longer $ ', ['/a/much/longer $ abc', 'defghijkl'], { x: 0, y: 4 }],
+      ['dir /x\n$ ', ['dir /x', '$ abcdefghijkl'], { x: 5, y: 4 }],
+      ['$ ', ['$ abcdefghijkl'], { x: 5, y: 3 }],
     ]
-    for (const [prompt, rows] of steps) {
+    for (const [prompt, rows, cursor] of steps) {
       state.prompt = prompt
       state.host?.promptChanged?.()
       await settle(harness)
       expect(screen(harness.term)).toEqual([...banner, ...rows])
+      expect(cursorOf(harness.term)).toEqual(cursor)
     }
+    harness.session.input('Z')
+    await flush(harness.term)
+    expect(screen(harness.term)).toEqual([...banner, '$ abcZdefghijkl'])
+  })
+
+  it('writes nothing while a reflow is pending and draws the new prompt after it', async () => {
+    let writes = 0
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        writes += 1
+        term.write(data, callback)
+      })
+    const { state, target } = changingPrompt()
+    const harness = createHarness(target, { wrap })
+    await settle(harness)
+    harness.session.input('ab')
+    await flush(harness.term)
+    reflow(harness, 60, 24)
+    const before = writes
+    state.prompt = '/r $ '
+    state.host?.promptChanged?.()
+    expect(writes).toBe(before)
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '/r $ ab'])
+  })
+
+  it('writes nothing before the first prompt and draws the first prompt with the new value', async () => {
+    let writes = 0
+    const wrap = (term: Terminal) =>
+      passThrough(term, (data, callback) => {
+        writes += 1
+        term.write(data, callback)
+      })
+    const booting = gate()
+    const { state, target } = changingPrompt({}, booting.opened)
+    const harness = createHarness(target, { wrap })
+    await until(() => state.host !== undefined, 'the host')
+    await flush(harness.term)
+    const before = writes
+    state.prompt = '/boot $ '
+    state.host?.promptChanged?.()
+    await sleep(5)
+    expect(writes).toBe(before)
+    booting.open()
+    await harness.started
+    await settle(harness)
+    expect(screen(harness.term)).toEqual([...BANNER, '/boot $ '])
   })
 
   it('writes nothing outside an idle prompt of the backend, and the next prompt uses the new value', async () => {
@@ -1136,6 +1187,7 @@ describe('TerminalSession prompt changes', () => {
     await silent('/b $ ')
     harness.session.input('\x03')
     await settle(harness)
+    expect(screen(harness.term).at(-1)).toBe('/b $ ')
     harness.session.input('#list\r')
     await until(() => screen(harness.term).at(-1) === 'run it? [y/N] ', 'the question')
     await settle(harness)
