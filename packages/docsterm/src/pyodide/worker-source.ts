@@ -82,9 +82,9 @@ def _on_interrupt(signum, frame):
     if current is not None and current.get_context().get(_command) != task.get_context().get(_command):
         return
     if boundary.startswith(_USER_FILE):
-        raise _signalled(current is task)
+        raise _signalled(current is task) if interrupt_pending() else KeyboardInterrupt()
     if current is not None and (current is not task or _state['armed']):
-        raise _signalled(current is task)
+        raise _signalled(current is task) if interrupt_pending() else KeyboardInterrupt()
 
 
 signal.signal(signal.SIGINT, _on_interrupt)
@@ -615,6 +615,7 @@ const startDriver = () => {
   scope.set('load_imports', loadImports)
   scope.set('load_package', loadPackage)
   scope.set('notify_interrupt', notifyInterrupt)
+  scope.set('interrupt_pending', () => buffer !== null && buffer[2] === 1)
   pyodide.runPython(DRIVER, { globals: scope, filename: DRIVER_FILENAME })
   driver = {
     start: scope.get('start'),

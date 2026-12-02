@@ -136,7 +136,7 @@ export class WorkerSession {
 
   constructor(settings: SessionSettings) {
     this.settings = settings
-    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(2)) : null
+    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(3)) : null
     this.ready = new Promise<RuntimeInfo>((resolve, reject) => {
       this.resolveBoot = resolve
       this.rejectBoot = reject
@@ -164,6 +164,7 @@ export class WorkerSession {
         aborted = true
         this.post({ type: 'interrupt', id })
         if (this.buffer) {
+          this.buffer[2] = 1
           this.signalInterrupt()
           repeat = setInterval(() => this.signalInterrupt(), SIGINT_REPEAT_MS)
         }

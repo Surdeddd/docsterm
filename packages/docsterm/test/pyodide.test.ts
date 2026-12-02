@@ -228,6 +228,15 @@ const AWAITING_HANDLER = [
   "    print('cleanup done')",
 ].join('\n')
 
+const SELF_SIGNAL_THEN_AWAIT = [
+  'import asyncio, signal',
+  'try:',
+  '    signal.raise_signal(signal.SIGINT)',
+  'except KeyboardInterrupt:',
+  "    print('simulated')",
+  'await asyncio.sleep(30)',
+].join('\n')
+
 const SLEEP_PROBE = [
   'import time',
   "for value in (-1, -0.5, float('nan'), '1', None, 2**70, float('inf'), False, 0):",
@@ -1020,6 +1029,37 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
     expect(await hostWritesAfter(host, seen)).toEqual(['cleaned up\n'])
   }, RUN_TIMEOUT)
 
+  it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
+    const [seen, workers] = [host.writes.length, probe.workers]
+    expect(await capture(backend, 'kept_after_signal = 1')).toEqual({ text: '', exitCode: 0 })
+    const chunks: string[] = []
+    const controller = new AbortController()
+    const pending = backend.run(SELF_SIGNAL_THEN_AWAIT, {
+      write: (text) => void chunks.push(text),
+      signal: controller.signal,
+      columns: 80,
+      rows: 24,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const stopped = performance.now()
+    controller.abort()
+    expect([await pending, chunks]).toEqual([{ output: '', exitCode: 130 }, ['simulated\n']])
+    expect(performance.now() - stopped).toBeLessThan(400)
+    expect(await capture(backend, 'kept_after_signal')).toEqual({ text: '1\n', exitCode: 0 })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[], 0])
+    expect(numbered(await capture(backend, 'signal.raise_signal(signal.SIGINT)'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    signal.raise_signal(signal.SIGINT)',
+        '    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^',
+        'KeyboardInterrupt',
+        '',
+      ].join('\n'),
+      exitCode: 130,
+    })
+  }, RUN_TIMEOUT)
+
   it('restarts a busy runtime on Ctrl+C while the page stays responsive', async () => {
     const [seen, workers, terminated] = [host.writes.length, probe.workers, probe.terminated]
     expect(await capture(backend, 'restart_marker = 1')).toEqual({ text: '', exitCode: 0 })
@@ -1265,6 +1305,15 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
     expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
     expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
+    const seen = host.writes.length
+    const started = performance.now()
+    expect(await abortEach(SELF_SIGNAL_THEN_AWAIT, [200])).toEqual([{ text: 'simulated\n', exitCode: 130 }])
+    expect(performance.now() - started).toBeLessThan(1500)
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([host.writes.slice(seen), probe.workers, probe.errors, probe.unhandled]).toEqual([[], 1, [], []])
   }, RUN_TIMEOUT)
 })
 
