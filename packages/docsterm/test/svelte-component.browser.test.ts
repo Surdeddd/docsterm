@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { flushSync, mount, unmount, type Component } from 'svelte'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { CONTROL_NAMES, OPTION_NAMES } from '../src/binding.js'
 import { DocsTerminal as RealDocsTerminal } from '../src/docs-terminal.js'
 import { createMockBackend } from '../src/mock/index.js'
 import type { AIProvider, Backend, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../src/types.js'
@@ -868,7 +869,34 @@ describe('a backend held in $state', () => {
   })
 })
 
+describe('DocsTerminal svelte component against the lists of the core', () => {
+  const sorted = (names: readonly string[]) => [...names].sort()
+
+  it('has as props the options of the widget, the three callbacks and element, and as methods the controls of the core', () => {
+    const exports = render<Record<string, unknown>>(DocsTerminal, { backend })
+    const names = Object.keys(exports).filter((name) => !name.startsWith('$'))
+    const methods = names.filter((name) => typeof exports[name] === 'function')
+    const props = names.filter((name) => typeof exports[name] !== 'function')
+    expect(sorted(methods)).toEqual(sorted(CONTROL_NAMES))
+    expect(sorted(props)).toEqual(sorted([...OPTION_NAMES, 'onReady', 'onError', 'element']))
+  })
+
+  it('hands each of those props over to the widget or to the notifications', () => {
+    const values = Object.fromEntries(OPTION_NAMES.filter((name) => name !== 'backend').map((name) => [name, undefined]))
+    render(DocsTerminal, { backend, ...values })
+    expect(Object.keys(widget().options).sort()).toEqual(sorted(OPTION_NAMES))
+  })
+})
+
 describe('docsterm/svelte types', () => {
+  it('lists the props and the instance members of the core and nothing else', () => {
+    type Option = (typeof OPTION_NAMES)[number]
+    type Control = (typeof CONTROL_NAMES)[number]
+    type Own = Exclude<keyof DocsTerminalProps, `aria-${string}` | `data-${string}`>
+    expectTypeOf<keyof DocsTerminalExports>().toEqualTypeOf<Control | 'element'>()
+    expectTypeOf<Own>().toEqualTypeOf<Option | 'onReady' | 'onError' | 'id' | 'title' | 'role' | 'class' | 'style'>()
+  })
+
   it('takes the props of the widget, host attributes and the callbacks', () => {
     expectTypeOf<DocsTerminalProps>().toExtend<{
       backend?: Backend

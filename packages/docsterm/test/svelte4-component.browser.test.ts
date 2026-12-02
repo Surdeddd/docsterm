@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CONTROL_NAMES, OPTION_NAMES } from '../src/binding.js'
 import type { DocsTerminal as RealDocsTerminal } from '../src/docs-terminal.js'
 import type { Backend, DocsTerminalEvent, DocsTerminalOptions, RunReport } from '../src/types.js'
 
@@ -247,6 +248,18 @@ describe('DocsTerminal svelte component under Svelte 4', () => {
     expect(error.mock.calls.map(([received]) => [received.type, received.detail])).toEqual([['error', failure]])
     expect(consoleError).not.toHaveBeenCalled()
     expect(unhandled).toEqual([])
+  })
+
+  it('has as props the options of the widget, the three callbacks and element, and as methods the controls of the core', () => {
+    const instance = create({ backend }) as unknown as Record<string, unknown>
+    const names = Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(
+      (name) => name !== 'constructor' && !name.startsWith('$'),
+    )
+    const sorted = (list: readonly string[]) => [...list].sort()
+    expect(sorted(names.filter((name) => typeof instance[name] === 'function'))).toEqual(sorted(CONTROL_NAMES))
+    expect(sorted(names.filter((name) => typeof instance[name] !== 'function'))).toEqual(
+      sorted([...OPTION_NAMES, 'onReady', 'onError', 'element']),
+    )
   })
 
   it('logs a failed mount when nothing handles it, and not when a listener cancels the error event', async () => {
