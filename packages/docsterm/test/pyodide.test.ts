@@ -1344,7 +1344,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import asyncio',
       'try:',
-      "    print('waiting')",
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
       '    await asyncio.sleep(30)',
       'except asyncio.CancelledError:',
       "    print('cancel handler')",
@@ -1396,7 +1396,7 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     const code = [
       'import asyncio, time',
       'try:',
-      "    print('waiting')",
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
       '    await asyncio.sleep(30)',
       'except asyncio.CancelledError:',
       "    print('cancel start')",
