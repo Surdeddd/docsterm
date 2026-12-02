@@ -237,6 +237,52 @@ const startServer = (
     })
   })
 
+const PROBE_HOOK = [
+  "import fs from 'node:fs'",
+  "import { syncBuiltinESMExports } from 'node:module'",
+  'let taken = 0',
+  'const write = fs.write',
+  'fs.write = (fd, buffer, offset, length, position, callback) =>',
+  '  write(fd, buffer, offset, length, position, (error, written) => {',
+  '    if (!error) taken += written',
+  '    callback(error, written)',
+  '  })',
+  'syncBuiltinESMExports()',
+  "process.on('SIGUSR2', () => {",
+  '  const { user, system } = process.cpuUsage()',
+  '  globalThis.gc?.()',
+  '  const { heapUsed, arrayBuffers } = process.memoryUsage()',
+  '  process.stderr.write(`probe-sample ${user + system} ${taken} ${heapUsed} ${arrayBuffers}\\n`)',
+  '})',
+  '',
+].join('\n')
+
+interface ProbeSample {
+  cpu: number
+  taken: number
+  heap: number
+}
+
+const writeProbeHook = (dir: string): string => {
+  const file = join(dir, 'probe.mjs')
+  writeFileSync(file, PROBE_HOOK)
+  return pathToFileURL(file).href
+}
+
+const probeSamples = (server: TestServer): ProbeSample[] =>
+  [...server.logs().matchAll(/probe-sample (\d+) (\d+) (\d+) (\d+)\n/g)].map((match) => ({
+    cpu: Number(match[1]) / 1e6,
+    taken: Number(match[2]),
+    heap: Number(match[3]) + Number(match[4]),
+  }))
+
+const probeSample = async (server: TestServer): Promise<ProbeSample> => {
+  const count = probeSamples(server).length
+  process.kill(server.pid, 'SIGUSR2')
+  await poll(() => probeSamples(server).length > count, 'a sample of the server')
+  return probeSamples(server).at(-1) ?? { cpu: 0, taken: 0, heap: 0 }
+}
+
 class Client {
   readonly socket: WebSocket
   readonly general: ServerMessage[] = []
@@ -1346,49 +1392,17 @@ describe('websocket reference server: sessions', () => {
 
     it('drops it beyond STDIN_BURST_BYTES plus MAX_STDIN_LENGTH and idles while the terminal is full', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'docsterm-cpu-'))
-      const hook = join(dir, 'probe.mjs')
-      writeFileSync(
-        hook,
-        [
-          "import fs from 'node:fs'",
-          "import { syncBuiltinESMExports } from 'node:module'",
-          'let taken = 0',
-          'const write = fs.write',
-          'fs.write = (fd, buffer, offset, length, position, callback) =>',
-          '  write(fd, buffer, offset, length, position, (error, written) => {',
-          '    if (!error) taken += written',
-          '    callback(error, written)',
-          '  })',
-          'syncBuiltinESMExports()',
-          "process.on('SIGUSR2', () => {",
-          '  const { user, system } = process.cpuUsage()',
-          '  process.stderr.write(`probe-sample ${user + system} ${taken}\\n`)',
-          '})',
-          '',
-        ].join('\n'),
-      )
-      const bounded = await startServer({ ...fast, STDIN_BURST_BYTES: '4096' }, ['--import', pathToFileURL(hook).href])
+      const bounded = await startServer({ ...fast, STDIN_BURST_BYTES: '4096' }, ['--import', writeProbeHook(dir)])
       const bound = 4096 + 1000
-      const samples = () =>
-        [...bounded.logs().matchAll(/probe-sample (\d+) (\d+)\n/g)].map((match) => ({
-          cpu: Number(match[1]) / 1e6,
-          taken: Number(match[2]),
-        }))
-      const sample = async () => {
-        const count = samples().length
-        process.kill(bounded.pid, 'SIGUSR2')
-        await poll(() => samples().length > count, 'a sample of the server')
-        return samples().at(-1) ?? { cpu: 0, taken: 0 }
-      }
       try {
         const client = await connectReady(bounded.url)
         const run = client.start(1, `stty raw -echo; printf ready; sleep 8; ${counter}`, {}, 60_000)
         await run.waitFor('ready')
-        const before = await sample()
+        const before = await probeSample(bounded)
         const sent = await flood((data) => run.stdin(data), 3000)
-        const full = await sample()
+        const full = await probeSample(bounded)
         await sleep(2000)
-        const idle = (await sample()).cpu - full.cpu
+        const idle = (await probeSample(bounded)).cpu - full.cpu
         const result = await run.done
         const received = Number(/n=(\d+)/.exec(result.output)?.[1])
         const waiting = received - (full.taken - before.taken)
@@ -1554,6 +1568,40 @@ describe('websocket reference server: sessions', () => {
         expect(flooded.logs()).not.toContain(' unread-input-dropped ')
       } finally {
         await flooded.stop()
+      }
+    }, 60_000)
+
+    it('keeps what the server holds flat while a reader keeps a long Ctrl+C-separated text held and types one key per hold cycle', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'docsterm-heap-'))
+      const holding = await startServer(
+        { READY_WAIT_MS: '1000', STDIN_BURST_BYTES: '1048576', CANCEL_GRACE_MS: '500' },
+        ['--expose-gc', '--import', writeProbeHook(dir)],
+      )
+      try {
+        const client = await connectReady(holding.url)
+        const run = client.start(1, 'stty raw -echo; printf ready; sleep 60', {}, 60_000)
+        await run.waitFor('ready')
+        run.stdin('y'.repeat(30_000))
+        await sleep(500)
+        const before = await probeSample(holding)
+        const piece = `${'a'.repeat(13)}\u0003`
+        const text = piece.repeat(Math.floor(32_768 / piece.length))
+        for (let index = 0; index < 8; index += 1) run.stdin(text)
+        for (let index = 0; index < 100; index += 1) {
+          run.stdin('x')
+          await sleep(100)
+        }
+        const after = await probeSample(holding)
+        run.cancel()
+        const result = await run.done
+        const grew = after.heap - before.heap
+        expect(
+          { grewByLessThan2MB: grew < 2 * 1024 * 1024, code: result.code, dropped: holding.logs().includes(' unread-input-dropped ') },
+          `the heap and array buffers grew by ${grew} bytes`,
+        ).toEqual({ grewByLessThan2MB: true, code: 130, dropped: false })
+      } finally {
+        await holding.stop()
+        rmSync(dir, { recursive: true, force: true })
       }
     }, 60_000)
   })
