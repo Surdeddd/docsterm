@@ -5,6 +5,7 @@ export const MAX_MARKER_LENGTH = 8192
 
 const FORBIDDEN_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/
 const BODY = /^X(\d{1,15});(\d{1,3});([\s\S]*)$/
+const START_BODY = /^S(\d{1,15})$/
 const PROMPT_MARKER = '${__dt_a}${__dt_n}P${__dt_n}${__dt_b}'
 
 export const createNonce = () => randomBytes(16).toString('hex')
@@ -19,7 +20,8 @@ export function initScript(nonce) {
     'set +o vi 2>/dev/null',
     'set -o ignoreeof 2>/dev/null',
     `__dt_a=$(printf '\\036'); __dt_b=$(printf '\\037'); PS1='${PROMPT_MARKER}'`,
-    `__dt_end() { __dt_c=$1; stty -echo 2>/dev/null; printf '%s%sX%s;%s;%s%s%s' "$__dt_a" "$__dt_n" "$2" "$__dt_c" "$PWD" "$__dt_n" "$__dt_b"; stty -icanon -isig min 1 time 0 2>/dev/null; while IFS= read -r __dt_l; do case $__dt_l in *"$__dt_n"*) break ;; esac; done; stty icanon isig iexten icrnl opost onlcr 2>/dev/null; PS1='${PROMPT_MARKER}'; }`,
+    `__dt_s() { printf '%s%sS%s%s%s' "$__dt_a" "$__dt_n" "$1" "$__dt_n" "$__dt_b"; }`,
+    `__dt_end() { __dt_c=$1; stty -echo 2>/dev/null; printf '%s%sX%s;%s;%s%s%s' "$__dt_a" "$__dt_n" "$2" "$__dt_c" "$PWD" "$__dt_n" "$__dt_b"; stty -icanon -isig min 1 time 0 2>/dev/null; while IFS= read -r __dt_l; do case $__dt_l in *"$__dt_n"*) break ;; esac; done; stty icanon isig iexten icrnl opost onlcr 2>/dev/null; PS1='${PROMPT_MARKER}'; printf '%s%sP%s%s' "$__dt_a" "$__dt_n" "$__dt_n" "$__dt_b"; }`,
     '__dt_end 0 0',
     '',
   ].join('\n')
@@ -47,7 +49,7 @@ export function quoteForShell(text, maxLineBytes = MAX_LINE_BYTES) {
 
 export function runLine({ command, seq, columns, rows }) {
   const size = columns && rows ? ` rows ${rows} cols ${columns}` : ''
-  return `stty echo${size} 2>/dev/null; eval ${quoteForShell(command)}; __dt_end $? ${seq}\n`
+  return `__dt_s ${seq}; stty echo${size} 2>/dev/null; eval ${quoteForShell(command)}; __dt_end $? ${seq}\n`
 }
 
 export const recoveryLine = (seq) => `__dt_end $? ${seq}\n`
@@ -63,6 +65,8 @@ const partialSuffix = (text, marker) => {
 
 const parseBody = (body) => {
   if (body === 'P') return { kind: 'prompt' }
+  const started = START_BODY.exec(body)
+  if (started) return { kind: 'start', seq: Number(started[1]) }
   const match = BODY.exec(body)
   if (!match) return null
   return {

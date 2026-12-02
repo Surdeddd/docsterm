@@ -22,7 +22,7 @@ const EXIT_TIMED_OUT = 124
 const EXIT_UNAVAILABLE = 125
 const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
-const PROMPT_WAIT_MS = 1000
+const PROMPT_WAIT_MS = 10_000
 const INIT_FALLBACK_MS = 3000
 const SIZE_LIMIT = 1000
 const SMALL_STDIN = 16
@@ -164,6 +164,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       atLineStart: true,
       discarding: false,
       dropped: false,
+      started: false,
       reason: null,
       timeout: undefined,
       escalation: undefined,
@@ -194,6 +195,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     clearTimeout(promptTimer)
     promptTimer = setTimeout(() => {
       if (shell !== 'prompt-wait') return
+      log('prompt-fallback')
       shell = 'prompt'
       startQueued()
     }, PROMPT_WAIT_MS)
@@ -223,7 +225,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       clearTimeout(promptTimer)
       shell = 'prompt'
       startQueued()
-    } else if (shell === 'running' && active) {
+    } else if (shell === 'running' && active && (active.started || active.reason)) {
       shell = 'recovering'
       sandbox.write(recoveryLine(active.seq))
     } else if (shell === 'recovering' && active) {
@@ -258,10 +260,12 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const onData = (data) => {
     for (const event of scanner.push(data)) {
       if (event.kind === 'data') {
-        if (shell === 'running') forward(event.text)
-        else holdIdleOutput(event.text)
+        if (shell !== 'running') holdIdleOutput(event.text)
+        else if (active?.started) forward(event.text)
       } else if (event.kind === 'prompt') onPrompt()
-      else onBoundary(event)
+      else if (event.kind === 'start') {
+        if (active?.seq === event.seq) active.started = true
+      } else onBoundary(event)
     }
   }
 
@@ -282,7 +286,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const onExit = (box, code) => {
     if (disposed || box !== sandbox) return
     const rest = scanner?.flush() ?? ''
-    if (shell === 'running' && rest) forward(rest)
+    if (shell === 'running' && active?.started && rest) forward(rest)
     if (booting) {
       log('sandbox-failed', { code })
       const failed = booting

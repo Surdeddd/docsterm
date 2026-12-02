@@ -765,6 +765,16 @@ describe('websocket reference server: sessions', () => {
     expect(await client.run(10, 'ls')).toMatchObject({ output: '', code: 0 })
   }, 20_000)
 
+  it('starts the next command only once a slow boundary has finished, so its prompt and input stay intact', async () => {
+    const client = await connectReady(server.url)
+    expect(await client.run(1, 'stty() { sleep 0.7; command stty "$@"; }')).toMatchObject({ output: '', code: 0 })
+    const asking = client.start(2, 'printf "name? "; read name; echo "hello $name"')
+    await asking.waitFor('name? ')
+    asking.stdin('Ada\r')
+    expect(await asking.done).toMatchObject({ output: 'name? Ada\r\nhello Ada\r\n', code: 0 })
+    expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+  }, 30_000)
+
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
     const client = await connectReady(server.url)
     expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
