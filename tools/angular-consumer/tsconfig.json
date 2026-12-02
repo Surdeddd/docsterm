@@ -7,7 +7,7 @@
     "sourceMap": false,
     "declaration": false
   },
-  "files": ["app/main.ts"],
+  "files": ["app/zoneless.ts", "app/zone.ts"],
   "angularCompilerOptions": {
     "compilationMode": "full",
     "strictTemplates": true

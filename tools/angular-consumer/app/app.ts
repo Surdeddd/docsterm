@@ -1,0 +1,37 @@
+import { Component, signal, viewChild, type EnvironmentProviders } from '@angular/core'
+import { bootstrapApplication } from '@angular/platform-browser'
+import { DocsTerminalComponent } from 'docsterm/angular'
+import { createMockBackend } from 'docsterm/mock'
+
+@Component({
+  selector: 'app-root',
+  imports: [DocsTerminalComponent],
+  template: `
+    <docsterm-terminal
+      id="linked"
+      aria-label="Linked terminal"
+      [backend]="backend"
+      [theme]="theme()"
+      welcome="welcome"
+      (terminalReady)="status.set('ready')"
+      (terminalError)="status.set('failed')"
+      (terminalEvent)="events.update((all) => [...all, $event.type])"
+    />
+    <p id="status">{{ status() }}</p>
+  `,
+})
+export class App {
+  readonly terminal = viewChild.required(DocsTerminalComponent)
+  readonly backend = createMockBackend({ script: { hello: { output: 'hi from mock' } } })
+  readonly theme = signal<'light' | 'dark'>('light')
+  readonly status = signal('mounting')
+  readonly events = signal<string[]>([])
+}
+
+export async function start(providers: EnvironmentProviders[]): Promise<App> {
+  const application = await bootstrapApplication(App, { providers })
+  const root = application.components[0]
+  if (!root) throw new Error('the application has no root component')
+  Object.assign(window, { consumer: { app: root.instance, destroy: () => application.destroy() } })
+  return root.instance
+}
