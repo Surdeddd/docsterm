@@ -1373,7 +1373,7 @@ describe('operand order through write/writeError [sb-29]', () => {
       "printf 'a%zb'",
       [
         ['out', 'a'],
-        ['err', 'printf: %z: invalid conversion specification\n'],
+        ['err', 'printf: %zb: invalid conversion specification\n'],
       ],
       1,
     ],
@@ -1433,6 +1433,13 @@ describe('printf', () => {
   it('printf %b reads \\NNN and \\0NNN [SB-22]', async () => {
     expect(await sb.sh("printf '%b|%b|%b|%b\\n' 'x\\101' 'x\\0101' 'x\\1018' 'x\\08'")).toEqual(ok('xA|xA|xA8|x\x008\n'))
     expect(await sb.sh("echo -e 'x\\101|x\\0101'")).toEqual(ok('x\\101|xA\n'))
+  })
+
+  it('printf ignores length modifiers [SB-23]', async () => {
+    expect(await sb.sh("printf '%ld %lu %hd %zu %lld %jd %td %Lf %hhd\\n' 1 2 3 4 5 6 7 8 9")).toEqual(
+      ok('1 2 3 4 5 6 7 8.000000 9\n'),
+    )
+    expect(await sb.sh("printf 'a%zb'")).toEqual(failed('printf: %zb: invalid conversion specification\n', 1, 'a'))
   })
 
   it('reports bad numbers and a missing format', async () => {

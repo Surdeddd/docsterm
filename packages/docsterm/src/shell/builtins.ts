@@ -774,7 +774,7 @@ const printfError = (state: PrintfState, message: string): void => {
   state.io.err(message)
 }
 
-const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z%])?/y
+const CONVERSION = /%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|h|ll|l|L|j|z|t)?([a-zA-Z%])?/y
 
 const parseInteger = (text: string): number => {
   const match = /^([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9]\d*)$/.exec(text)
@@ -979,13 +979,13 @@ const formatOnce = (format: string, state: PrintfState): void => {
     }
     CONVERSION.lastIndex = index
     const match = CONVERSION.exec(format) as RegExpExecArray
-    const [whole, flags = '', widthRaw, precisionRaw, conversion] = match
+    const [whole, flags = '', widthRaw, precisionRaw, modifier, conversion] = match
     index += whole.length
     if (conversion === '%') {
       state.output += '%'
       continue
     }
-    if (conversion === undefined || !'diouxXfFeEgGcsb'.includes(conversion)) {
+    if (conversion === undefined || !'diouxXfFeEgGcsb'.includes(conversion) || (modifier && conversion === 'b')) {
       printfError(state, `printf: ${whole}: invalid conversion specification\n`)
       state.stop = true
       break
