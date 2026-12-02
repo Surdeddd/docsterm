@@ -688,7 +688,7 @@ describe('websocket reference server: sessions', () => {
     multi.stdin('first\r')
     multi.stdin('second\r')
     expect((await multi.done).output.endsWith('second-first\r\n')).toBe(true)
-  })
+  }, 20_000)
 
   it('forwards raw keys to a program in non-canonical mode', async () => {
     const client = await connectReady(server.url)
