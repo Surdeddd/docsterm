@@ -10,7 +10,7 @@ It speaks WebSocket protocol v2 and stays compatible with v1 clients.
 
 ## Quick start
 
-Requirements: Node.js 22 or newer, Docker, and an image with a POSIX `sh` and `stty` that knows `rows` and `cols`; the server also calls `printf` and `kill`, which dash, BusyBox ash and bash have built in (Alpine, BusyBox and Debian images all qualify).
+Requirements: Node.js 22 or newer, Docker, and an image with a POSIX `sh` and `stty` that knows `rows` and `cols`; the server also calls `printf`, `kill` and `[` (`test`), which dash, BusyBox ash and bash have built in (Alpine, BusyBox and Debian images all qualify).
 
 ```sh
 pnpm install            # from the repository root (the example is a workspace package)
