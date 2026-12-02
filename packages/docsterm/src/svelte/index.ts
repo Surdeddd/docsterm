@@ -58,8 +58,8 @@ export interface DocsTerminalInstance extends DocsTerminalExports {
 interface DocsTerminalComponent {
   new (options: DocsTerminalConstructorOptions): DocsTerminalInstance
   (internal: unknown, props: DocsTerminalProps & { $$events?: DocsTerminalEvents }): DocsTerminalExports & {
-    $set?: unknown
-    $on?: unknown
+    $set?(props: Partial<DocsTerminalProps>): void
+    $on?(type: string, callback: (event: CustomEvent) => void): () => void
   }
   z_$$bindings?: ''
 }

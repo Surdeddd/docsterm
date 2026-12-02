@@ -897,6 +897,20 @@ describe('docsterm/svelte types', () => {
     expectTypeOf<Own>().toEqualTypeOf<Option | 'onReady' | 'onError' | 'id' | 'title' | 'role' | 'class' | 'style'>()
   })
 
+  it('is assignable to the Component type of Svelte', () => {
+    expectTypeOf(DocsTerminal).toExtend<Component<DocsTerminalProps, DocsTerminalExports>>()
+    const asComponent: Component<DocsTerminalProps, DocsTerminalExports> = DocsTerminal
+    expect(asComponent).toBe(DocsTerminal)
+  })
+
+  it('type-checks as the argument of mount() and gives the exports back', () => {
+    const exports = mount(DocsTerminal, { target, props: { backend, theme: 'dark' } })
+    mounted.push(exports as unknown as Record<string, unknown>)
+    expectTypeOf(exports).toExtend<DocsTerminalExports>()
+    flushSync()
+    expect(widget().options).toMatchObject({ theme: 'dark' })
+  })
+
   it('takes the props of the widget, host attributes and the callbacks', () => {
     expectTypeOf<DocsTerminalProps>().toExtend<{
       backend?: Backend
