@@ -11,12 +11,17 @@ export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { ba
 
 type ControlKind = 'result' | 'queued' | 'ready'
 
+interface Control {
+  kind: ControlKind
+  params: number
+}
+
 const CONTROLS = {
-  run: 'result',
-  insert: 'queued',
-  focus: 'ready',
-  clear: 'queued',
-} as const satisfies Partial<Record<keyof DocsTerminal, ControlKind>>
+  run: { kind: 'result', params: 1 },
+  insert: { kind: 'queued', params: 1 },
+  focus: { kind: 'ready', params: 0 },
+  clear: { kind: 'queued', params: 0 },
+} as const satisfies Partial<Record<keyof DocsTerminal, Control>>
 
 type ControlName = keyof typeof CONTROLS
 
@@ -72,6 +77,11 @@ const notMounted = () => new DOMException('DocsTerminal is not mounted', 'AbortE
 
 const invoke = (terminal: DocsTerminal, name: ControlName, args: unknown[]): unknown =>
   (terminal[name] as Method).apply(terminal, args)
+
+const declared = (name: ControlName, call: Method): Method => {
+  const { params } = CONTROLS[name]
+  return Object.defineProperty((...args: unknown[]) => call(...args.slice(0, params)), 'length', { value: params })
+}
 
 type LiveName = (typeof LIVE_OPTIONS)[number]
 
@@ -158,11 +168,10 @@ export function createTerminalBinding(
     }
   }
 
-  const control =
-    (name: ControlName): Method =>
-    (...args) => {
+  const control = (name: ControlName): Method =>
+    declared(name, (...args) => {
       if (widget) return invoke(widget, name, args)
-      const kind: ControlKind = CONTROLS[name]
+      const { kind } = CONTROLS[name]
       if (kind === 'result') {
         return new Promise((resolve, reject) => {
           const item: Waiting = {
@@ -177,7 +186,7 @@ export function createTerminalBinding(
       if (kind === 'ready') whenReady.set(name, args)
       else waiting.push({ apply: (terminal) => invoke(terminal, name, args), fail: () => {} })
       return undefined
-    }
+    })
 
   const binding = {
     get terminal() {
@@ -225,7 +234,7 @@ export function createTerminalBinding(
 
 export function terminalHandle(binding: TerminalHandle): TerminalHandle {
   const methods = Object.fromEntries(
-    CONTROL_NAMES.map((name) => [name, (...args: unknown[]) => (binding[name] as Method)(...args)]),
+    CONTROL_NAMES.map((name) => [name, declared(name, (...args) => (binding[name] as Method)(...args))]),
   )
   return {
     get element() {

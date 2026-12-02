@@ -524,6 +524,45 @@ describe('createTerminalBinding', () => {
     await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
   })
 
+  it('forwards to the widget exactly the parameters its methods declare, with the arity of those methods', async () => {
+    const spies = {
+      run: vi.spyOn(FakeWidget.prototype, 'run'),
+      insert: vi.spyOn(FakeWidget.prototype, 'insert'),
+      focus: vi.spyOn(FakeWidget.prototype, 'focus'),
+      clear: vi.spyOn(FakeWidget.prototype, 'clear'),
+    }
+    type Loose = Record<'run' | 'insert' | 'focus' | 'clear', (...args: unknown[]) => unknown>
+    const early = bind({})
+    const earlyHandle = terminalHandle(early) as unknown as Loose
+    void earlyHandle.insert('before', 'extra', 1)
+    early.attach(host)
+    early.update({ backend })
+    const binding = bind({ backend })
+    binding.attach(document.createElement('div'))
+    const handle = terminalHandle(binding) as unknown as Loose
+    await handle.run('a', 'extra', 1)
+    handle.insert('b', 'extra', 1)
+    handle.focus('event-ish', 1)
+    handle.clear('extra')
+    await (binding as unknown as Loose).run('c', 'extra', 1)
+    ;(binding as unknown as Loose).insert('d', 'extra', 1)
+    ;(binding as unknown as Loose).focus('event-ish', 1)
+    ;(binding as unknown as Loose).clear('extra')
+    expect(spies.run.mock.calls).toEqual([['a'], ['c']])
+    expect(spies.insert.mock.calls).toEqual([['before'], ['b'], ['d']])
+    expect(spies.focus.mock.calls).toEqual([[], []])
+    expect(spies.clear.mock.calls).toEqual([[], []])
+    const { DocsTerminal: Real } = await vi.importActual<typeof import('../src/docs-terminal.js')>(
+      '../src/docs-terminal.js',
+    )
+    const arities = (target: Loose) => [target.run.length, target.insert.length, target.focus.length, target.clear.length]
+    expect(arities(Real.prototype as unknown as Loose)).toEqual([1, 1, 0, 0])
+    expect([arities(handle), arities(binding as unknown as Loose)]).toEqual([
+      [1, 1, 0, 0],
+      [1, 1, 0, 0],
+    ])
+  })
+
   it('derives the option, live option and control lists from the widget types', () => {
     expectTypeOf<(typeof LIVE_OPTIONS)[number]>().toEqualTypeOf<keyof DocsTerminalLiveOptions>()
     expectTypeOf<(typeof OPTION_NAMES)[number]>().toEqualTypeOf<keyof DocsTerminalOptions>()
