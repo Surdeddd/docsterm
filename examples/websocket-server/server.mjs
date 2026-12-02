@@ -23,27 +23,60 @@ const DOCKER_SWEEP_MS = 5 * 60 * 1000
 const BUCKET_CLEANUP_MS = 60_000
 const PARENT_POLL_MS = 1000
 
-const FRAME = /^\s+at (?:(.+?) \()?(.+?):(\d+):\d+\)?$/
 const SERVER_DIR = fileURLToPath(new URL('.', import.meta.url))
+const callSites = new WeakMap()
 
 const clean = (value) => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
 
+const headerOf = (error) => {
+  try {
+    return Error.prototype.toString.call(error)
+  } catch {
+    return 'Error'
+  }
+}
+
+Error.prepareStackTrace = (error, sites) => {
+  if (error !== null && typeof error === 'object') callSites.set(error, sites)
+  return `${headerOf(error)}${sites.map((site) => `\n    at ${site}`).join('')}`
+}
+
 const placeOf = (file) => {
-  const path = file.startsWith('file://') ? fileURLToPath(file) : file
+  if (typeof file !== 'string' || file === '') return 'unknown'
+  let path = file
+  if (file.startsWith('file://')) {
+    try {
+      path = fileURLToPath(file)
+    } catch {
+      path = file
+    }
+  }
   return path.startsWith(SERVER_DIR) ? path.slice(SERVER_DIR.length) : path
 }
 
+const frameOf = (site) => {
+  const name = site.getFunctionName() ?? '<anonymous>'
+  const type = site.isToplevel() || site.isConstructor() ? null : site.getTypeName()
+  return {
+    function: (type ? `${type}.${name}` : name).replace(/\s+/g, '_'),
+    at: `${placeOf(site.getFileName())}:${site.getLineNumber() ?? 0}`,
+  }
+}
+
 const framesOf = (error) => {
-  if (typeof error?.stack !== 'string') return []
-  const header = typeof error.message === 'string' ? error.message.split('\n').length : 1
-  return error.stack
-    .split('\n')
-    .slice(header)
-    .flatMap((line) => {
-      const match = FRAME.exec(line)
-      if (!match) return []
-      return [{ function: (match[1] ?? '<anonymous>').replace(/\s+/g, '_'), at: `${placeOf(match[2])}:${match[3]}` }]
-    })
+  if (error === null || typeof error !== 'object') return []
+  try {
+    void error.stack
+  } catch {
+    return []
+  }
+  return (callSites.get(error) ?? []).flatMap((site) => {
+    try {
+      return [frameOf(site)]
+    } catch {
+      return []
+    }
+  })
 }
 
 let outputClosed = false

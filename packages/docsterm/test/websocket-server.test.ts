@@ -1866,7 +1866,12 @@ describe('websocket reference server: connection limits and startup', () => {
     }
   })
 
-  it('logs the stack frames of an uncaught error without its message', async () => {
+  it.each([
+    ['an error with frame-shaped lines in its message', 'plain', 'Error', true],
+    ['an error whose message changed after its stack was formatted', 'message', 'Error', true],
+    ['an error whose stack was replaced', 'stack', 'Error', false],
+    ['a thrown object with a stack', 'object', 'Thrown', false],
+  ] as const)('logs the stack frames of %s without reader text', async (_, kind, name, serverFrame) => {
     const dir = mkdtempSync(join(tmpdir(), 'docsterm-crash-'))
     const inject = join(dir, 'inject.mjs')
     writeFileSync(
@@ -1875,15 +1880,23 @@ describe('websocket reference server: connection limits and startup', () => {
         'const now = Date.now',
         'let armed = false',
         "process.on('SIGUSR2', () => { armed = true })",
+        "const fake = '\\n    at READERfn (/reader/READER.mjs:1:1)'",
         'Date.now = () => {',
         '  if (!armed) return now()',
         '  armed = false',
-        "  throw new Error('typed by a reader\\n    at fake (/reader/input.mjs:1:1)')",
+        "  if (process.env.CRASH_KIND === 'object') throw { name: 'Thrown', stack: `Thrown${fake}` }",
+        '  const error = new Error(`typed by a READER${fake}`)',
+        "  if (process.env.CRASH_KIND === 'stack') error.stack = `Error: x${fake}${fake}`",
+        "  if (process.env.CRASH_KIND === 'message') {",
+        '    void error.stack',
+        "    error.message = 'short'",
+        '  }',
+        '  throw error',
         '}',
         '',
       ].join('\n'),
     )
-    const crashing = await startServer({}, ['--import', pathToFileURL(inject).href])
+    const crashing = await startServer({ CRASH_KIND: kind }, ['--import', pathToFileURL(inject).href])
     try {
       const client = await connectReady(crashing.url)
       const ended = crashing.signal('SIGUSR2')
@@ -1892,10 +1905,10 @@ describe('websocket reference server: connection limits and startup', () => {
       expect(await ended).toBe(1)
       const logs = crashing.logs()
       expect({
-        crash: / crash error=Error code=none\n/.test(logs),
+        crash: logs.includes(` crash error=${name} code=none\n`),
         serverFrame: / crash-frame function=\S+ at=(?:server|session|limits|sandbox)\.mjs:\d+\n/.test(logs),
-        message: logs.includes('typed by a reader') || logs.includes('/reader/input.mjs'),
-      }).toEqual({ crash: true, serverFrame: true, message: false })
+        readerText: logs.includes('READER'),
+      }).toEqual({ crash: true, serverFrame, readerText: false })
     } finally {
       removeSandboxDirsOf(crashing.pid)
       rmSync(dir, { recursive: true, force: true })
