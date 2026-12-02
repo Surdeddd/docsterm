@@ -99,9 +99,12 @@ const locate = (ctx: CommandContext, operand: string): Located => {
   }
 }
 
+const removedCwd = (ctx: CommandContext, operand: string): boolean =>
+  operand.startsWith('.') && operand.split('/').every((part) => part === '' || part === '.') && !ctx.fs.exists(ctx.cwd)
+
 const isDirOperand = (ctx: CommandContext, operand: string): boolean => {
   const located = locate(ctx, operand)
-  return 'path' in located && ctx.fs.isDir(located.path)
+  return 'path' in located && (ctx.fs.isDir(located.path) || removedCwd(ctx, operand))
 }
 
 type Input = { text: string } | { error: string }
@@ -120,7 +123,7 @@ export const readOperand = (ctx: CommandContext, operand: string): Input => {
   if ('error' in located) return located
   const { path } = located
   if (standardStream(path) === 0) return { text: takeStdin(ctx) }
-  if (ctx.fs.isDir(path)) return { error: EISDIR }
+  if (ctx.fs.isDir(path) || removedCwd(ctx, operand)) return { error: EISDIR }
   if (operand.endsWith('/') && ctx.fs.isFile(path)) return { error: ENOTDIR }
   const text = ctx.fs.read(path)
   return text === null ? { error: missingReason(ctx, path) } : { text }
@@ -129,6 +132,7 @@ export const readOperand = (ctx: CommandContext, operand: string): Input => {
 const writeOperand = (ctx: CommandContext, io: Streams, operand: string, text: string, append: boolean): string | null => {
   const located = locate(ctx, operand)
   if ('error' in located) return located.error
+  if (removedCwd(ctx, operand)) return EISDIR
   const stream = standardStream(located.path)
   if (stream === 1) io.out(text)
   else if (stream === 2) io.note(text)
@@ -575,9 +579,8 @@ const ls = withOptions(LS_SPEC, (ctx, options, io) => {
   const operands = options.operands.length > 0 ? options.operands : ['.']
   const files: Listed[] = []
   const dirs: Listed[] = []
-  const removed = !ctx.fs.exists(ctx.cwd)
   for (const operand of operands) {
-    if (removed && operand.startsWith('.') && operand.split('/').every((part) => part === '' || part === '.')) {
+    if (removedCwd(ctx, operand)) {
       const entry = { name: operand, path: ctx.cwd, isDir: true }
       if (has('d')) files.push(entry)
       else dirs.push(entry)
@@ -1116,7 +1119,7 @@ const touch = withOptions(TOUCH_SPEC, (ctx, options, io) => {
       unset(operand, ctx.fs.isFile(path) ? ENOTDIR : missingReason(ctx, path))
       continue
     }
-    if (ctx.fs.exists(path)) continue
+    if (ctx.fs.exists(path) || removedCwd(ctx, operand)) continue
     if (noCreate) {
       unset(operand, missingReason(ctx, path))
       continue
@@ -1174,6 +1177,10 @@ const mkdir = withOptions(MKDIR_SPEC, (ctx, options, io) => {
       io.err(`mkdir: cannot create directory '${operand}': ${located.error}\n`)
       continue
     }
+    if (removedCwd(ctx, operand)) {
+      io.err(`mkdir: cannot create directory '${operand}': File exists\n`)
+      continue
+    }
     try {
       ctx.fs.mkdir(located.path)
       if (options.flags.has('v')) io.out(`mkdir: created directory '${operand}'\n`)
@@ -1225,7 +1232,8 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
       continue
     }
     const { path } = located
-    if (!ctx.fs.exists(path)) {
+    const gone = removedCwd(ctx, operand)
+    if (!gone && !ctx.fs.exists(path)) {
       if (!has('f')) io.err(`rm: cannot remove '${operand}': ${missingReason(ctx, path)}\n`)
       continue
     }
@@ -1233,7 +1241,7 @@ const rm = withOptions(RM_SPEC, (ctx, options, io) => {
       if (!has('f')) io.err(`rm: cannot remove '${operand}': ${ENOTDIR}\n`)
       continue
     }
-    const isDir = ctx.fs.isDir(path)
+    const isDir = gone || ctx.fs.isDir(path)
     if (isDir && !recursive) {
       if (!has('d')) {
         io.err(`rm: cannot remove '${operand}': ${EISDIR}\n`)
@@ -1282,6 +1290,7 @@ interface Transfer {
   target: string
   targetPath: string
   targetError?: string
+  merging?: boolean
 }
 
 const planTransfers = (ctx: CommandContext, command: string, operands: readonly string[], io: Streams): Transfer[] => {
@@ -1297,7 +1306,8 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
   const located = locate(ctx, destination)
   const destinationPath = 'path' in located ? located.path : ''
   const targetError = 'error' in located ? located.error : undefined
-  const intoDirectory = targetError === undefined && ctx.fs.isDir(destinationPath)
+  const gone = removedCwd(ctx, destination)
+  const intoDirectory = targetError === undefined && (gone || ctx.fs.isDir(destinationPath))
   const sources = operands.slice(0, -1)
   if (sources.length > 1 && !intoDirectory) {
     const reason =
@@ -1320,6 +1330,7 @@ const planTransfers = (ctx: CommandContext, command: string, operands: readonly 
       sourceError,
       target: joinDisplay(destination, name),
       targetPath: dot ? destinationPath : joinPath(destinationPath, name),
+      ...(gone ? { targetError: ENOENT, merging: dot } : {}),
     }
   })
 }
@@ -1359,7 +1370,11 @@ const copyOne = (ctx: CommandContext, transfer: Transfer, options: ParsedOptions
       return
     }
     if (transfer.targetError !== undefined) {
-      io.err(`cp: cannot create directory '${target}': ${transfer.targetError}\n`)
+      const children = transfer.merging ? (ctx.fs.list(sourcePath) ?? []) : null
+      for (const name of children ?? ['']) {
+        const what = name === '' || ctx.fs.isDir(joinPath(sourcePath, name)) ? 'directory' : 'regular file'
+        io.err(`cp: cannot create ${what} '${name === '' ? target : joinDisplay(target, name)}': ${transfer.targetError}\n`)
+      }
       return
     }
     if (targetPath === sourcePath) {
@@ -1882,7 +1897,7 @@ const grepTargets = (
     const located = locate(ctx, operand)
     if ('error' in located) return [{ name: operand, input: located }]
     const { path } = located
-    const directory = ctx.fs.isDir(path)
+    const directory = ctx.fs.isDir(path) || removedCwd(ctx, operand)
     if (recursive && directory) {
       return isDotOperand(operand) || enter(displayBase(operand)) ? collect(path, operand) : []
     }
@@ -2423,7 +2438,7 @@ const find: ShellCommand = (ctx) => {
       continue
     }
     const { path } = located
-    if (!ctx.fs.exists(path)) {
+    if (!ctx.fs.exists(path) && !removedCwd(ctx, root)) {
       io.err(`find: '${root}': ${missingReason(ctx, path)}\n`)
       continue
     }

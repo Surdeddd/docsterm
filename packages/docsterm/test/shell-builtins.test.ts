@@ -2133,6 +2133,46 @@ describe('review round 1', () => {
   })
 })
 
+describe('review round 2', () => {
+  describe('. in a removed working directory [N-1]', () => {
+    const removed = async (line: string): Promise<{ result: unknown; entries: string[] }> => {
+      const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+      await shell.run('mkdir d; cd d; rm -r ../d')
+      const before = (await shell.run('ls -R /project')) as BackendRunResult
+      const result = await shell.run(line)
+      const after = (await shell.run('ls -R /project')) as BackendRunResult
+      return { result, entries: after.output === before.output ? [] : [before.output, after.output] }
+    }
+    const rows: Array<[string, string, number]> = [
+      ['cp ../nums.txt .', "cp: cannot create regular file './nums.txt': No such file or directory", 1],
+      ['cp ../nums.txt ./.', "cp: cannot create regular file '././nums.txt': No such file or directory", 1],
+      ['mv ../nums.txt .', "mv: cannot move '../nums.txt' to './nums.txt': No such file or directory", 1],
+      ['mv ../src .', "mv: cannot move '../src' to './src': No such file or directory", 1],
+      ['cp -r ../src .', "cp: cannot create directory './src': No such file or directory", 1],
+      [
+        'cp -r ../src/. .',
+        "cp: cannot create regular file '././config.ts': No such file or directory\n" +
+          "cp: cannot create regular file '././index.ts': No such file or directory",
+        1,
+      ],
+      ['touch .', '', 0],
+      ['mkdir .', "mkdir: cannot create directory '.': File exists", 1],
+      ['mkdir -p .', '', 0],
+      ['echo hi | tee .', 'tee: .: Is a directory\nhi', 1],
+      ['sort -o . ../nums.txt', 'sort: open failed: .: Is a directory', 2],
+      ['uniq ../nums.txt .', 'uniq: .: Is a directory', 1],
+      ['cat .', 'cat: .: Is a directory', 1],
+      ['rm -r .', "rm: refusing to remove '.' or '..' directory: skipping '.'", 1],
+      ['rm .', "rm: cannot remove '.': Is a directory", 1],
+      ['find .', '.', 0],
+    ]
+
+    it.each(rows)('%s changes nothing', async (line, output, exitCode) => {
+      expect(await removed(line)).toEqual({ result: { output, exitCode }, entries: [] })
+    })
+  })
+})
+
 describe('golden table through createShellBackend', () => {
   const backend = () =>
     createShellBackend({
