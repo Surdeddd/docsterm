@@ -25,6 +25,7 @@ import __main__
 import _pyodide
 import pyodide
 
+__main__.__dict__.pop('_pyodide_core', None)
 _compiler = codeop.CommandCompiler()
 _compiler.compiler.flags |= ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
 _state = {

@@ -1221,6 +1221,13 @@ describe('pyodide backend output ownership', () => {
   beforeAll(() => backend.init(host), BOOT_TIMEOUT)
   afterAll(() => backend.dispose())
 
+  it("starts with the dir() of CPython's REPL", async () => {
+    expect(await capture(backend, 'dir()')).toEqual({
+      text: "['__builtins__', '__doc__', '__loader__', '__name__', '__package__', '__spec__']\n",
+      exitCode: 0,
+    })
+  }, RUN_TIMEOUT)
+
   it('shows late prints of an earlier command in the command that is running when they arrive', async () => {
     const code = [
       'import asyncio, sys',
