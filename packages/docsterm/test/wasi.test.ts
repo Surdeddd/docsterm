@@ -944,8 +944,8 @@ describe('wasi preview1 host', () => {
     expect(codes).toEqual([8, 8, 8, 8, 8, 8, 8, 8])
   })
 
-  it('describes stdio as character devices with read and write rights', () => {
-    const stats: Array<{ code: number; filetype: number; base: bigint; inheriting: bigint }> = []
+  it('describes the fixed stdin as a non-terminal and stdout and stderr as character devices', () => {
+    const stats: Array<{ code: number; filetype: number; base: bigint; inheriting: bigint; statType: number }> = []
     exercise((tools) => {
       for (const fd of [0, 1, 2]) {
         const code = tools.call('fd_fdstat_get', fd, 256)
@@ -955,13 +955,14 @@ describe('wasi preview1 host', () => {
           filetype: view.getUint8(256),
           base: view.getBigUint64(264, true),
           inheriting: view.getBigUint64(272, true),
+          statType: (tools.call('fd_filestat_get', fd, 512), tools.view().getUint8(528)),
         })
       }
     })
     expect(stats).toEqual([
-      { code: 0, filetype: 2, base: 136314890n, inheriting: 0n },
-      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n },
-      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n },
+      { code: 0, filetype: 0, base: 136314890n, inheriting: 0n, statType: 0 },
+      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n, statType: 2 },
+      { code: 0, filetype: 2, base: 136314952n, inheriting: 0n, statType: 2 },
     ])
   })
 

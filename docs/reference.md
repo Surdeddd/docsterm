@@ -212,7 +212,7 @@ const backend = createWasiBackend({
 })
 ```
 
-The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdout and stderr (in order and streamed), exit codes, clocks, sleep and random numbers. Standard input is the fixed `stdin` option: what the reader types never reaches the program. Every other WASI call (files, sockets…) returns `ENOSYS`, so the program starts and takes its own error path: Rust's `std::fs` returns an error, Go's `os.ReadFile` fails, a hello world, argument parsing and `thread::sleep` work.
+The reader types `greet "Ada Lovelace"`. Supported: arguments, environment, stdout and stderr (in order and streamed), exit codes, clocks, sleep and random numbers. Standard input is the fixed `stdin` option: what the reader types never reaches the program, and stdin is not a terminal (`isatty(0)` is false, as for `program < file`), while stdout and stderr are. Every other WASI call (files, sockets…) returns `ENOSYS`, so the program starts and takes its own error path: Rust's `std::fs` returns an error, Go's `os.ReadFile` fails, a hello world, argument parsing and `thread::sleep` work.
 
 - One program per line. Quotes, backslash escapes and `#` comments work; a trailing `\` or an open quote continues with the `'> '` prompt; blank and comment-only lines are allowed.
 - Pipes, redirects, `&&`, `;`, variables, backticks, parentheses or a second command on another line print `pipes, redirects and variables are not supported in this terminal` (exit 2). Another program name prints `name: command not found (this terminal runs greet)` (exit 127).

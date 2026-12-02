@@ -35,6 +35,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
   const INVAL = 28
   const NOSYS = 52
   const SPIPE = 70
+  const UNKNOWN = 0
   const CHARACTER_DEVICE = 2
   const STDIN_RIGHTS = 136314890n
   const STDOUT_RIGHTS = 136314952n
@@ -190,7 +191,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
       if (!isStdio(fd)) return BADF
       const data = view()
       data.setBigUint64(statPtr, 0n, true)
-      data.setUint8(statPtr, CHARACTER_DEVICE)
+      data.setUint8(statPtr, fd === 0 ? UNKNOWN : CHARACTER_DEVICE)
       data.setBigUint64(statPtr + 8, fd === 0 ? STDIN_RIGHTS : STDOUT_RIGHTS, true)
       data.setBigUint64(statPtr + 16, 0n, true)
       return SUCCESS
@@ -201,7 +202,7 @@ export function createWasiHost(options: WasiHostOptions): WasiHost {
       if (!isStdio(fd)) return BADF
       const data = view()
       for (let offset = 0; offset < 64; offset += 8) data.setBigUint64(statPtr + offset, 0n, true)
-      data.setUint8(statPtr + 16, CHARACTER_DEVICE)
+      data.setUint8(statPtr + 16, fd === 0 ? UNKNOWN : CHARACTER_DEVICE)
       data.setBigUint64(statPtr + 24, 1n, true)
       return SUCCESS
     },
