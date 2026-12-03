@@ -53,7 +53,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
   @Input() welcome?: string
   @Input() ariaLabel?: string
   @Input() screenReaderMode?: boolean
-  @Input('aria-label') protected ariaLabelAttribute?: string
+  @Input('aria-label') ariaLabelAttribute?: string
 
   @Output() readonly terminalReady = new EventEmitter<DocsTerminal>()
   @Output() readonly terminalError = new EventEmitter<unknown>()

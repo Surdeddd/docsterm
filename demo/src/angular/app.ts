@@ -69,6 +69,7 @@ interface Notification {
           <docsterm-terminal
             id="angular-terminal"
             class="terminal-slot"
+            [aria-label]="text.ariaLabel"
             [backend]="backend()"
             [locale]="locale"
             [theme]="terminalTheme()"

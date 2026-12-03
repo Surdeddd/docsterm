@@ -471,7 +471,29 @@ describe('DocsTerminalComponent handle', () => {
       Omit<TerminalHandle, 'element'>
     >()
     expectTypeOf<DocsTerminalComponent['element']>().toEqualTypeOf<TerminalHandle['element']>()
-    expectTypeOf<'ariaLabelAttribute'>().not.toExtend<keyof DocsTerminalComponent>()
+    expectTypeOf<keyof DocsTerminalComponent>().toEqualTypeOf<
+      | 'backend'
+      | 'ai'
+      | 'locale'
+      | 'theme'
+      | 'fontFamily'
+      | 'fontSize'
+      | 'pageContext'
+      | 'welcome'
+      | 'ariaLabel'
+      | 'screenReaderMode'
+      | 'ariaLabelAttribute'
+      | 'terminalReady'
+      | 'terminalError'
+      | 'terminalEvent'
+      | 'element'
+      | 'run'
+      | 'insert'
+      | 'focus'
+      | 'clear'
+      | 'ngDoCheck'
+      | 'ngOnDestroy'
+    >()
   })
 
   it('is reachable through a template reference variable', async () => {

@@ -15,6 +15,7 @@ export interface AngularStrings {
   noTerminal: string
   back: string
   terminalLabel: string
+  ariaLabel: string
 }
 
 const en: AngularStrings = {
@@ -32,6 +33,7 @@ const en: AngularStrings = {
   noTerminal: 'The terminal is unmounted.',
   back: 'back to the demo',
   terminalLabel: 'shell - docsterm/angular',
+  ariaLabel: 'Orbit shell',
 }
 
 const ru: AngularStrings = {
@@ -49,6 +51,7 @@ const ru: AngularStrings = {
   noTerminal: 'Терминал размонтирован.',
   back: 'назад к демо',
   terminalLabel: 'shell - docsterm/angular',
+  ariaLabel: 'Оболочка Orbit',
 }
 
 export const getAngularStrings = (locale: Locale): AngularStrings => (locale === 'ru' ? ru : en)
