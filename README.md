@@ -124,6 +124,11 @@ A browser tab is not a Linux machine. Anything written in JavaScript or compiled
 - [Control API](docs/reference.md#control-api) — Methods, events and run reports of a terminal
 - [Run buttons](docs/reference.md#run-buttons) — Turn code blocks of a page into Run buttons
 - [React](docs/reference.md#react) — The `<DocsTerminal>` component and keeping the backend stable
+- [Vue](docs/reference.md#vue) — The `<DocsTerminal>` component for Vue 3: props, events and the template ref
+- [Svelte](docs/reference.md#svelte) — The `DocsTerminal` component and the `docsTerminal` action, for Svelte 4 and 5
+- [Solid](docs/reference.md#solid) — The components for Solid 2 and for Solid 1 and SolidStart
+- [Preact](docs/reference.md#preact) — The `<DocsTerminal>` component for Preact 10 and 11
+- [Angular](docs/reference.md#angular) — The standalone `DocsTerminalComponent`: inputs, outputs and the handle
 - [The `<docs-terminal>` element](docs/reference.md#the-docs-terminal-element) — The custom element for any framework or plain HTML
 - [Widget options](docs/reference.md#widget-options) — Every option of the widget
 - [Writing a backend](docs/reference.md#writing-a-backend) — The `Backend` contract, with interactive programs
@@ -158,7 +163,7 @@ pnpm probe                          # packs the library and checks it in clean p
 node scripts/sync-readme.mjs        # regenerates packages/docsterm/README.md from this file
 ```
 
-The demo understands `?ai=mock` (the AI flow offline), `?locale=en` or `?locale=ru`, `?theme=light` or `?theme=dark`, and `?isolated`, which makes the dev and preview servers send the cross-origin isolation headers so Python keeps its variables on Ctrl+C; `/react.html` is the React check page. The e2e suite runs Python offline from `node_modules/pyodide`; only the `pip install` test needs the network (`cdn.jsdelivr.net`, `pypi.org`).
+The demo understands `?ai=mock` (the AI flow offline), `?locale=en` or `?locale=ru`, `?theme=light` or `?theme=dark`, and `?isolated`, which makes the dev and preview servers send the cross-origin isolation headers so Python keeps its variables on Ctrl+C; `/react.html`, `/vue.html`, `/svelte.html`, `/solid.html`, `/preact.html` and `/angular.html` are the check pages of the React, Vue, Svelte, Solid 2, Preact and Angular components (`docsterm/solid-v1` has none). The e2e suite runs Python offline from `node_modules/pyodide`; only the `pip install` test needs the network (`cdn.jsdelivr.net`, `pypi.org`).
 
 The repository needs Node.js 22.22.3+, 24.15+ or 26 and pnpm 11.22. The reference WebSocket server has its own [README](./examples/websocket-server/README.md).
 

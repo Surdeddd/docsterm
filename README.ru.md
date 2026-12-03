@@ -124,6 +124,11 @@ defineDocsTerminal()
 - [Управляющий API](docs/reference.ru.md#управляющий-api) — Методы, события и отчёты о запусках терминала
 - [Кнопки запуска](docs/reference.ru.md#кнопки-запуска) — Превратить блоки кода страницы в кнопки запуска
 - [React](docs/reference.ru.md#react) — Компонент `<DocsTerminal>` и стабильный бэкенд
+- [Vue](docs/reference.ru.md#vue) — Компонент `<DocsTerminal>` для Vue 3: пропсы, события и ref шаблона
+- [Svelte](docs/reference.ru.md#svelte) — Компонент `DocsTerminal` и действие `docsTerminal` для Svelte 4 и 5
+- [Solid](docs/reference.ru.md#solid) — Компоненты для Solid 2 и для Solid 1 и SolidStart
+- [Preact](docs/reference.ru.md#preact) — Компонент `<DocsTerminal>` для Preact 10 и 11
+- [Angular](docs/reference.ru.md#angular) — Standalone-компонент `DocsTerminalComponent`: входы, выходы и хэндл
 - [Элемент `<docs-terminal>`](docs/reference.ru.md#элемент-docs-terminal) — Пользовательский элемент для любого фреймворка и обычного HTML
 - [Опции виджета](docs/reference.ru.md#опции-виджета) — Все опции виджета
 - [Свой бэкенд](docs/reference.ru.md#свой-бэкенд) — Контракт `Backend`, интерактивные программы
@@ -158,7 +163,7 @@ pnpm probe                          # пакует библиотеку и пр�
 node scripts/sync-readme.mjs        # заново создаёт packages/docsterm/README.md из README.md
 ```
 
-Демо понимает `?ai=mock` (AI без сети), `?locale=en` или `?locale=ru`, `?theme=light` или `?theme=dark` и `?isolated`: с ним серверы разработки и предпросмотра отдают заголовки межсайтовой изоляции, и Python сохраняет переменные после Ctrl+C; `/react.html` — проверочная страница для React. Набор e2e запускает Python без сети из `node_modules/pyodide`; сеть (`cdn.jsdelivr.net`, `pypi.org`) нужна только тесту `pip install`.
+Демо понимает `?ai=mock` (AI без сети), `?locale=en` или `?locale=ru`, `?theme=light` или `?theme=dark` и `?isolated`: с ним серверы разработки и предпросмотра отдают заголовки межсайтовой изоляции, и Python сохраняет переменные после Ctrl+C; `/react.html`, `/vue.html`, `/svelte.html`, `/solid.html`, `/preact.html` и `/angular.html` — проверочные страницы компонентов для React, Vue, Svelte, Solid 2, Preact и Angular (у `docsterm/solid-v1` её нет). Набор e2e запускает Python без сети из `node_modules/pyodide`; сеть (`cdn.jsdelivr.net`, `pypi.org`) нужна только тесту `pip install`.
 
 Репозиторию нужен Node.js 22.22.3+, 24.15+ или 26 и pnpm 11.22. У сервера-образца для WebSocket свой [README](./examples/websocket-server/README.ru.md).
 

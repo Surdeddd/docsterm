@@ -1030,11 +1030,11 @@ The full reference and the Astro/Starlight, Lit, Qwik and plain-HTML recipes are
 
 ## Widget options
 
-`new DocsTerminal(options)` and the React component take:
+`new DocsTerminal(options)` and the framework components (props, inputs in Angular) take:
 
 | Option | Type | Default | Live |
 | --- | --- | --- | --- |
-| `backend` | `Backend` | required | no: create a new terminal (React and the element remount) |
+| `backend` | `Backend` | required | no: create a new terminal (the framework components and the element remount) |
 | `ai` | `AIProvider` | none: `#` lines go to the backend and `explain` is unavailable | yes |
 | `locale` | `'en'` or `'ru'` | the browser language (`ru*` gives Russian, anything else English) | yes |
 | `theme` | `'light'`, `'dark'`, `'auto'` or a `TerminalTheme` | `'auto'` | yes |

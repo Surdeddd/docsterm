@@ -304,7 +304,10 @@ Svelte 4 слушает события вместо колбэк-пропсов:
   {backend}
   theme="auto"
   on:ready={(event) => event.detail.focus()}
-  on:error={(event) => console.error(event.detail)}
+  on:error={(event) => {
+    event.preventDefault()
+    console.error(event.detail)
+  }}
   style="height: 320px"
 />
 ```
@@ -603,7 +606,7 @@ import Shell from '../components/Shell.tsx'
 `docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`): опции — это входы (inputs), три уведомления — выходы (outputs), а хэндл — публичные методы. Поддерживаются Angular 18.0 и новее (с 18 по 22), с zone.js и без него, и серверный рендеринг Angular; что и когда запускали, сказано в [справочнике](./reference.ru.md#angular). Peer-зависимость `@angular/core` необязательна, с диапазоном `*`, так что приложение на более старом Angular всё равно может установить docsterm, например ради элемента `<docs-terminal>`.
 
 ```sh
-npm install docsterm
+npm install docsterm @xterm/xterm
 ```
 
 Подключите таблицу стилей xterm один раз на всё приложение: в массиве `styles` файла `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) или в начале `src/styles.css`:

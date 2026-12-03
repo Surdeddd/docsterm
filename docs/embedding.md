@@ -304,7 +304,10 @@ Svelte 4 listens with events instead of callback props:
   {backend}
   theme="auto"
   on:ready={(event) => event.detail.focus()}
-  on:error={(event) => console.error(event.detail)}
+  on:error={(event) => {
+    event.preventDefault()
+    console.error(event.detail)
+  }}
   style="height: 320px"
 />
 ```
@@ -603,7 +606,7 @@ import Shell from '../components/Shell.tsx'
 `docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`): the options are inputs, the three notifications are outputs, and the handle is public methods. Supported: Angular 18.0 and newer (18 to 22), with and without zone.js, and with Angular's server-side rendering; the [reference](./reference.md#angular) says what was run and when. The peer dependency `@angular/core` is optional with the range `*`, so an application on an older Angular can still install docsterm, for example for its `<docs-terminal>` element.
 
 ```sh
-npm install docsterm
+npm install docsterm @xterm/xterm
 ```
 
 Load the xterm stylesheet once for the whole application, in the `styles` array of `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) or at the top of `src/styles.css`:
