@@ -1,6 +1,13 @@
 import { createApp, h, ref } from 'vue'
-import { DocsTerminal } from 'docsterm/vue'
+import type { Backend } from 'docsterm'
+import { DocsTerminal, type DocsTerminalProps } from 'docsterm/vue'
 import { createShellBackend } from 'docsterm/shell'
+
+declare const late: Backend | undefined
+
+export const lateProps: DocsTerminalProps = { backend: late }
+
+export const withLateBackend = h(DocsTerminal, { backend: late })
 
 const terminal = ref<InstanceType<typeof DocsTerminal> | null>(null)
 

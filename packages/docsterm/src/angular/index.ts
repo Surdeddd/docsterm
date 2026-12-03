@@ -41,7 +41,7 @@ const hasListener = (emitter: EventEmitter<unknown>): boolean => emitter.observe
   encapsulation: ViewEncapsulation.None,
 })
 export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDestroy {
-  @Input() backend?: Backend
+  @Input() backend?: Backend | undefined
   @Input() ai?: AIProvider
   @Input() locale?: Locale
   @Input() theme?: ThemePreference

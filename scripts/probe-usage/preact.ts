@@ -1,6 +1,11 @@
 import { createRef, h } from 'preact'
+import type { Backend } from 'docsterm'
 import { createShellBackend } from 'docsterm/shell'
 import { DocsTerminal, type DocsTerminalHandle, type DocsTerminalProps } from 'docsterm/preact'
+
+declare const late: Backend | undefined
+
+export const withLateBackend = h(DocsTerminal, { backend: late })
 
 let handle: DocsTerminalHandle | null = null
 

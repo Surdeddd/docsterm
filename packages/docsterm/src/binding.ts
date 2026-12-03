@@ -8,7 +8,7 @@ export interface TerminalBindingCallbacks {
   onEvent?(event: DocsTerminalEvent): void
 }
 
-export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
+export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend | undefined }
 
 type ControlKind = 'result' | 'queued' | 'ready'
 

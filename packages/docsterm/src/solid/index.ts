@@ -37,7 +37,7 @@ export interface DocsTerminalHandle {
 
 export interface DocsTerminalProps
   extends Omit<DocsTerminalOptions, 'backend' | 'onEvent'>, HostAttributes, JSX.AriaAttributes, DataAttributes {
-  backend?: Backend
+  backend?: Backend | undefined
   ref?: Ref<DocsTerminalHandle>
   onReady?: (terminal: DocsTerminalWidget) => void
   onError?: (error: unknown) => void

@@ -44,7 +44,7 @@ export interface DocsTerminalHandle {
 }
 
 export interface DocsTerminalProps extends Omit<DocsTerminalOptions, 'backend' | 'onEvent'> {
-  backend?: Backend
+  backend?: Backend | undefined
 }
 
 export interface DocsTerminalComponent {

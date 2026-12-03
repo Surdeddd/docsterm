@@ -1,6 +1,11 @@
 import { createComponent } from 'solid-js'
+import type { Backend } from 'docsterm'
 import { createShellBackend } from 'docsterm/shell'
 import { DocsTerminal, type DocsTerminalHandle, type DocsTerminalProps } from 'docsterm/solid-v1'
+
+declare const late: Backend | undefined
+
+export const withLateBackend = createComponent(DocsTerminal, { backend: late })
 
 let handle: DocsTerminalHandle | undefined
 

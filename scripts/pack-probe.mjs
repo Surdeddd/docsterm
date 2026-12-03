@@ -433,6 +433,7 @@ async function checkTypes(dir, consumer, entries, wanted = () => true) {
         lib: ['es2022', 'dom', 'dom.iterable'],
         types: [],
         strict: true,
+        exactOptionalPropertyTypes: true,
         skipLibCheck: false,
         noEmit: true,
       },
