@@ -456,6 +456,13 @@ const maskedTextFrame = (text: string): Buffer => {
   return Buffer.concat([header, mask, masked])
 }
 
+const maskedPingFrame = (length: number): Buffer => {
+  const mask = randomBytes(4)
+  const masked = Buffer.alloc(length)
+  for (let index = 0; index < length; index += 1) masked[index] = mask[index % 4]!
+  return Buffer.concat([Buffer.from([0x89, 0x80 | length]), mask, masked])
+}
+
 const clients: Client[] = []
 const connect = async (url: string): Promise<Client> => {
   const client = await Client.open(url)
@@ -1955,6 +1962,49 @@ describe('websocket reference server: flow control and abuse limits', () => {
       await flow.stop()
     }
   }, 20_000)
+
+  it('closes a connection that floods ping frames and reads none of the answers', async () => {
+    const cap = 64 * 1024 * 1024
+    const pings = Buffer.concat(Array.from({ length: 512 }, () => maskedPingFrame(125)))
+    const flooded = await startServer({ READY_WAIT_MS: '1000' })
+    const socket = await upgradeSocket(flooded.port)
+    socket.on('error', () => undefined)
+    try {
+      await new Promise<void>((resolve) => {
+        let seen = ''
+        const read = (data: Buffer): void => {
+          seen += data.toString('latin1')
+          if (!seen.includes('"type":"ready"')) return
+          socket.off('data', read)
+          socket.pause()
+          resolve()
+        }
+        socket.on('data', read)
+      })
+      const sent = await new Promise<number>((resolve) => {
+        let bytes = 0
+        socket.once('close', () => resolve(bytes))
+        const pump = (): void => {
+          while (!socket.destroyed && bytes < cap) {
+            bytes += pings.length
+            if (!socket.write(pings)) {
+              socket.once('drain', pump)
+              return
+            }
+          }
+          if (!socket.destroyed) resolve(bytes)
+        }
+        pump()
+      })
+      expect(sent).toBeLessThan(cap)
+      await poll(() => flooded.logs().includes(' close conn=1 code=1006\n'), 'the flooding connection to be closed')
+      const client = await connectReady(flooded.url)
+      expect(await client.run(1, 'echo ok')).toMatchObject({ output: 'ok\r\n', code: 0 })
+    } finally {
+      socket.destroy()
+      await flooded.stop()
+    }
+  }, 60_000)
 
   it('limits the connection rate per client address', async () => {
     const rated = await startServer({ CONNECTS_PER_MINUTE_PER_IP: '3' })
