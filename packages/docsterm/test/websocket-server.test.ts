@@ -1750,12 +1750,27 @@ describe('websocket reference server: sessions', () => {
   })
 
   it('pauses a background job that floods the terminal between commands until the next command', async () => {
-    const client = await connectReady(server.url)
-    expect(await client.run(1, 'yes docsterm-flood | head -c 2000000 > /dev/tty &')).toMatchObject({ code: 0 })
-    await poll(() => server.logs().includes(' paused-idle-output '), 'the idle output pause')
-    expect((await client.run(2, 'wait; echo two')).output.endsWith('two\r\n')).toBe(true)
-    expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
-  })
+    const dir = mkdtempSync(join(tmpdir(), 'docsterm-slow-shell-'))
+    const env = join(dir, 'env.sh')
+    const shell = join(dir, 'sh')
+    writeFileSync(env, 'stty() { case "$*" in *icrnl*) sleep 0.3 ;; esac; command stty "$@"; }\n')
+    writeFileSync(shell, `#!/bin/sh\nENV=${env} exec /bin/sh "$@"\n`, { mode: 0o755 })
+    const flooded = await startServer({
+      LOCAL_SHELL: shell,
+      READY_WAIT_MS: '1000',
+      OUTPUT_LIMIT_BYTES: String(1024 * 1024 * 1024),
+    })
+    try {
+      const client = await connectReady(flooded.url)
+      expect(await client.run(1, 'yes docsterm-flood > /dev/tty &')).toMatchObject({ code: 0 })
+      await poll(() => flooded.logs().includes(' paused-idle-output '), 'the idle output pause')
+      expect((await client.run(2, 'kill $!; wait; echo two')).output.endsWith('two\r\n')).toBe(true)
+      expect(await client.run(3, 'echo three')).toMatchObject({ output: 'three\r\n', code: 0 })
+    } finally {
+      await flooded.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it('reports exit N and continues in a fresh sandbox', async () => {
     const client = await connectReady(server.url)
