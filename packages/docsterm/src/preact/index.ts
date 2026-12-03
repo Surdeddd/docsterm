@@ -76,6 +76,8 @@ function lend(ref: DocsTerminalProps['ref'], handle: DocsTerminalHandle): Releas
 }
 
 class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandle {
+  static displayName = 'DocsTerminal'
+
   declare run: DocsTerminalHandle['run']
   declare insert: DocsTerminalHandle['insert']
   declare focus: DocsTerminalHandle['focus']

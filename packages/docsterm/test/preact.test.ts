@@ -540,6 +540,10 @@ describe('DocsTerminal preact component', () => {
     expectTypeOf<DocsTerminalProps['ref']>().toEqualTypeOf<Ref<DocsTerminalHandle> | undefined>()
   })
 
+  it('is named DocsTerminal for the devtools and the debug messages', () => {
+    expect(DocsTerminal.displayName).toBe('DocsTerminal')
+  })
+
   it('exposes run, insert, focus and clear through a ref object', async () => {
     const ref = createRef<DocsTerminalHandle>()
     await show(terminal({ ref, backend }))
