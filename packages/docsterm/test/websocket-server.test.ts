@@ -938,7 +938,6 @@ describe('websocket reference server: pty writer', () => {
     await poll(() => pty.bytes() === 1, 'the first byte')
     writer.interrupt('\u0003')
     const during = writer.writeInput('bbbb')
-    pty.state.accept = Infinity
     pty.state.budget = Infinity
     await poll(() => pty.text().endsWith('\u0003'), 'the cut character and the interrupt')
     const after = writer.writeInput('cccc')
