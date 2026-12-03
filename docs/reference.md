@@ -761,7 +761,7 @@ The callback props are the main way in Svelte 5; the events (`on:ready`, `on:err
 | `clear()` | `() => void` |
 | `element` | `HTMLElement \| null`, read-only: the host `div`, `null` after destroy |
 
-Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; once the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. This holds right after Svelte 5's `mount()` too, before the component's effects have run; only a component destroyed before its effects ever ran leaves such a call waiting for good. Svelte 4 takes the methods off the instance when you `$destroy()` it.
+Calls made before the terminal exists, for example while `backend` is `undefined`, wait for it and are applied in order; once the component is destroyed `run()` rejects with an `AbortError` and the others do nothing. This holds right after Svelte 5's `mount()` too, before the component's effects have run; only a component destroyed before its effects ever ran leaves such a call waiting for good, for example with `unmount()` in the same synchronous run as `mount()`, or when it is mounted inside an effect whose owner is destroyed in the same flush. Svelte 4 takes the methods off the instance when you `$destroy()` it.
 
 **Action.** `use:docsTerminal={params}` with `params` of type `DocsTerminalActionParams`: the props above except the host attributes, with `onEvent` as a callback, plus
 
