@@ -798,7 +798,7 @@ describe('DocsTerminal preact component with the real widget', { timeout: 30_000
     await until(() => onReady.mock.calls.length > 0)
     expect(await ref.current?.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
     const term = open.mock.contexts[0] as xterm.Terminal
-    await until(() => screen(term).at(-1) === '$ ')
+    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ')
     const before = screen(term)
     await show(props('#ffffff', second))
     expect(await ref.current?.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
