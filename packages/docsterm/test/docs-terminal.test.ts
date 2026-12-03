@@ -3,6 +3,7 @@ import * as xterm from '@xterm/xterm'
 import * as fitAddon from '@xterm/addon-fit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DocsTerminal } from '../src/docs-terminal.js'
+import { TerminalSession } from '../src/terminal-session.js'
 import { darkTheme, lightTheme } from '../src/theme.js'
 import type {
   AIProvider,
@@ -90,6 +91,12 @@ const until = async (check: () => boolean, label: string) => {
 const settleScreen = async (term: XTerm, last: string) => {
   await until(() => screen(term).at(-1) === last, `a last row of ${JSON.stringify(last)}`)
   await flush(term)
+}
+
+const layOut = () => {
+  const host = element.firstElementChild as HTMLElement
+  host.getClientRects = () => [new DOMRect(0, 0, 800, 400)] as unknown as DOMRectList
+  return host
 }
 
 const backend = (overrides: Partial<Backend> = {}): Backend => ({
@@ -316,6 +323,49 @@ describe('DocsTerminal options', () => {
     widget.dispose()
   })
 
+  it('survives a backend whose dispose throws and still tears the terminal down', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { widget } = await mounted({
+      backend: backend({
+        dispose: () => {
+          throw new Error('dispose blew up')
+        },
+      }),
+    })
+    expect(() => widget.dispose()).not.toThrow()
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(widget.element).toBeNull()
+    expect(element.children).toHaveLength(0)
+  })
+
+  it('reads the page context when the AI request starts and keeps the fields set by setPageContext', async () => {
+    const suggest = vi.fn(async (_input: SuggestInput) => ({ command: 'ls', explanation: '' }))
+    const ai: AIProvider = { id: 'x', suggestCommand: suggest, explainError: async () => '' }
+    const heading = document.createElement('h2')
+    try {
+      document.title = 'Page A'
+      const { widget, term } = await mounted({ ai })
+      document.title = 'Page B'
+      heading.textContent = 'Deploy'
+      document.body.append(heading)
+      term.input('#list files\r')
+      await until(() => suggest.mock.calls.length === 1, 'the first request')
+      expect(suggest.mock.calls[0]?.[0].context).toMatchObject({ title: 'Page B', headings: ['Deploy'] })
+      await settleScreen(term, 'run it? [y/N] ')
+      term.input('n\r')
+      await settleScreen(term, '$ ')
+      widget.setPageContext({ title: 'x' })
+      document.title = 'Page C'
+      term.input('#list files\r')
+      await until(() => suggest.mock.calls.length === 2, 'the second request')
+      expect(suggest.mock.calls[1]?.[0].context).toMatchObject({ title: 'x', headings: ['Deploy'] })
+      widget.dispose()
+    } finally {
+      heading.remove()
+      document.title = ''
+    }
+  })
+
   it('welcomes without AI hints when no AI is configured', async () => {
     const widget = new DocsTerminal({ backend: backend() })
     await widget.mount(element)
@@ -379,9 +429,11 @@ describe('DocsTerminal live options', () => {
 
   it('changes the font live and fits the terminal to the new cell size', async () => {
     const { widget, term } = await mounted({ fontSize: 15 })
+    layOut()
     vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 61, rows: 19 })
     widget.setOptions({ fontSize: 18, fontFamily: 'Fira Code' })
     expect([term.options.fontSize, term.options.fontFamily]).toEqual([18, 'Fira Code'])
+    await flush(term)
     expect([term.cols, term.rows]).toEqual([61, 19])
     widget.setOptions({ fontSize: undefined, fontFamily: undefined })
     expect([term.options.fontSize, term.options.fontFamily]).toEqual([14, 'monospace'])
@@ -883,11 +935,16 @@ describe('DocsTerminal layout', () => {
     const fitSpy = vi.spyOn(FitAddonClass.prototype, 'fit')
     try {
       const { widget, term } = await mounted({ fontSize: 13 })
+      layOut()
+      vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 61, rows: 19 })
+      const reflow = vi.spyOn(TerminalSession.prototype, 'reflow')
       const setFontSize = vi.spyOn(term.options, 'fontSize', 'set')
       const before = fitSpy.mock.calls.length
       loaded()
-      await sleep(10)
+      await until(() => fitSpy.mock.calls.length > before, 'the fit after the fonts')
+      await flush(term)
       expect(setFontSize.mock.calls).toEqual([[14], [13]])
+      expect(reflow).toHaveBeenCalledTimes(1)
       expect(fitSpy.mock.calls.length).toBe(before + 1)
       expect(fitSpy.mock.invocationCallOrder.at(-1)).toBeGreaterThan(setFontSize.mock.invocationCallOrder.at(-1) ?? 0)
       expect(term.options.fontSize).toBe(13)
@@ -895,5 +952,60 @@ describe('DocsTerminal layout', () => {
     } finally {
       Reflect.deleteProperty(document, 'fonts')
     }
+  })
+
+  it('does not fit while the host has no layout box', async () => {
+    const fit = vi.spyOn(FitAddonClass.prototype, 'fit')
+    vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 61, rows: 19 })
+    const { widget, term } = await mounted()
+    widget.setOptions({ fontSize: 15 })
+    await flush(term)
+    expect(fit).not.toHaveBeenCalled()
+    expect([term.cols, term.rows]).toEqual([80, 24])
+    widget.dispose()
+  })
+
+  it('ignores a size too small to use and warns once about a host without height', async () => {
+    const { widget, term } = await mounted()
+    layOut()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const reflow = vi.spyOn(TerminalSession.prototype, 'reflow')
+    vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 2, rows: 1 })
+    widget.setOptions({ fontSize: 15 })
+    widget.setOptions({ fontSize: 16 })
+    await flush(term)
+    expect(reflow).not.toHaveBeenCalled()
+    expect([term.cols, term.rows]).toEqual([80, 24])
+    expect(warn.mock.calls).toEqual([
+      ['docsterm: the terminal container has no height; give it one (for example style="height: 320px")'],
+    ])
+    widget.dispose()
+  })
+
+  it('ignores a size too small to use without warning when the host has a height', async () => {
+    const { widget, term } = await mounted()
+    const host = layOut()
+    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 300 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 2, rows: 1 })
+    widget.setOptions({ fontSize: 15 })
+    await flush(term)
+    expect(warn).not.toHaveBeenCalled()
+    expect([term.cols, term.rows]).toEqual([80, 24])
+    widget.dispose()
+  })
+
+  it('fits a usable size through exactly one reflow and lays the banner out again', async () => {
+    const { widget, term } = await mounted()
+    layOut()
+    const reflow = vi.spyOn(TerminalSession.prototype, 'reflow')
+    vi.spyOn(FitAddonClass.prototype, 'proposeDimensions').mockReturnValue({ cols: 61, rows: 19 })
+    widget.setOptions({ fontSize: 15 })
+    await flush(term)
+    await settleScreen(term, '$ ')
+    expect(reflow).toHaveBeenCalledTimes(1)
+    expect([term.cols, term.rows]).toEqual([61, 19])
+    expect(screen(term)).toEqual(['welcome', 'loading environment...', '$ '])
+    widget.dispose()
   })
 })

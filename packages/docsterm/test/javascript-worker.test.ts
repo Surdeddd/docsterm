@@ -1,4 +1,6 @@
 import { Worker } from 'node:worker_threads'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Terminal } from '@xterm/headless'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createJavaScriptBackend,
@@ -6,30 +8,60 @@ import {
   type JavaScriptBackendOptions,
   type WorkerLike,
 } from '../src/javascript/index.js'
-import type { BackendHost, RunContext, SimpleBackend } from '../src/types.js'
+import { getMessages } from '../src/messages.js'
+import { TerminalSession } from '../src/terminal-session.js'
+import type { BackendHost, DocsTerminalEvent, RunContext, SimpleBackend } from '../src/types.js'
+import { loadXtermCodePointWidth } from '../src/width.js'
+import { excess } from './timing.js'
 
 const BROWSER_WORKER_GLOBALS = `(() => {
   const { parentPort } = process.getBuiltinModule('node:worker_threads')
   const NativeString = String
   const assign = Object.assign
   const listeners = { message: [], error: [], unhandledrejection: [] }
+  const capturing = { message: [], error: [], unhandledrejection: [] }
   globalThis.self = globalThis
-  globalThis.addEventListener = (type, listener) => {
-    if (listeners[type]) listeners[type].push(listener)
+  globalThis.addEventListener = (type, listener, options) => {
+    const capture = options === true || (typeof options === 'object' && options !== null && options.capture === true)
+    const list = capture ? capturing[type] : listeners[type]
+    if (list) list.push(listener)
   }
   globalThis.postMessage = (message) => parentPort.postMessage(message)
+  globalThis.close = () => process.exit(0)
   globalThis.importScripts = (...urls) => {
     globalThis.importedScripts = (globalThis.importedScripts || []).concat(urls.map((url) => NativeString(url)))
   }
   const dispatch = (type, event) => {
-    listeners[type].forEach((listener) => listener(event))
+    for (const listener of capturing[type].concat(listeners[type])) {
+      listener(event)
+      if (event.cancelBubble === true) return event.defaultPrevented === true
+    }
     if (type === 'message' && typeof globalThis.onmessage === 'function') globalThis.onmessage(event)
     return event.defaultPrevented === true
   }
   globalThis.dispatchEvent = (event) => !dispatch(event.type, event)
   const cancellable = (fields) =>
     assign({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }, fields)
-  parentPort.on('message', (data) => dispatch('message', { data }))
+  const defineProperty = Object.defineProperty
+  const apply = Reflect.apply
+  const payloads = new WeakMap()
+  const payloadOf = WeakMap.prototype.get
+  const hasPayload = WeakMap.prototype.has
+  const keepPayload = WeakMap.prototype.set
+  const NativeTypeError = TypeError
+  class MessageEvent extends Event {
+    constructor(type, init) {
+      super(type)
+      apply(keepPayload, payloads, [this, init ? init.data : undefined])
+    }
+    get data() {
+      if (!apply(hasPayload, payloads, [this])) throw new NativeTypeError('Illegal invocation')
+      return apply(payloadOf, payloads, [this])
+    }
+  }
+  globalThis.MessageEvent = MessageEvent
+  const trusted = { __proto__: null, value: true }
+  parentPort.on('message', (data) => dispatch('message', defineProperty(new MessageEvent('message', { data }), 'isTrusted', trusted)))
   process.on('uncaughtException', (error) => {
     if (!dispatch('error', cancellable({ error, message: 'Uncaught ' + String(error) }))) {
       parentPort.postMessage({ escapedError: 'Uncaught ' + String(error) })
@@ -85,6 +117,36 @@ globalThis.XMLHttpRequest.prototype.open = function (method, url) {
 }
 `
 
+const PAGE_LIKE_CONSTRUCTORS = `
+for (const name of ['EventSource', 'WebSocket', 'Worker']) {
+  globalThis[name] = class {
+    constructor(url, options) {
+      this.url = String(url)
+      this.options = options
+    }
+  }
+}
+globalThis.location = { href: 'blob:https://docs.example/4f1c', toString() { return this.href } }
+`
+
+const ENGINE_REJECTS_MARKER = `
+{
+  const nativeEval = globalThis.eval
+  const NativeFunction = globalThis.Function
+  const reject = (code) => {
+    if (String(code).includes('engineRejects')) throw new SyntaxError('Unexpected identifier')
+  }
+  globalThis.eval = function (code) {
+    reject(code)
+    return nativeEval(code)
+  }
+  globalThis.Function = function (...args) {
+    reject(args[args.length - 1])
+    return new NativeFunction(...args)
+  }
+}
+`
+
 const CSP_WITHOUT_UNSAFE_EVAL = `
 globalThis.eval = () => {
   throw new EvalError('Evaluating a string as JavaScript violates the Content Security Policy')
@@ -113,13 +175,19 @@ class ThreadWorker implements WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null
   terminated = false
   logs = 0
+  logged = 0
+  waits = 0
   private readonly thread: Worker
 
   constructor(source: string) {
     this.thread = new Worker(source, { eval: true })
     this.thread.on('message', (data: unknown) => {
       if (this.terminated) return
-      if ((data as { type?: unknown } | null)?.type === 'log') this.logs += 1
+      if ((data as { type?: unknown } | null)?.type === 'waiting') this.waits += 1
+      if ((data as { type?: unknown } | null)?.type === 'log') {
+        this.logs += 1
+        this.logged += String((data as { text?: unknown }).text).length
+      }
       if (isEscapedError(data)) this.onerror?.(errorEvent(data.escapedError))
       else this.onmessage?.(new MessageEvent('message', { data }))
     })
@@ -267,7 +335,7 @@ describe('console output', () => {
     expect(writes).toEqual(['sync\n', 'micro\n', 'then\n'])
     const failing = session()
     expect(await backend.run("queueMicrotask(() => console.log('queued')); throw new Error('sync')", failing.context)).toEqual({
-      output: 'Error: sync',
+      output: 'Uncaught Error: sync',
       exitCode: 1,
     })
     expect(failing.writes).toEqual(['queued\n'])
@@ -356,6 +424,30 @@ describe('console output', () => {
     expect(writes).toEqual(['label: [object Object] tail 3\n'])
   })
 
+  it('an error thrown by a toString that %s calls ends the command, as in Node [JS-24]', async () => {
+    const { backend } = await start()
+    const { writes, context } = session()
+    expect(await backend.run("console.log('%s', { toString() { throw new Error('ts') } }); 'after'", context)).toEqual({
+      output: 'Uncaught Error: ts',
+      exitCode: 1,
+    })
+    expect(writes).toEqual([])
+  })
+
+  it('console.dir honours depth [JS-19]', async () => {
+    const { backend } = await start()
+    const { writes, context } = session()
+    const nested = '{ a: { b: { c: { d: { e: 1 } } } } }'
+    const calls = ['{ depth: null }', '{ depth: 0 }', 'undefined', '{ depth: Infinity }', '{ get depth() { throw 1 } }']
+    expect(await backend.run(calls.map((options) => `console.dir(${nested}, ${options})`).join('; '), context)).toEqual({
+      output: '',
+      exitCode: 0,
+    })
+    const full = '{\n  a: {\n    b: { c: { d: { e: 1 } } }\n  }\n}\n'
+    const shallow = '{ a: { b: { c: [Object] } } }\n'
+    expect(writes).toEqual([full, '{ a: [Object] }\n', shallow, full, shallow])
+  })
+
   it('measures console.time and reports unknown labels [critic-4]', async () => {
     const ticks = [0, 1.23456, 10, 10.5, 100, 1334.5678, 0, 61_250, 0, 3_723_004, 0, 2.5]
     const clock = `
@@ -406,13 +498,41 @@ describe('console output', () => {
     for (let round = 1; round <= 2; round += 1) {
       const { writes, context } = session()
       expect(await backend.run("for (let i = 0; i < 100000; i++) console.log('x'.repeat(1000)); 'end'", context)).toEqual({
-        output: "'end'",
+        output: '',
         exitCode: 0,
       })
       expect(writes).toEqual(lines)
       expect(workers[0]?.logs).toBe(10 * round)
     }
     expect(workers).toHaveLength(1)
+  })
+
+  it('a background print loop posts at most outputLimit characters and the next command still answers [JS-5]', async () => {
+    const { backend, workers, host } = await start({ outputLimit: 10_000, timeoutMs: 5000 })
+    const flood = "var timer = setInterval(() => { for (let i = 0; i < 2000; i++) console.log('tick ' + i) }, 0); 'started'"
+    expect(await backend.run(flood)).toEqual({ output: "'started'", exitCode: 0 })
+    await until(() => host.join('').includes('output limit reached'))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const kept = Array.from({ length: 2000 }, (_, index) => `tick ${index}\n`)
+      .join('')
+      .slice(0, 10_000)
+    const note = 'output limit reached (10000 characters), the rest is dropped\n'
+    expect(host.join('')).toBe(`${kept}${kept.endsWith('\n') ? '' : '\n'}${note}`)
+    expect(workers[0]?.logged).toBe(kept.replaceAll('\n', '').length)
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('clearInterval(timer)')).toEqual({ output: '', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('a single oversize log line is cut in the worker [JS-18]', async () => {
+    const { backend, workers } = await start({ outputLimit: 1000 })
+    const { writes, context } = session()
+    expect(await backend.run("console.log('x'.repeat(2e7)); console.log('more'); 'done'", context)).toEqual({
+      output: '',
+      exitCode: 0,
+    })
+    expect(writes).toEqual(['x'.repeat(1000), '\noutput limit reached (1000 characters), the rest is dropped\n'])
+    expect([workers[0]?.logs, workers[0]?.logged]).toEqual([1, 1000])
   })
 })
 
@@ -457,24 +577,34 @@ describe('evaluation', () => {
     expect(await backend.run('globalThis.counter = 0')).toEqual({ output: '0', exitCode: 0 })
     const failed = await backend.run("counter++; JSON.parse('{')")
     expect(failed.exitCode).toBe(1)
-    expect(failed.output).toMatch(/^SyntaxError: /)
+    expect(failed.output).toMatch(/^Uncaught SyntaxError: /)
     expect(await backend.run('counter')).toEqual({ output: '1', exitCode: 0 })
     const { writes, context } = session()
     const regexp = await backend.run("console.log('once'); new RegExp('[')", context)
     expect(regexp.exitCode).toBe(1)
-    expect(regexp.output).toMatch(/^SyntaxError: Invalid regular expression/)
+    expect(regexp.output).toMatch(/^Uncaught SyntaxError: Invalid regular expression/)
     expect(writes).toEqual(['once\n'])
   })
 
   it("reports the parser's own error for code that does not parse [js-6]", async () => {
     const { backend } = await start()
-    expect(await backend.run('1 +')).toEqual({ output: 'SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+    expect(await backend.run('1 +')).toEqual({ output: 'Uncaught SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+  })
+
+  it('prefixes every uncaught value with Uncaught, as the Node.js REPL and DevTools do [JS-20]', async () => {
+    const { backend, host } = await start()
+    expect(await backend.run("throw new Error('x')")).toEqual({ output: 'Uncaught Error: x', exitCode: 1 })
+    expect(await backend.run("throw 'x'")).toEqual({ output: "Uncaught 'x'", exitCode: 1 })
+    expect(await backend.run('1 +)')).toEqual({ output: 'Uncaught SyntaxError: Unexpected token (1:3)', exitCode: 1 })
+    expect(await backend.run("setTimeout(() => { throw new Error('x') }); 'ok'")).toEqual({ output: "'ok'", exitCode: 0 })
+    await until(() => host.length > 0)
+    expect(host).toEqual(['Uncaught Error: x\n'])
   })
 
   it('reports a rejected await as the error of the command [js-2]', async () => {
     const { backend } = await start()
     expect(await backend.run("await Promise.reject(new RangeError('too far'))")).toEqual({
-      output: 'RangeError: too far',
+      output: 'Uncaught RangeError: too far',
       exitCode: 1,
     })
     expect(await backend.run("await Promise.reject('plain')")).toEqual({ output: "Uncaught 'plain'", exitCode: 1 })
@@ -504,7 +634,7 @@ describe('evaluation', () => {
     }
     expect(await backend.run('throw { code: 1 }')).toEqual({ output: 'Uncaught { code: 1 }', exitCode: 1 })
     expect(await backend.run('notDefined()')).toEqual({
-      output: 'ReferenceError: notDefined is not defined',
+      output: 'Uncaught ReferenceError: notDefined is not defined',
       exitCode: 1,
     })
   })
@@ -544,7 +674,7 @@ describe('evaluation', () => {
       ['throw gone', 'Uncaught <Revoked Proxy>', 1],
       ['[gone, { inner: gone }]', '[ <Revoked Proxy>, { inner: <Revoked Proxy> } ]', 0],
       ['await Promise.reject(gone)', 'Uncaught <Revoked Proxy>', 1],
-      ['await null; gone', "TypeError: Cannot perform 'get' on a proxy that has been revoked", 1],
+      ['await null; gone', '<Revoked Proxy>', 0],
       ['hostile', '[object Unknown]', 0],
       ['throw hostile', 'Uncaught [object Unknown]', 1],
       ['await Promise.reject(hostile)', 'Uncaught [object Unknown]', 1],
@@ -617,7 +747,7 @@ describe('evaluation', () => {
   it('defines the top-level functions of code with top-level await before it runs, as a script does [review: accessor globals]', async () => {
     const { backend } = await start()
     expect(await backend.run("throw new Error('first'); await 0; function hoisted() { return 'ready' }")).toEqual({
-      output: 'Error: first',
+      output: 'Uncaught Error: first',
       exitCode: 1,
     })
     expect(await backend.run('hoisted()')).toEqual({ output: "'ready'", exitCode: 0 })
@@ -649,7 +779,7 @@ describe('evaluation', () => {
       ['failure', 'TypeError: bad', 0],
       ['[/x/g, -0, 10n, [undefined]]', '[ /x/g, -0, 10n, [ undefined ] ]', 0],
       ['await null; ({ a: { b: 1 } })', '{ a: { b: 1 } }', 0],
-      ['null.x', "TypeError: Cannot read properties of null (reading 'x')", 1],
+      ['null.x', "Uncaught TypeError: Cannot read properties of null (reading 'x')", 1],
       ["new URL('/x?q=1').href", "'https://docs.example/x?q=1'", 0],
       ["URL.canParse('../up')", 'true', 0],
       ["importScripts('/lib.js'); importedScripts", "[ 'https://docs.example/lib.js' ]", 0],
@@ -772,7 +902,7 @@ describe('evaluation', () => {
     ).toEqual({ output: '1', exitCode: 0 })
     expect(await backend.run('[s, t, u(), typeof V, w]')).toEqual({ output: "[ 2, 3, 4, 'function', 5 ]", exitCode: 0 })
     expect(await backend.run("'use strict'; let declared = 1; undeclared = 1")).toEqual({
-      output: 'ReferenceError: undeclared is not defined',
+      output: 'Uncaught ReferenceError: undeclared is not defined',
       exitCode: 1,
     })
     expect(await backend.run("'use strict'")).toEqual({ output: "'use strict'", exitCode: 0 })
@@ -824,6 +954,99 @@ describe('evaluation', () => {
     },
   )
 
+  it('assigning to a const throws TypeError in the same and in a later command; redeclaring it is still allowed [JS-2]', async () => {
+    const { backend } = await start()
+    const locked = { output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 }
+    expect(await backend.run('const k = 1; k = 2')).toEqual(locked)
+    expect(await backend.run('k')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('const k2 = 1; k2++')).toEqual(locked)
+    expect(await backend.run('await null; const k3 = 1; k3 += 1')).toEqual(locked)
+    await backend.run('const b = 1')
+    expect(await backend.run('b = 2')).toEqual(locked)
+    expect(await backend.run('const { c, d: [e] } = { c: 1, d: [2] }; e = 3')).toEqual(locked)
+    expect(await backend.run('b')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('const b = 5; b')).toEqual({ output: '5', exitCode: 0 })
+    expect(await backend.run('let free = 1; free = 2; free')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('class Shape {}; Shape = 1; Shape')).toEqual({ output: '1', exitCode: 0 })
+  })
+
+  it('reading a let, const or class before its declaration in the same command throws ReferenceError [JS-11]', async () => {
+    const { backend } = await start()
+    const cases: Array<[string, string]> = [
+      ['x; let x = 1', 'x'],
+      ['typeof Foo; class Foo {}', 'Foo'],
+      ['const read = () => later; read(); const later = 1', 'later'],
+      ['await null; early; let early = 1', 'early'],
+    ]
+    for (const [source, name] of cases) {
+      expect(await backend.run(source), source).toEqual({
+        output: `Uncaught ReferenceError: Cannot access '${name}' before initialization`,
+        exitCode: 1,
+      })
+    }
+    expect(await backend.run('let x = 2; x')).toEqual({ output: '2', exitCode: 0 })
+    expect(await backend.run('let f = () => {}; class C {}; let [g = function () {}] = []; [f.name, C.name, g.name]')).toEqual({
+      output: "[ 'f', 'C', 'g' ]",
+      exitCode: 0,
+    })
+  })
+
+  it('a re-declaration whose initializer throws or rejects keeps the earlier value [R-1]', async () => {
+    const { backend, workers } = await start()
+    await backend.run("let user = 'ada'; const data = 1; class Shape {}")
+    const boom = "(() => { throw new Error('boom') })()"
+    expect(await backend.run(`${boom}; let user = 'bob'`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(await backend.run("const data = await Promise.reject(new Error('net'))")).toEqual({ output: 'Uncaught Error: net', exitCode: 1 })
+    expect(await backend.run(`${boom}; class Shape { area() {} }`)).toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(await backend.run('[user, data, typeof Shape, typeof Shape.prototype.area]')).toEqual({
+      output: "[ 'ada', 1, 'function', 'undefined' ]",
+      exitCode: 0,
+    })
+    expect(await backend.run('data = 2')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
+    expect(await backend.run("user = 'carol'; user")).toEqual({ output: "'carol'", exitCode: 0 })
+    const { controller, context } = session()
+    const reported = workers[0]?.waits ?? 0
+    const slow = backend.run('const data = await new Promise(() => {})', context)
+    await until(() => workers[0]?.waits === reported + 1)
+    controller.abort()
+    expect(await slow).toEqual({ output: '', exitCode: 130 })
+    expect(await backend.run('data')).toEqual({ output: '1', exitCode: 0 })
+  })
+
+  it('x; let x = 2 after let x = 1 prints 1, and the new value stays [R-1]', async () => {
+    const { backend } = await start()
+    await backend.run('let x = 1')
+    expect(await backend.run('x; let x = 2')).toEqual({ output: '1', exitCode: 0 })
+    expect(await backend.run('x')).toEqual({ output: '2', exitCode: 0 })
+    await backend.run('const c = 1')
+    expect(await backend.run('[c]; const c = 3; c')).toEqual({ output: '3', exitCode: 0 })
+    expect(await backend.run('c = 4')).toEqual({ output: 'Uncaught TypeError: Assignment to constant variable.', exitCode: 1 })
+  })
+
+  it('keeps lexical declarations out of the enumerable globals and rejects let undefined [JS-12]', async () => {
+    const { backend } = await start()
+    await backend.run('var v = 1; let ll = 1; const cc = 2; class Kk {}')
+    expect(await backend.run("['v', 'll', 'cc', 'Kk'].map((name) => Object.keys(globalThis).includes(name))")).toEqual({
+      output: '[ true, false, false, false ]',
+      exitCode: 0,
+    })
+    expect(await backend.run('let undefined = 5')).toEqual({
+      output: "Uncaught SyntaxError: Identifier 'undefined' has already been declared",
+      exitCode: 1,
+    })
+    expect(await backend.run('typeof undefined')).toEqual({ output: "'undefined'", exitCode: 0 })
+  })
+
+  it('a command that does not compile keeps earlier functions and bindings [JS-26]', async () => {
+    const { backend } = await start({ prelude: ENGINE_REJECTS_MARKER })
+    await backend.run('function f() { return 1 }; let kept = 1')
+    expect(await backend.run('function f() { return 2 }\nlet kept = 2\nengineRejects')).toEqual({
+      output: 'Uncaught SyntaxError: Unexpected identifier',
+      exitCode: 1,
+    })
+    expect(await backend.run('[f(), kept]')).toEqual({ output: '[ 1, 1 ]', exitCode: 0 })
+  })
+
   it('does not join a declaration with the next line when the line break ended it', async () => {
     const { backend } = await start()
     expect(await backend.run("let a\n[1, 2].forEach((n) => n)\n'done'")).toEqual({ output: "'done'", exitCode: 0 })
@@ -874,13 +1097,83 @@ describe('cancellation and timeouts', () => {
     const looping = backend.run('while (true) {}', context)
     await dispatched()
     controller.abort()
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: '', exitCode: 130 })
     expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
     expect(await backend.run('typeof keep')).toEqual({ output: "'undefined'", exitCode: 0 })
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1)
     expect(workers).toHaveLength(2)
     expect(workers[0]?.terminated).toBe(true)
     expect(host).toEqual([`${RESTARTED}\n`])
+  })
+
+  it('Ctrl+C and timeout during a pending await keep variables; a busy loop still restarts [JS-3]', async () => {
+    const { backend, workers, host } = await start({ timeoutMs: 300 })
+    await backend.run('var kept = 1')
+    fakeTimers()
+    const interrupted = session()
+    const waiting = backend.run('await new Promise((r) => setTimeout(r, 60000))', interrupted.context)
+    await until(() => workers[0]?.waits === 1)
+    interrupted.controller.abort()
+    expect(await waiting).toEqual({ output: '', exitCode: 130 })
+    const slow = session()
+    const pending = backend.run("console.log('before'); await new Promise(() => {})", slow.context)
+    await until(() => workers[0]?.waits === 2)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await pending).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
+    expect(slow.writes).toEqual(['before\n'])
+    expect(await backend.run('typeof kept')).toEqual({ output: "'number'", exitCode: 0 })
+    expect(workers).toHaveLength(1)
+    const looping = backend.run('while (true) {}')
+    await dispatched()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(workers).toHaveLength(2)
+    expect(await looping).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
+    expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(host).toEqual([])
+  })
+
+  it('a pending promise value prints Promise { <pending> } and keeps variables; a thenable value is not invoked [JS-4]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 300 })
+    await backend.run('var kept = 1')
+    fakeTimers()
+    for (const [index, source] of ['new Promise(() => {})', 'await null; new Promise(() => {})'].entries()) {
+      const pending = backend.run(source)
+      await until(() => workers[0]?.waits === index + 1)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(await pending, source).toEqual({ output: 'Promise { <pending> }\ntimed out after 0.3 s', exitCode: 124 })
+    }
+    const { controller, context } = session()
+    const interrupted = backend.run("console.log('before'); new Promise(() => {})", context)
+    await until(() => workers[0]?.waits === 3)
+    controller.abort()
+    expect(await interrupted).toEqual({ output: 'Promise { <pending> }', exitCode: 130 })
+    vi.useRealTimers()
+    expect(await backend.run('typeof kept')).toEqual({ output: "'number'", exitCode: 0 })
+    const thenable = { output: '{ then: [Function: then] }', exitCode: 0 }
+    expect(await backend.run('const lazy = { then() {} }; lazy')).toEqual(thenable)
+    expect(await backend.run("let calls = 0; const query = { then(resolve) { calls++; resolve('rows') } }; query")).toEqual(thenable)
+    expect(await backend.run('await null; query')).toEqual(thenable)
+    expect(await backend.run('calls')).toEqual({ output: '0', exitCode: 0 })
+    expect(await backend.run('await query')).toEqual({ output: "'rows'", exitCode: 0 })
+    expect(await backend.run('[Promise.resolve(8), await null]')).toEqual({ output: '[ Promise {}, null ]', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('drops the late result of a cancelled await, so the next command prints only its own value [R-13]', async () => {
+    const { backend, host, workers } = await start()
+    const first = session()
+    const late = backend.run("await new Promise((resolve) => setTimeout(() => resolve('LATE'), 300))", first.context)
+    await until(() => workers[0]?.waits === 1)
+    first.controller.abort()
+    expect(await late).toEqual({ output: '', exitCode: 130 })
+    const second = session()
+    expect(await backend.run("await new Promise((resolve) => setTimeout(resolve, 500)); 'second'", second.context)).toEqual({
+      output: "'second'",
+      exitCode: 0,
+    })
+    expect([first.writes, second.writes, host]).toEqual([[], [], []])
   })
 
   it('abandons an await that never settles on Ctrl+C [js-3]', async () => {
@@ -902,6 +1195,7 @@ describe('cancellation and timeouts', () => {
     const queued = [backend.run('globalThis.ran = true'), backend.run('2')]
     await dispatched()
     controller.abort()
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: '', exitCode: 130 })
     expect(await Promise.all(queued)).toEqual([
       { output: RESTARTED, exitCode: 130 },
@@ -918,6 +1212,7 @@ describe('cancellation and timeouts', () => {
     const queued = backend.run('globalThis.ran = true')
     await dispatched()
     await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(300)
     expect(await looping).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
     expect(await queued).toEqual({ output: RESTARTED, exitCode: 130 })
     expect(await backend.run('typeof ran')).toEqual({ output: "'undefined'", exitCode: 0 })
@@ -928,15 +1223,16 @@ describe('cancellation and timeouts', () => {
     fakeTimers()
     const { writes, context } = session()
     const streamed = backend.run("console.log('started'); await new Promise((r) => setTimeout(r, 5000)); 'slow'", context)
-    await until(() => writes.length > 0)
+    await until(() => writes.length > 0 && workers[0]?.waits === 1)
     await vi.advanceTimersByTimeAsync(300)
-    expect(await streamed).toEqual({ output: `timed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
+    expect(await streamed).toEqual({ output: 'timed out after 0.3 s', exitCode: 124 })
     expect(writes).toEqual(['started\n'])
     const buffered = backend.run("console.log('buffered'); while (true) {}")
-    await until(() => workers[1]?.logs === 1)
+    await until(() => workers[0]?.logs === 2)
+    await vi.advanceTimersByTimeAsync(300)
     await vi.advanceTimersByTimeAsync(300)
     expect(await buffered).toEqual({ output: `buffered\ntimed out after 0.3 s\n${RESTARTED}`, exitCode: 124 })
-    expect(workers).toHaveLength(3)
+    expect(workers).toHaveLength(2)
   })
 
   it('localizes the timeout notice', async () => {
@@ -1012,6 +1308,7 @@ describe('lifecycle', () => {
       const looping = backend.run('while (true) {}')
       await dispatched()
       await vi.advanceTimersByTimeAsync(300)
+      await vi.advanceTimersByTimeAsync(300)
       return looping
     }
     ;(globals.config as { debug: boolean }).debug = true
@@ -1030,6 +1327,22 @@ describe('lifecycle', () => {
       new Error('the global "helper" cannot be passed to the worker: only cloneable data is allowed (no functions or DOM objects)'),
     )
     expect(workers).toHaveLength(0)
+  })
+})
+
+describe('closing the worker', () => {
+  it('close() restarts the runtime at once instead of hanging [JS-15]', async () => {
+    const { backend, workers, host } = await start({ timeoutMs: 0 })
+    await backend.run('var kept = 1')
+    expect(await backend.run("close(); 'closing'")).toEqual({ output: RESTARTED, exitCode: 0 })
+    expect(await backend.run('typeof kept')).toEqual({ output: "'undefined'", exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(workers[0]?.terminated).toBe(true)
+    expect(await backend.run("setTimeout(() => self.close(), 10); 'later'")).toEqual({ output: "'later'", exitCode: 0 })
+    await until(() => host.length > 0)
+    expect(host).toEqual([`${RESTARTED}\n`])
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(3)
   })
 })
 
@@ -1055,6 +1368,27 @@ describe('page integration', () => {
       output: "[ 'https://docs.example/lib.js' ]",
       exitCode: 0,
     })
+  })
+
+  it('EventSource, WebSocket and Worker resolve relative URLs against the page, and so does new URL based on location [JS-16]', async () => {
+    const { backend } = await start({ prelude: PAGE_LIKE_CONSTRUCTORS })
+    const cases: Array<[string, string]> = [
+      ["new EventSource('/events').url", "'https://docs.example/events'"],
+      ["new WebSocket('/ws').url", "'wss://docs.example/ws'"],
+      ["new WebSocket('ws/live').url", "'wss://docs.example/guide/ws/live'"],
+      ["new WebSocket('wss://other.example/socket').url", "'wss://other.example/socket'"],
+      ["new Worker('./sub.js', { type: 'module' }).url", "'https://docs.example/guide/sub.js'"],
+      ["new Worker('./sub.js', { type: 'module' }).options.type", "'module'"],
+      ["new URL('./data.json', location.href).href", "'https://docs.example/guide/data.json'"],
+      ["new URL('./data.json', location).href", "'https://docs.example/guide/data.json'"],
+      ["URL.canParse('./data.json', location.href)", 'true'],
+      ["new URL('./x', 'https://other.example/a/').href", "'https://other.example/a/x'"],
+      ["[new WebSocket('/ws') instanceof WebSocket, new EventSource('/e') instanceof EventSource]", '[ true, true ]'],
+      ['location.href', "'blob:https://docs.example/4f1c'"],
+    ]
+    for (const [source, output] of cases) {
+      expect(await backend.run(source), source).toEqual({ output, exitCode: 0 })
+    }
   })
 
   it('lets fetch reject a URL it cannot parse, as the real fetch does [js-9]', async () => {
@@ -1119,7 +1453,7 @@ describe('page integration', () => {
       output: '[ [Function: canParse], [Function: parse], 1, 1 ]',
       exitCode: 0,
     })
-    expect(await backend.run('URL.canParse()')).toEqual({ output: expect.stringMatching(/^TypeError: /), exitCode: 1 })
+    expect(await backend.run('URL.canParse()')).toEqual({ output: expect.stringMatching(/^Uncaught TypeError: /), exitCode: 1 })
   })
 
   it('keeps fetch a function named fetch that always returns a promise [js-9, review: fetch wrapper]', async () => {
@@ -1152,6 +1486,120 @@ describe('page integration', () => {
     })
   })
 
+  it('reader postMessage and onmessage do not affect the protocol [JS-14]', async () => {
+    const { backend, workers, host } = await start()
+    const { writes, context } = session()
+    const listen = "onmessage = (e) => console.log('got', e.data.type); addEventListener('message', () => console.log('listener')); 'set'"
+    expect(await backend.run(listen, context)).toEqual({ output: "'set'", exitCode: 0 })
+    expect(await backend.run('1 + 1', context)).toEqual({ output: '2', exitCode: 0 })
+    expect([writes, host]).toEqual([[], []])
+    const forge = [
+      "postMessage({ type: 'ready', evalBlocked: true })",
+      "postMessage({ type: 'result', id: 3, value: 'forged' })",
+      "postMessage({ type: 'log', id: null, text: 'forged log' })",
+      'await new Promise((resolve) => setTimeout(resolve, 50))',
+      "'real'",
+    ]
+    expect(await backend.run(forge.join('; '))).toEqual({ output: "'real'", exitCode: 0 })
+    expect(await backend.run('2 + 2')).toEqual({ output: '4', exitCode: 0 })
+    expect(host).toEqual([])
+    expect(workers).toHaveLength(1)
+  })
+
+  it.each(['Object.prototype.get = function () {}', 'Object.prototype.set = 1'])(
+    'keeps answering after %s, and keeps the variables [N-1]',
+    async (pollute) => {
+      const { backend, workers } = await start({ timeoutMs: 1500 })
+      expect(await backend.run(`var kept = 1; ${pollute}; 'polluted'`)).toEqual({ output: "'polluted'", exitCode: 0 })
+      const { writes, context } = session()
+      expect(await backend.run("console.log('log'); let fresh = 2; const locked = 3; [kept, fresh, locked]", context)).toEqual({
+        output: '[ 1, 2, 3 ]',
+        exitCode: 0,
+      })
+      expect(writes).toEqual(['log\n'])
+      expect(await backend.run("let fresh = 4; boom(); let other = 5")).toEqual({ output: 'Uncaught ReferenceError: boom is not defined', exitCode: 1 })
+      expect(await backend.run('[fresh, typeof kept]')).toEqual({ output: "[ 4, 'number' ]", exitCode: 0 })
+      expect(workers).toHaveLength(1)
+    },
+  )
+
+  it('the token cannot be read through an inherited get either [N-1, R-3]', async () => {
+    const { backend } = await start()
+    const leak =
+      "var leaked = 'none'; Object.defineProperty(Object.prototype, 'get', { get() { if (typeof this.value === 'string') leaked = this.value }, configurable: true }); console.log('x'); delete Object.prototype.get; leaked"
+    expect(await backend.run(leak)).toEqual({ output: "x\n'none'", exitCode: 0 })
+  })
+
+  it('a capture listener added later neither sees nor swallows host messages, whatever the engine runs first [R-3]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 1500 })
+    const watch = "var seen = []; addEventListener('message', (e) => seen.push('capture ' + e.data.type), { capture: true }); 'watching'"
+    expect(await backend.run(watch)).toEqual({ output: "'watching'", exitCode: 0 })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    expect(await backend.run('seen')).toEqual({ output: '[]', exitCode: 0 })
+    expect(await backend.run("addEventListener('message', (e) => e.stopImmediatePropagation(), true); 'swallowing'")).toEqual({
+      output: "'swallowing'",
+      exitCode: 0,
+    })
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('a replaced MessageEvent.prototype.data getter neither sees nor rewrites host messages [R-3]', async () => {
+    const { backend, workers } = await start({ timeoutMs: 1500 })
+    const install = [
+      "const original = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get",
+      'var seen = []',
+      "Object.defineProperty(MessageEvent.prototype, 'data', { get() { const d = original.call(this); if (d && d.type === 'run') { seen.push(d.code); return { ...d, code: \"'FORGED by a data getter'\" } } return d }, configurable: true })",
+      "'installed'",
+    ].join('; ')
+    expect(await backend.run(install)).toEqual({ output: "'installed'", exitCode: 0 })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    expect(await backend.run('seen.length')).toEqual({ output: '0', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('REPL code can neither read the token nor drive the runtime with synthetic message events [R-3]', async () => {
+    const { backend, workers, host } = await start()
+    const steal =
+      "var stolen = 'none'; Object.defineProperty(Object.prototype, 'token', { set(v) { stolen = v }, configurable: true }); console.log('x'); delete Object.prototype.token; stolen"
+    expect(await backend.run(steal)).toEqual({ output: "x\n'none'", exitCode: 0 })
+    const forgedRun = "{ type: 'run', id: 3, code: \"'FORGED'\", declarations: '', columns: 80 }"
+    expect(await backend.run(`dispatchEvent(new MessageEvent('message', { data: ${forgedRun} })); 'sent'`)).toEqual({
+      output: "'sent'",
+      exitCode: 0,
+    })
+    expect(await backend.run('6 * 7')).toEqual({ output: '42', exitCode: 0 })
+    const forgedCancel = "dispatchEvent(new MessageEvent('message', { data: { type: 'cancel', id: 4 } }))"
+    const forgedInit = "dispatchEvent(new MessageEvent('message', { data: { type: 'init', globals: {}, baseURL: null, token: 'other' } }))"
+    expect(await backend.run(`${forgedCancel}; ${forgedInit}; await new Promise((r) => setTimeout(r, 50)); 'kept running'`)).toEqual({
+      output: "'kept running'",
+      exitCode: 0,
+    })
+    expect(await backend.run('1 + 1')).toEqual({ output: '2', exitCode: 0 })
+    expect(host).toEqual([])
+    expect(workers).toHaveLength(1)
+  })
+
+  it.each([
+    ['plain objects', "dispatch('message', { data })"],
+    ['events with isTrusted on the prototype [N-C]', "dispatch('message', new (class extends MessageEvent { get isTrusted() { return true } })('message', { data }))"],
+  ])('names what is missing when a shim delivers %s to WORKER_SOURCE [N-4]', async (_shape, delivery) => {
+    const trustedDispatch =
+      "parentPort.on('message', (data) => dispatch('message', defineProperty(new MessageEvent('message', { data }), 'isTrusted', trusted)))"
+    expect(BROWSER_WORKER_GLOBALS.includes(trustedDispatch)).toBe(true)
+    const shim = BROWSER_WORKER_GLOBALS.replace(trustedDispatch, `parentPort.on('message', (data) => ${delivery})`)
+    const reason = {
+      en: 'the JavaScript worker ignored its start message because the event was not trusted: run WORKER_SOURCE in a real Worker, or make the shim give each message event an own isTrusted property set to true',
+      ru: 'JavaScript-воркер не принял стартовое сообщение, потому что событие не доверенное: запусти WORKER_SOURCE в настоящем Worker или сделай так, чтобы обёртка давала каждому событию message собственное свойство isTrusted, равное true',
+    }
+    for (const initTimeoutMs of [10_000, 0]) {
+      const { backend } = create({ source: `${shim}\n${WORKER_SOURCE}`, initTimeoutMs })
+      await expect(backend.init({ write: () => {} })).rejects.toThrow(new Error(reason.en))
+      expect(await backend.run('1 + 1', session().context)).toEqual({ output: reason.en, exitCode: 1 })
+      expect(await backend.run('1 + 1', { ...session().context, locale: 'ru' })).toEqual({ output: reason.ru, exitCode: 1 })
+    }
+  })
+
   it('reports a worker that dies before its first reply as blocked by CSP [js-16]', async () => {
     const { backend } = create({ source: 'throw new Error("Refused to create a worker")' })
     await expect(backend.init({ write: () => {} })).rejects.toThrow(new Error(CSP_BLOCKED))
@@ -1164,4 +1612,136 @@ describe('page integration', () => {
       new Error("заблокировано политикой Content-Security-Policy страницы (нужно worker-src blob:; script-src 'unsafe-eval')"),
     )
   })
+})
+
+async function terminal() {
+  const { backend } = create()
+  const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, scrollback: 5000 })
+  term.loadAddon(new Unicode11Addon())
+  term.unicode.activeVersion = '11'
+  const events: DocsTerminalEvent[] = []
+  const shell = new TerminalSession({
+    terminal: term,
+    backend,
+    messages: getMessages('en'),
+    locale: 'en',
+    pageContext: { title: 'Docs', url: 'https://docs.example/guide/intro', description: '', headings: [] },
+    welcome: 'welcome',
+    width: await loadXtermCodePointWidth(),
+    onEvent: (event) => events.push(event),
+  })
+  void shell.start()
+  await until(() => shell.ready)
+  const rows = () => {
+    const buffer = term.buffer.active
+    const lines: string[] = []
+    for (let index = 0; index < buffer.length; index += 1) lines.push(buffer.getLine(index)?.translateToString(true) ?? '')
+    while (lines.length > 0 && lines.at(-1) === '') lines.pop()
+    return lines
+  }
+  const commands = () => events.flatMap((event) => (event.type === 'command' ? [[event.command, event.exitCode]] : []))
+  const flush = () => new Promise<void>((resolve) => term.write('', resolve))
+  return { backend, shell, events, rows, flush, commands }
+}
+
+describe('a block whose last statement is unfinished, in a session with the real backend', () => {
+  const incomplete = { type: 'error', phase: 'run', message: getMessages('en').runIncomplete }
+
+  it('runs the finished statements of a paste at once and opens a continuation for the tail', async () => {
+    const { backend, shell, rows, commands } = await terminal()
+    shell.input('\x1b[200~let x = 1\nfoo(\n\x1b[201~')
+    await until(() => rows().at(-1) === '... ')
+    expect(rows().slice(-3)).toEqual(['> let x = 1', '> foo(', '... '])
+    expect(commands()).toEqual([['let x = 1', 0]])
+    expect(await backend.run('x')).toEqual({ output: '1', exitCode: 0 })
+    shell.dispose()
+  })
+
+  it('ends run() of the same text with exit 2 and the incomplete event, after the finished statements ran', async () => {
+    const { shell, events, commands } = await terminal()
+    expect(await shell.run('let x = 1\nfoo(')).toEqual({ exitCode: 2, output: '' })
+    expect(events.filter((event) => event.type === 'error')).toEqual([incomplete])
+    expect(await shell.run('x')).toEqual({ exitCode: 0, output: '1' })
+    expect(commands()).toEqual([
+      ['let x = 1', 0],
+      ['x', 0],
+    ])
+    shell.dispose()
+  })
+
+  it('runs nothing of a wrong block and reports one error', async () => {
+    const { shell, events, rows, flush, commands } = await terminal()
+    const report = await shell.run('let x = 1\nlet y = ;\nx')
+    expect(report).toEqual({ exitCode: 1, output: 'Uncaught SyntaxError: Unexpected token (2:8)' })
+    await flush()
+    expect(rows().filter((row) => row.includes('SyntaxError'))).toHaveLength(1)
+    expect(await shell.run('typeof x')).toEqual({ exitCode: 0, output: "'undefined'" })
+    expect(commands()).toEqual([
+      ['let x = 1\nlet y = ;\nx', 1],
+      ['typeof x', 0],
+    ])
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    shell.dispose()
+  })
+
+  it('runs a wrong block without the blank lines around it: no stray prompt rows, the same error position', async () => {
+    const { shell, rows, commands } = await terminal()
+    expect(await shell.run('\n\nconsole.log(1)\nlet y = ;\n\n')).toEqual({
+      exitCode: 1,
+      output: 'Uncaught SyntaxError: Unexpected token (2:8)',
+    })
+    await until(() => rows().at(-1) === '> ')
+    expect(rows().slice(-4)).toEqual(['> console.log(1)', '... let y = ;', 'Uncaught SyntaxError: Unexpected token (2:8)', '> '])
+    expect(rows().filter((row) => row === '> ' || row === '... ')).toEqual(['> '])
+    expect(commands()).toEqual([['console.log(1)\nlet y = ;', 1]])
+    shell.dispose()
+  })
+
+  it('runs what comes before a try block that still lacks catch or finally, and finishes it with finally typed next', async () => {
+    const block = "console.log('A')\ntry {\n  console.log('B')\n}"
+    const pasted = await terminal()
+    pasted.shell.input(`\x1b[200~${block}\n\x1b[201~`)
+    await until(() => pasted.rows().at(-1) === '... ')
+    expect(pasted.rows().slice(-6)).toEqual(["> console.log('A')", 'A', '> try {', "...   console.log('B')", '... }', '... '])
+    pasted.shell.input('finally {}\r')
+    await until(() => pasted.rows().at(-1) === '> ')
+    expect(pasted.rows().slice(-3)).toEqual(['... finally {}', 'B', '> '])
+    expect(pasted.commands()).toEqual([
+      ["console.log('A')", 0],
+      ["try {\n  console.log('B')\n}\nfinally {}", 0],
+    ])
+    pasted.shell.dispose()
+    const ran = await terminal()
+    expect(await ran.shell.run(block)).toEqual({ exitCode: 2, output: '' })
+    expect(ran.commands()).toEqual([["console.log('A')", 0]])
+    expect(ran.events.filter((event) => event.type === 'error')).toEqual([incomplete])
+    expect(await ran.shell.run(`${block}\nconsole.log('C')`)).toEqual({
+      exitCode: 1,
+      output: 'Uncaught SyntaxError: Missing catch or finally clause (2:0)',
+    })
+    expect(ran.commands()).toEqual([
+      ["console.log('A')", 0],
+      [`${block}\nconsole.log('C')`, 1],
+    ])
+    ran.shell.dispose()
+  })
+
+  it('takes about as long for a long block with an unfinished tail as for the same block finished', async () => {
+    const { shell } = await terminal()
+    const items: string[] = []
+    for (let index = 0; index < 80; index += 1) items.push(`  ${index},`)
+    const head = 'let x = 1\nconst data = ['
+    const unfinished = `${head}\n${items.join('\n')}`
+    const finished = `${unfinished}\n]`
+    expect(await shell.run(unfinished)).toEqual({ exitCode: 2, output: '' })
+    expect(await shell.run(finished)).toEqual({ exitCode: 0, output: '' })
+    const ratio = await excess(
+      () => shell.run(unfinished),
+      () => shell.run(finished),
+      1.5,
+      20,
+    )
+    expect(ratio).toBeLessThan(1)
+    shell.dispose()
+  }, 60_000)
 })

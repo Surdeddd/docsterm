@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { FsError, ShellFileSystem } from '../src/shell/fs.js'
+import { FsError, ShellFileSystem, type FileTree } from '../src/shell/fs.js'
 
 const codeOf = (action: () => void): string | null => {
   try {
@@ -9,6 +9,43 @@ const codeOf = (action: () => void): string | null => {
     return error instanceof FsError ? error.code : 'other'
   }
 }
+
+describe('seeding', () => {
+  const seedError = (tree: FileTree): [string, string] | null => {
+    try {
+      new ShellFileSystem(tree)
+      return null
+    } catch (error) {
+      return error instanceof FsError ? [error.code, error.path] : ['other', String(error)]
+    }
+  }
+
+  it('seeding never produces a path that is both a file and a directory', () => {
+    expect(seedError({ w: { 'a/b': 'y', a: 'x' } })).toEqual(['EEXIST', '/w/a'])
+    expect(seedError({ w: { a: 'x', 'a/b': 'y' } })).toEqual(['EEXIST', '/w/a'])
+    expect(seedError({ w: { '.': 'x' } })).toEqual(['EEXIST', '/w'])
+    expect(seedError({ '': 'x' })).toEqual(['EEXIST', '/'])
+    expect(seedError({ w: { 'a/b': 'y', a: { c: 'z' } } })).toBeNull()
+    const fs = new ShellFileSystem({ w: { 'a/b': 'y', a: { c: 'z' } } })
+    expect([fs.list('/w/a'), fs.isFile('/w/a')]).toEqual([['b', 'c'], false])
+  })
+
+  it('ignores a seeded file or directory at or under a device path [F-11]', () => {
+    for (const name of ['null', 'stderr', 'stdin', 'stdout']) {
+      for (const tree of [{ dev: { [name]: 'x' } }, { dev: { [name]: {} } }, { dev: { [name]: { a: 'b' } } }, { [`dev/${name}/a`]: 'b' }]) {
+        const fs = new ShellFileSystem(tree)
+        expect([tree, fs.isDevice(`/dev/${name}`), fs.isDir(`/dev/${name}`), fs.read(`/dev/${name}`), fs.list('/'), fs.entries()]).toEqual([
+          tree,
+          true,
+          false,
+          '',
+          [],
+          ['/'],
+        ])
+      }
+    }
+  })
+})
 
 describe('ShellFileSystem invariants', () => {
   let fs: ShellFileSystem
@@ -63,12 +100,42 @@ describe('ShellFileSystem invariants', () => {
     expect(fs.entries().some((path) => path.startsWith('/project/src'))).toBe(false)
   })
 
-  it('treats /dev/null as a sink without creating /dev', () => {
+  it('treats /dev/null as a sink and keeps /dev out of the root listing', () => {
     fs.write('/dev/null', 'swallowed')
     fs.append('/dev/null', 'swallowed')
     expect(fs.read('/dev/null')).toBe('')
     expect(fs.exists('/dev/null')).toBe(true)
     expect(fs.list('/')).toEqual(['project'])
+  })
+
+  it('keeps a listable /dev whose devices and itself refuse removal and renaming [SB-37]', () => {
+    expect([fs.isDir('/dev'), fs.isDevice('/dev/stdin'), fs.isDevice('/project/README.md')]).toEqual([true, true, false])
+    expect(fs.list('/dev')).toEqual(['null', 'stderr', 'stdin', 'stdout'])
+    expect(codeOf(() => fs.remove('/dev/null'))).toBe('EACCES')
+    expect(codeOf(() => fs.remove('/dev', true))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/dev/stdin', '/project/x'))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/project/README.md', '/dev/null'))).toBe('EACCES')
+    expect(codeOf(() => fs.rename('/dev', '/project/d'))).toBe('EACCES')
+    expect(codeOf(() => fs.mkdir('/dev'))).toBe('EEXIST')
+    expect(codeOf(() => fs.mkdir('/dev/null'))).toBe('EEXIST')
+    fs.write('/dev/note', 'kept')
+    expect(fs.list('/')).toEqual(['dev', 'project'])
+    expect(fs.list('/dev')).toEqual(['note', 'null', 'stderr', 'stdin', 'stdout'])
+    fs.remove('/dev/note')
+    expect([fs.list('/'), fs.isDir('/dev')]).toEqual([['project'], true])
+    expect(new ShellFileSystem({ dev: { 'config.yml': 'a: 1\n' } }).list('/')).toEqual(['dev'])
+  })
+
+  it('resolving .. through a missing or regular-file component fails', () => {
+    expect(fs.resolvePhysical('/project', 'src/../README.md')).toBe('/project/README.md')
+    expect(fs.resolvePhysical('/project', '/project/./src/')).toBe('/project/src')
+    expect(fs.resolvePhysical('/project', 'nofile')).toBe('/project/nofile')
+    expect(fs.resolvePhysical('/', '..')).toBe('/')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'nofile/../README.md'))).toBe('ENOENT')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/.'))).toBe('ENOTDIR')
+    expect(codeOf(() => fs.resolvePhysical('/project', 'README.md/x/..'))).toBe('ENOTDIR')
+    expect(codeOf(() => fs.resolvePhysical('/gone', './x'))).toBe('ENOENT')
+    expect(codeOf(() => fs.resolvePhysical('/project', ''))).toBe('ENOENT')
   })
 
   it('renames files and whole directory trees', () => {
@@ -91,6 +158,16 @@ describe('ShellFileSystem invariants', () => {
     expect(fs.list('/project/lib')).toEqual(['config.ts', 'index.ts'])
     expect(fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
     expect(codeOf(() => fs.copy('/project/src', '/project/src/nested', true))).toBe('EINVAL')
+  })
+
+  it('a no-clobber recursive copy keeps existing files', () => {
+    fs.mkdir('/project/lib')
+    fs.write('/project/lib/index.ts', 'kept\n')
+    fs.copy('/project/src', '/project/lib', true, true)
+    expect(fs.read('/project/lib/index.ts')).toBe('kept\n')
+    expect(fs.read('/project/lib/config.ts')).toBe('export const a = 1\n')
+    fs.copy('/project/README.md', '/project/lib/index.ts', false, true)
+    expect(fs.read('/project/lib/index.ts')).toBe('kept\n')
   })
 
   it('refuses a recursive merge that would turn a file into a directory or the reverse, changing nothing', () => {

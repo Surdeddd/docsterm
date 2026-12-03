@@ -74,7 +74,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   if (fields.id !== undefined && fields.id !== null && id === undefined) return null
   if (fields.type === 'output' && typeof fields.chunk === 'string') return { type: 'output', id, chunk: fields.chunk }
   if (fields.type === 'exit' && typeof fields.code === 'number') {
-    return { type: 'exit', id, code: fields.code, ...(typeof fields.prompt === 'string' ? { prompt: fields.prompt } : {}) }
+    const code = Number.isSafeInteger(fields.code) && fields.code >= 0 ? fields.code : EXIT_FAILURE
+    return { type: 'exit', id, code, ...(typeof fields.prompt === 'string' ? { prompt: fields.prompt } : {}) }
   }
   return null
 }
@@ -88,6 +89,8 @@ const MISSED_PONGS = 2
 const RETRY_ATTEMPTS = 5
 const RETRY_FIRST_MS = 500
 const RETRY_LAST_MS = 8_000
+const STDIN_CHUNK = 4096
+const BUFFER_LIMIT = 1_048_576
 
 type Timer = ReturnType<typeof setTimeout>
 type Interval = ReturnType<typeof setInterval>
@@ -95,8 +98,9 @@ type Interval = ReturnType<typeof setInterval>
 interface PendingRun {
   readonly id: number
   readonly context?: RunContext
-  readonly pty: boolean
+  pty: boolean
   buffered: string
+  cut: string
   atLineStart: boolean
   timer: Timer | undefined
   done: boolean
@@ -113,6 +117,18 @@ const limitOf = (value: number): number | null =>
   value > 0 && Number.isFinite(value) ? Math.min(value, MAX_DELAY) : null
 
 const abortError = (): Error => new DOMException('The operation was aborted.', 'AbortError')
+
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff
+
+const promptOf = (text: string): string => sanitizeProse(text).replace(/[\n\t]/g, '')
+
+const closeErrors = new WeakSet<Error>()
+
+const closeError = (notice: string): Error => {
+  const error = new Error(notice)
+  closeErrors.add(error)
+  return error
+}
 
 const secondsText = (milliseconds: number, locale: Locale): string =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(milliseconds / 1000)
@@ -166,7 +182,8 @@ const closeNotice = (messages: Messages, event: unknown): string => {
 const outputOf = (run: PendingRun, notice: string): string => {
   const separated = notice && !run.atLineStart ? `\n${notice}` : notice
   if (run.context) return separated
-  return notice ? `${run.buffered}${separated}` : run.buffered.replace(/\r?\n$/, '')
+  const kept = run.cut ? `${run.cut}\n${run.buffered}` : run.buffered
+  return notice ? `${kept}${separated}` : kept.replace(/\r?\n$/, '')
 }
 
 export function createWebSocketBackend(options: WebSocketBackendOptions): Backend {
@@ -191,15 +208,36 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   let missed = 0
   let retrying = false
   let retryTimer: Timer | undefined
+  let keys = ''
+  let keysId = 0
 
   const localeFor = (locale?: Locale): Locale => locale ?? host?.locale ?? 'en'
   const messagesFor = (locale?: Locale): Messages => getMessages(localeFor(locale))
   const supports = (feature: string): boolean => features.has(feature)
+  const currentPrompt = (): string => serverPrompt ?? options.prompt ?? '$ '
 
   const send = (message: ClientMessage): boolean => {
+    if (keys !== '') flushKeys()
     if (!socket || !open) return false
     socket.send(JSON.stringify(message))
     return true
+  }
+
+  const flushKeys = (): void => {
+    const data = keys
+    keys = ''
+    for (let start = 0; start < data.length; ) {
+      let end = Math.min(start + STDIN_CHUNK, data.length)
+      if (end < data.length && isHighSurrogate(data.charCodeAt(end - 1))) end -= 1
+      send({ type: 'stdin', id: keysId, data: data.slice(start, end) })
+      start = end
+    }
+  }
+
+  const queueKeys = (id: number, data: string): void => {
+    if (keys === '') queueMicrotask(flushKeys)
+    keysId = id
+    keys += data
   }
 
   const finish = (run: PendingRun, notice: string, exitCode: number): void => {
@@ -236,8 +274,15 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     if (!run) return
     arm(run)
     if (chunk.length > 0) run.atLineStart = chunk.endsWith('\n')
-    if (run.context) run.context.write(chunk)
-    else run.buffered += chunk
+    if (run.context) {
+      run.context.write(chunk)
+      return
+    }
+    run.buffered += chunk
+    if (run.buffered.length <= BUFFER_LIMIT) return
+    const start = run.buffered.length - BUFFER_LIMIT
+    run.buffered = run.buffered.slice(isHighSurrogate(run.buffered.charCodeAt(start - 1)) ? start + 1 : start)
+    run.cut = formatMessage(messagesFor().wsOutputCut, { limit: BUFFER_LIMIT })
   }
 
   const abandonedIndex = (id: number | undefined): number => {
@@ -246,13 +291,17 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   }
 
   const exit = (id: number | undefined, code: number, prompt: string | undefined): void => {
-    if (prompt !== undefined && supports('prompt')) serverPrompt = prompt
     const index = abandonedIndex(id)
+    const run = index === -1 ? owner(id) : null
+    if (prompt !== undefined && supports('prompt') && (index !== -1 || run)) {
+      const shown = currentPrompt()
+      serverPrompt = promptOf(prompt)
+      if (active === null && currentPrompt() !== shown) host?.promptChanged?.()
+    }
     if (index !== -1) {
       abandoned.splice(index, 1)
       return
     }
-    const run = owner(id)
     if (run) finish(run, '', code)
   }
 
@@ -346,7 +395,11 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   const adopt = (message: ReadyMessage): void => {
     features = new Set(message.features ?? [])
     protocol = message.protocol ?? 1
-    serverPrompt = supports('prompt') && message.prompt !== undefined ? message.prompt : null
+    serverPrompt = supports('prompt') && message.prompt !== undefined ? promptOf(message.prompt) : null
+    if (active?.context && supports('pty')) {
+      active.pty = true
+      clearTimeout(active.timer)
+    }
     if (supports('ping')) startHeartbeat()
     else stopHeartbeat()
   }
@@ -365,6 +418,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     let connectTimer: Timer | undefined
     let readyTimer: Timer | undefined
     let settled = false
+    let readied = false
     let resolveAttempt: () => void = () => undefined
     let rejectAttempt: (error: Error) => void = () => undefined
     const promise = new Promise<void>((resolve, reject) => {
@@ -412,8 +466,11 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       if (!message) return
       missed = 0
       if (message.type === 'ready') {
+        if (readied) return
+        readied = true
         adopt(message)
-        if (message.banner) host?.write(`${message.banner}\n`)
+        const banner = sanitizeProse(message.banner ?? '')
+        if (banner) host?.write(`${banner}\n`)
         settle()
         return
       }
@@ -429,7 +486,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       const wasOpen = open
       disconnect()
       if (settled) lost(event)
-      else settle(wasOpen ? new Error(closeNotice(messagesFor(), event)) : failedToConnect())
+      else settle(wasOpen ? closeError(closeNotice(messagesFor(), event)) : failedToConnect())
     }
     return promise
   }
@@ -447,7 +504,8 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     try {
       await (pending ? pending.promise : connect(false))
     } catch (error) {
-      throw new Error(messages.notConnected, { cause: error })
+      const detail = error instanceof Error && closeErrors.has(error) ? `: ${error.message}` : ''
+      throw new Error(`${messages.notConnected}${detail}`, { cause: error })
     }
     if (!pending?.initial && protocol >= 2) say(`${messages.wsNewSession}\n`)
   }
@@ -457,7 +515,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     continuationPrompt: '> ',
 
     get prompt(): string {
-      return serverPrompt ?? options.prompt ?? '$ '
+      return currentPrompt()
     },
 
     init(backendHost: BackendHost): Promise<void> {
@@ -486,6 +544,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
         context,
         pty,
         buffered: '',
+        cut: '',
         atLineStart: true,
         timer: undefined,
         done: false,
@@ -511,7 +570,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
       return {
         done,
         onKey: (data: string) => {
-          if (!run.done) send({ type: 'stdin', id, data })
+          if (!run.done && data !== '') queueKeys(id, data)
         },
         resize: (columns: number, rows: number) => {
           if (!run.done && supports('resize')) send({ type: 'resize', columns, rows })

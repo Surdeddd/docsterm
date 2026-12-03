@@ -4,6 +4,7 @@ import {
   PYTHON,
   collectConsole,
   isOnline,
+  pasteInto,
   readScreen,
   runCommand,
   servePyodide,
@@ -59,13 +60,49 @@ test.describe('python terminal', () => {
     expect(await python(page, 'f()')).toEqual(['42'])
   })
 
+  test('a pasted PEP 8 class with a blank line between its methods runs as one command', async ({ page, context }) => {
+    await servePyodide(context)
+    await page.goto('/')
+    await boot(page)
+    const block = [
+      'class Point:',
+      '    def __init__(self, x):',
+      '        self.x = x',
+      '',
+      '    def norm(self):',
+      '        return abs(self.x)',
+      '',
+      'Point(-3).norm()',
+      '',
+    ].join('\n')
+    await pasteInto(page, SLOT, block)
+    expect(await waitForOutput(page, SLOT, `${PYTHON}Point(-3).norm()`, PYTHON, 60_000)).toEqual(['3'])
+    const screen = await readScreen(page, SLOT)
+    const start = screen.rows.lastIndexOf(`${PYTHON}class Point:`)
+    expect(screen.rows.slice(start, screen.cursor + 1)).toEqual([
+      `${PYTHON}class Point:`,
+      '...     def __init__(self, x):',
+      '...         self.x = x',
+      '...',
+      '...     def norm(self):',
+      '...         return abs(self.x)',
+      `${PYTHON}Point(-3).norm()`,
+      '3',
+      PYTHON.trimEnd(),
+    ])
+  })
+
   test('pip install fetches a wheel through micropip', async ({ page, context }) => {
     test.skip(!(await isOnline()), 'needs network access to the Pyodide CDN and PyPI')
     await servePyodide(context, { network: true })
     await page.goto('/')
     await boot(page)
-    const output = await python(page, 'pip install snowballstemmer', 90_000)
-    expect(output.join('\n')).toMatch(/snowballstemmer/)
+    const install = () => python(page, 'pip install snowballstemmer', 90_000)
+    let output = await install()
+    if (output.some((line) => /^ERROR: .*fetch/i.test(line))) output = await install()
+    expect(output.at(-1), `pip install printed:\n${output.join('\n')}`).toMatch(
+      /^Successfully installed snowballstemmer-\d+(?:\.\d+)+$/,
+    )
     expect(await python(page, "import snowballstemmer; snowballstemmer.stemmer('english').stemWord('running')")).toEqual([
       "'run'",
     ])
@@ -80,7 +117,7 @@ test.describe('python terminal', () => {
     expect(await interrupt(page, 'while True: pass', 800, true)).toEqual(['...', '^C'])
     await expect
       .poll(async () => (await readScreen(page, SLOT)).rows, { timeout: 30_000 })
-      .toContain('runtime restarted, variables were reset')
+      .toContain('runtime restarted, variables, installed packages and files were reset')
     await waitForPrompt(page, SLOT, PYTHON, BOOT_TIMEOUT)
     expect((await python(page, 'x', 60_000)).at(-1)).toBe("NameError: name 'x' is not defined")
   })

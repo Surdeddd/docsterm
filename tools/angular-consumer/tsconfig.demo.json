@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "node_modules/.out-demo",
+    "rootDir": "../../demo/src",
+    "types": [],
+    "noUncheckedSideEffectImports": false,
+    "sourceMap": false,
+    "declaration": false
+  },
+  "files": ["../../demo/src/angular/main.ts"],
+  "angularCompilerOptions": {
+    "compilationMode": "full",
+    "strictTemplates": true,
+    "strictInputAccessModifiers": true
+  }
+}

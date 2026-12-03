@@ -12,7 +12,7 @@ import type {
 } from '../types.js'
 import { builtins } from './builtins.js'
 import { completeShell } from './complete.js'
-import type { CommandContext, CommandResult, ShellCommand } from './context.js'
+import { standardStream, type CommandContext, type CommandResult, type ShellCommand } from './context.js'
 import { FsError, ShellFileSystem, dirnameOf, normalizePath, type FileTree } from './fs.js'
 import { compareNames } from './locale.js'
 import { lessCommand } from './pager.js'
@@ -64,10 +64,6 @@ const SPECIAL_BUILTINS = new Set(['export', 'unset'])
 const WIDGET_BUILTINS = ['explain', 'history']
 const INTERRUPT = '\x03'
 const TYPEAHEAD_LIMIT = 4096
-const STANDARD_STREAMS = new Map([
-  ['/dev/stdout', 1],
-  ['/dev/stderr', 2],
-])
 const CANCELLED: BackendRunResult = { output: '', exitCode: 130 }
 const REFUSED = Symbol('refused')
 
@@ -81,7 +77,6 @@ interface ShellState {
 
 interface Sink {
   readonly tty: boolean
-  readonly pipe?: boolean
   write(text: string): void
 }
 
@@ -105,6 +100,7 @@ interface Runtime {
   readonly context: RunContext | undefined
   readonly locale: Locale
   readonly signal: AbortSignal | undefined
+  readonly shell: ShellState
   stopped(): boolean
   interactive(run: InteractiveRun): Promise<BackendRunResult>
 }
@@ -141,11 +137,19 @@ const fork = (state: ShellState): ShellState => ({ env: createEnv(state.env), cw
 
 const NULL_SINK: Sink = { tty: false, write: () => {} }
 
+class ClosedSink implements Sink {
+  readonly tty = false
+  written = false
+
+  write(text: string): void {
+    if (text !== '') this.written = true
+  }
+}
+
 const capture = (): Sink & { text(): string } => {
   const chunks: string[] = []
   return {
     tty: false,
-    pipe: true,
     write: (text) => {
       chunks.push(text)
     },
@@ -171,12 +175,13 @@ const changeDirectory = (state: ShellState, path: string): void => {
   state.cwd = target
 }
 
-const relocate = (state: ShellState, fs: ShellFileSystem): void => {
-  if (fs.isDir(state.cwd)) return
+const relocate = (state: ShellState, fs: ShellFileSystem): boolean => {
+  if (fs.isDir(state.cwd)) return false
   let cwd = state.cwd
   while (!fs.isDir(cwd)) cwd = dirnameOf(cwd)
   state.cwd = cwd
   state.env.PWD = cwd
+  return true
 }
 
 const readFailure = (fs: ShellFileSystem, path: string): string => {
@@ -196,6 +201,20 @@ class Discarded extends Error {
   constructor() {
     super('the rest of the command line is discarded')
     this.name = 'Discarded'
+  }
+}
+
+type UnwindKind = 'stop'
+
+class Unwind extends Error {
+  readonly kind: UnwindKind
+  readonly status: number
+
+  constructor(kind: UnwindKind, status: number) {
+    super(`unwind: ${kind}`)
+    this.name = 'Unwind'
+    this.kind = kind
+    this.status = status
   }
 }
 
@@ -219,6 +238,29 @@ const guarded =
   (text: string): void => {
     if (!rt.stopped()) sink.write(text)
   }
+
+interface CommandEnv {
+  readonly env: Env
+  adopt(values: Env): void
+  commit(): void
+}
+
+const commandEnv = (target: Env, rt: Runtime): CommandEnv => {
+  const before = createEnv(target)
+  const env = createEnv(target)
+  return {
+    env,
+    adopt: (values) => {
+      Object.assign(env, values)
+      Object.assign(before, values)
+    },
+    commit: () => {
+      if (rt.stopped()) return
+      for (const name of Object.keys(before)) if (!Object.hasOwn(env, name)) delete target[name]
+      for (const [name, value] of Object.entries(env)) if (!Object.hasOwn(before, name) || before[name] !== value) target[name] = value
+    },
+  }
+}
 
 const exitStatus = (value: unknown): number => {
   if (typeof value !== 'number') return 0
@@ -272,7 +314,7 @@ const tildeChunks = (value: string, atStart: boolean, lastPart: boolean, mode: T
       const prefixEnd = end === -1 ? rest.length : end
       const home = end === -1 && !lastPart ? undefined : tildeValue(rest.slice(1, prefixEnd), env)
       if (home !== undefined) {
-        chunks.push({ text: home, kind: 'quoted' })
+        if (home !== '') chunks.push({ text: home, kind: 'quoted' })
         rest = rest.slice(prefixEnd)
       }
     }
@@ -400,7 +442,8 @@ const expandParam = async (part: ParamPart, scope: Scope): Promise<Chunk[]> => {
   if (operator.endsWith('-')) return operandChunks(part.word, part.quoted, scope)
   const text = joinChunks(await operandChunks(part.word, true, scope))
   if (operator.endsWith('?')) throw new ExpansionError(`${part.name}: ${text || 'parameter null or not set'}`)
-  if (/^[A-Za-z_]/.test(part.name)) scope.env[part.name] = text
+  if (!/^[A-Za-z_]/.test(part.name)) throw new ExpansionError(`$${part.name}: cannot assign in this way`)
+  scope.env[part.name] = text
   return [{ text, kind }]
 }
 
@@ -413,7 +456,11 @@ const substitute = async (script: Script, scope: Scope): Promise<string> => {
     if (!(error instanceof Discarded)) throw error
     scope.substitution.status = 1
   }
-  return output.text().replace(/\n+$/, '')
+  if (scope.rt.stopped()) throw new Unwind('stop', CANCELLED.exitCode)
+  const text = output.text()
+  let end = text.length
+  while (end > 0 && text[end - 1] === '\n') end -= 1
+  return text.slice(0, end)
 }
 
 const assignmentName = (assignment: Assignment): string => `${assignment.name}${assignment.append ? '+=' : '='}`
@@ -486,7 +533,7 @@ const applyRedirect = async (redirect: Redirect, io: Io, scope: Scope): Promise<
       return failed
     }
   }
-  const source = target === 'close' ? NULL_SINK : io.fds.get(target)
+  const source = target === 'close' ? new ClosedSink() : io.fds.get(target)
   if (!source) return fail(`${target}: Bad file descriptor`)
   io.fds.set(redirect.fd, source)
   return null
@@ -497,7 +544,9 @@ const openTarget = (fd: number, mode: 'read' | 'write' | 'append', target: strin
   const { fs } = scope.rt
   if (target === '') return fail(`: ${new FsError('ENOENT', target).message}`)
   const path = fs.resolve(scope.state.cwd, target)
+  const stream = standardStream(path)
   if (mode === 'read') {
+    if (stream === 0) return null
     const content = fs.read(path)
     if (content === null) return fail(`${target}: ${readFailure(fs, path)}`)
     if (fd === 0) {
@@ -506,9 +555,10 @@ const openTarget = (fd: number, mode: 'read' | 'write' | 'append', target: strin
     }
     return null
   }
-  const alias = STANDARD_STREAMS.get(path)
-  if (alias !== undefined) {
-    io.fds.set(fd, io.fds.get(alias) ?? NULL_SINK)
+  if (stream !== null) {
+    const sink = io.fds.get(stream)
+    if (!sink) return fail(`${target}: ${new FsError('ENOENT', target).message}`)
+    io.fds.set(fd, sink)
     return null
   }
   try {
@@ -589,19 +639,63 @@ const runCommand = async (
   if (rt.stopped()) return 130
   if (name === undefined) return scope.substitution.status
   const pager = INTERACTIVE.has(name) && !rt.custom.has(name)
-  if (pager && (!last || stdout.pipe === true)) return refuse(name, stderr, last, rt)
   const handler = rt.table.get(name)
   if (!pager && !handler) {
     stderr.write(`${name}: command not found\n`)
     return 127
   }
+  const { ctx, commit } = commandContext(fields, io.input, env, { state, rt, stdout, stderr })
+  let value: unknown
+  try {
+    value = await (pager ? lessCommand(ctx, rt.context, { piped: io.piped }) : handler?.(ctx))
+  } catch (error) {
+    commit()
+    if (rt.stopped()) return 130
+    stderr.write(failureLine(name, error))
+    return 1
+  }
+  commit()
+  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt).finally(commit)
+  if (rt.stopped()) return 130
+  const status = writeResult(value, { stdout, stderr })
+  if (stdout instanceof ClosedSink && stdout.written) {
+    stderr.write(`${name}: write error: Bad file descriptor\n`)
+    return 1
+  }
+  return status
+}
+
+interface Caller extends Streams {
+  readonly state: ShellState
+  readonly rt: Runtime
+  readonly follow?: (values: Env) => void
+}
+
+const writeResult = (value: unknown, { stdout, stderr }: Streams): number => {
+  const result = normalizeResult(value)
+  if (result.stdout) stdout.write(result.stdout)
+  if (result.stderr) stderr.write(result.stderr)
+  return result.exitCode
+}
+
+const commandContext = (argv: string[], stdin: string, target: Env, caller: Caller): CommandEnv & { ctx: CommandContext } => {
+  const { state, rt, stdout, stderr } = caller
+  const { env, adopt, commit } = commandEnv(target, rt)
+  const follow = (values: Env): void => {
+    adopt(values)
+    caller.follow?.(values)
+  }
   const ctx: CommandContext = {
-    argv: fields,
-    stdin: io.input,
+    argv,
+    stdin,
     cwd: state.cwd,
     env,
     fs: rt.fs,
-    setCwd: (path) => changeDirectory(state, path),
+    setCwd: (path) => {
+      if (rt.stopped()) return
+      changeDirectory(state, path)
+      follow({ PWD: state.env.PWD, OLDPWD: state.env.OLDPWD })
+    },
     write: guarded(stdout, rt),
     writeError: guarded(stderr, rt),
     signal: rt.signal,
@@ -609,23 +703,47 @@ const runCommand = async (
     colors: rt.colors && stdout.tty,
     columns: rt.context?.columns,
     commands: rt.names,
+    customCommands: [...rt.custom],
     lastStatus: state.status,
     locale: rt.locale,
+    exec: (args, options = {}) => execute([...args], options.stdin, options.env ?? env, { ...caller, follow }),
   }
+  return { ctx, env, adopt, commit }
+}
+
+const execute = async (argv: string[], stdin: string | undefined, env: Env, caller: Caller): Promise<number> => {
+  const { rt, stdout, stderr } = caller
+  const [name] = argv
+  if (rt.stopped()) return 130
+  if (name === undefined) return 0
+  const pager = INTERACTIVE.has(name) && !rt.custom.has(name)
+  const handler = rt.table.get(name)
+  if (!pager && !handler) {
+    stderr.write(`${name}: command not found\n`)
+    return 127
+  }
+  const refused = (): number => {
+    refuse(name, stderr, true, rt)
+    return 1
+  }
+  if (pager && stdout.tty) return refused()
+  const { ctx, commit } = commandContext(argv, stdin ?? '', env, caller)
   let value: unknown
   try {
-    value = await (pager ? lessCommand(ctx, rt.context, { piped: io.piped }) : handler?.(ctx))
+    value = await (pager ? lessCommand(ctx, rt.context, { piped: stdin !== undefined }) : handler?.(ctx))
   } catch (error) {
+    commit()
     if (rt.stopped()) return 130
     stderr.write(failureLine(name, error))
     return 1
   }
-  if (isInteractive(value)) return converse(name, value, { stdout, stderr }, last, rt)
+  commit()
+  if (isInteractive(value)) {
+    dismiss(value)
+    return rt.stopped() ? 130 : refused()
+  }
   if (rt.stopped()) return 130
-  const result = normalizeResult(value)
-  if (result.stdout) stdout.write(result.stdout)
-  if (result.stderr) stderr.write(result.stderr)
-  return result.exitCode
+  return writeResult(value, caller)
 }
 
 const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellState, rt: Runtime): Promise<void> => {
@@ -656,7 +774,9 @@ const runPipeline = async (pipeline: Pipeline, streams: Streams, state: ShellSta
       stdin = pipe?.text() ?? ''
     }
   } finally {
-    relocate(state, rt.fs)
+    if (relocate(state, rt.fs) && state === rt.shell) {
+      complain(streams.stderr, formatMessage(getMessages(rt.locale).shellCwdGone, { path: state.cwd }))
+    }
   }
   if (!rt.stopped()) state.status = pipeline.negated ? Number(status === 0) : status
 }
@@ -852,6 +972,7 @@ export function createShellBackend(options: ShellBackendOptions = {}): Backend {
       context: view,
       locale: runLocale,
       signal: context ? session.signal : undefined,
+      shell: state,
       stopped: session.stopped,
       interactive: session.interactive,
     }
@@ -859,6 +980,7 @@ export function createShellBackend(options: ShellBackendOptions = {}): Backend {
     const execution = runScript(script, { stdout: terminal, stderr: terminal }, state, runtime)
       .catch((error: unknown) => {
         if (error instanceof Discarded) return 1
+        if (error instanceof Unwind) return error.status
         throw error
       })
       .then(finish)

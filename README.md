@@ -27,7 +27,7 @@ npm install docsterm @xterm/xterm
 
 `docsterm` depends on `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-unicode11` and `acorn`. Add `@xterm/xterm` to your own dependencies as well, because your app imports its stylesheet: the widget does not inject `@xterm/xterm/css/xterm.css` for you.
 
-One package, eleven entry points. Import only what you use; an optional peer is needed only for the entry that uses it.
+One package, seventeen entry points. Import only what you use; an optional peer is needed only for the entry that uses it.
 
 | Import | What it is | Also install |
 | --- | --- | --- |
@@ -41,9 +41,15 @@ One package, eleven entry points. Import only what you use; an optional peer is 
 | `docsterm/anthropic` | AI provider on the Anthropic SDK, bring-your-own-key | `@anthropic-ai/sdk` (>= 0.50.1) |
 | `docsterm/openai` | AI provider for any OpenAI-compatible endpoint, plain `fetch` | — |
 | `docsterm/react` | The `<DocsTerminal>` React component | `react` (>= 18) |
-| `docsterm/element` | The `<docs-terminal>` custom element for any framework or plain HTML | — |
+| `docsterm/vue` | The `<DocsTerminal>` Vue component, [guide](docs/embedding.md#vue) | `vue` (>= 3.3) |
+| `docsterm/svelte` | The `DocsTerminal` Svelte component and the `docsTerminal` action, [guide](docs/embedding.md#svelte) | `svelte` (>= 4) |
+| `docsterm/solid` | The `<DocsTerminal>` component for Solid 2, [guide](docs/embedding.md#solid) | `solid-js` and `@solidjs/web` (>= 2) |
+| `docsterm/solid-v1` | The same component for Solid 1 and SolidStart, [guide](docs/embedding.md#solid-1-and-solidstart) | `solid-js` (>= 1.8.2, < 2) |
+| `docsterm/preact` | The `<DocsTerminal>` Preact component, [guide](docs/embedding.md#preact) | `preact` (>= 10.7.2) |
+| `docsterm/angular` | The standalone `DocsTerminalComponent` for Angular, [guide](docs/embedding.md#angular) | `@angular/core` (>= 18) |
+| `docsterm/element` | The `<docs-terminal>` custom element for frameworks without a component and plain HTML, [guide](docs/embedding.md#the-docs-terminal-element) | — |
 
-Every entry imports cleanly in Node without a DOM (server-side builds of Docusaurus, Next.js, VitePress and Astro), and the package has `"sideEffects": false`. Types resolve under the `bundler`, `nodenext` and `node10` module resolutions; the React types need TypeScript 4.4 or newer.
+Every entry imports cleanly in Node without a DOM (server-side builds of Docusaurus, Next.js, VitePress and Astro), except `docsterm/angular` in a plain Node script, which needs `import '@angular/compiler'` first (an Angular build links it and needs nothing, see [Angular](docs/embedding.md#angular)). The package has `"sideEffects": false`. Types resolve under the `bundler`, `nodenext` and `node10` module resolutions, except `docsterm/solid` and `docsterm/angular` under `node10` with `skipLibCheck: false`: the typings of Solid 2 and of Angular do not resolve inside those frameworks' own packages (see [Solid 2](docs/embedding.md#solid-2) and [Angular](docs/embedding.md#angular)). The React types need TypeScript 4.4 or newer.
 
 ## Quick start
 
@@ -80,7 +86,7 @@ export function PythonTutorial() {
 }
 ```
 
-Any other framework, or plain HTML, uses the custom element:
+A framework without a component of its own (the table above has one for Vue, Svelte, Solid, Preact and Angular), or plain HTML, uses the custom element:
 
 ```html
 <docs-terminal backend="shell" theme="auto" style="height: 280px"></docs-terminal>
@@ -93,7 +99,7 @@ import { defineDocsTerminal } from 'docsterm/element'
 defineDocsTerminal()
 ```
 
-Recipes for Docusaurus, Next.js, Vue/VitePress, Astro/Starlight, plain HTML with an import map and Vite: [docs/embedding.md](./docs/embedding.md).
+Guides for each component and recipes for Docusaurus, Next.js, Nuxt, VitePress, SvelteKit, Astro/Starlight, Lit, Qwik, plain HTML with an import map and Vite: [docs/embedding.md](./docs/embedding.md).
 
 ## What runs where
 
@@ -118,6 +124,11 @@ A browser tab is not a Linux machine. Anything written in JavaScript or compiled
 - [Control API](docs/reference.md#control-api) — Methods, events and run reports of a terminal
 - [Run buttons](docs/reference.md#run-buttons) — Turn code blocks of a page into Run buttons
 - [React](docs/reference.md#react) — The `<DocsTerminal>` component and keeping the backend stable
+- [Vue](docs/reference.md#vue) — The `<DocsTerminal>` component for Vue 3: props, events and the template ref
+- [Svelte](docs/reference.md#svelte) — The `DocsTerminal` component and the `docsTerminal` action, for Svelte 4 and 5
+- [Solid](docs/reference.md#solid) — The components for Solid 2 and for Solid 1 and SolidStart
+- [Preact](docs/reference.md#preact) — The `<DocsTerminal>` component for Preact 10 and 11
+- [Angular](docs/reference.md#angular) — The standalone `DocsTerminalComponent`: inputs, outputs and the handle
 - [The `<docs-terminal>` element](docs/reference.md#the-docs-terminal-element) — The custom element for any framework or plain HTML
 - [Widget options](docs/reference.md#widget-options) — Every option of the widget
 - [Writing a backend](docs/reference.md#writing-a-backend) — The `Backend` contract, with interactive programs
@@ -152,9 +163,9 @@ pnpm probe                          # packs the library and checks it in clean p
 node scripts/sync-readme.mjs        # regenerates packages/docsterm/README.md from this file
 ```
 
-The demo understands `?ai=mock` (the AI flow offline), `?locale=en` or `?locale=ru`, `?theme=light` or `?theme=dark`, and `?isolated`, which makes the dev and preview servers send the cross-origin isolation headers so Python keeps its variables on Ctrl+C; `/react.html` is the React check page. The e2e suite runs Python offline from `node_modules/pyodide`; only the `pip install` test needs the network (`cdn.jsdelivr.net`, `pypi.org`).
+The demo understands `?ai=mock` (the AI flow offline), `?locale=en` or `?locale=ru`, `?theme=light` or `?theme=dark`, and `?isolated`, which makes the dev and preview servers send the cross-origin isolation headers so Python keeps its variables on Ctrl+C; `/react.html`, `/vue.html`, `/svelte.html`, `/solid.html`, `/preact.html` and `/angular.html` are the check pages of the React, Vue, Svelte, Solid 2, Preact and Angular components (`docsterm/solid-v1` has none). The e2e suite runs Python offline from `node_modules/pyodide`; only the `pip install` test needs the network (`cdn.jsdelivr.net`, `pypi.org`).
 
-The repository needs Node.js 22.22.2+, 24.15+ or 26 and pnpm 11.22. The reference WebSocket server has its own [README](./examples/websocket-server/README.md).
+The repository needs Node.js 22.22.3+, 24.15+ or 26 and pnpm 11.22. The reference WebSocket server has its own [README](./examples/websocket-server/README.md).
 
 ## Roadmap
 

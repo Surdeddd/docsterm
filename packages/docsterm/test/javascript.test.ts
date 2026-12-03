@@ -30,6 +30,7 @@ class FakeWorker implements WorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null
   terminated = false
   received: HostMessage[] = []
+  token: string | undefined
 
   constructor(
     private readonly respond: Respond = () => {},
@@ -38,12 +39,13 @@ class FakeWorker implements WorkerLike {
 
   postMessage(message: HostMessage): void {
     this.received.push(message)
+    if (message.type === 'init') this.token = message.token
     if (message.type === 'init' && this.ready) queueMicrotask(() => this.emit({ type: 'ready', evalBlocked: false }))
     if (message.type === 'run') this.respond(message, this)
   }
 
   emit(data: WorkerMessage): void {
-    if (!this.terminated) this.onmessage?.(new MessageEvent('message', { data }))
+    if (!this.terminated) this.onmessage?.(new MessageEvent('message', { data: { ...data, token: this.token } }))
   }
 
   terminate(): void {
@@ -90,8 +92,9 @@ function session(locale?: RunContext['locale']) {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const until = async (condition: () => boolean): Promise<void> => {
-  for (let turn = 0; !condition(); turn += 1) {
-    if (turn === 10_000) throw new Error('condition was not met in time')
+  const deadline = Date.now() + 10_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('condition was not met in time')
     await new Promise((resolve) => setImmediate(resolve))
   }
 }
@@ -139,10 +142,10 @@ describe('createJavaScriptBackend protocol', () => {
     const { context } = session()
     await expect(backend.run('1 + 2', context)).resolves.toEqual({ output: '3', exitCode: 0 })
     await backend.run('4')
-    expect(worker.received[0]).toEqual({ type: 'init', globals: { apiKeyHint: 'demo' }, baseURL: 'https://docs.example/guide/' })
+    expect(worker.received[0]).toEqual({ type: 'init', globals: { apiKeyHint: 'demo' }, baseURL: 'https://docs.example/guide/', token: expect.stringMatching(/^[0-9a-f]{32}$/) })
     expect(worker.received.slice(1).map((message) => Object.keys(message as object).sort())).toEqual([
-      ['code', 'columns', 'declarations', 'id', 'outputLimit', 'type'],
-      ['code', 'columns', 'declarations', 'id', 'outputLimit', 'type'],
+      ['async', 'code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
+      ['async', 'code', 'columns', 'consts', 'declarations', 'id', 'lets', 'outputLimit', 'type'],
     ])
     expect(worker.received.slice(1).map((message) => (message as RunMessage).columns)).toEqual([72, 80])
   })
@@ -157,6 +160,9 @@ describe('createJavaScriptBackend protocol', () => {
       id: 1,
       code: "'use strict'; var {} = [ (a = 1)]; a",
       declarations: 'var a;',
+      lets: ['a'],
+      consts: [],
+      async: false,
       columns: 80,
       outputLimit: 1_048_576,
     })
@@ -222,7 +228,33 @@ describe('createJavaScriptBackend protocol', () => {
     await expect(backend.run('1 + 1')).resolves.toEqual({ output: '2', exitCode: 0 })
   })
 
-  it('restarts at once on abort and announces it once, through the host after the current task [js-3, review: notice once]', async () => {
+  it('asks a worker that waits on a promise to cancel, restarts it when it does not answer within 0.3 s and announces it once, through the host after the current task [js-3, JS-3, review: notice once]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const backend = createJavaScriptBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'))
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host(hostWrites))
+    const { controller, context } = session()
+    const looping = backend.run('await null; while (true) {}', context)
+    await delay(10)
+    controller.abort()
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.received.at(-1)).toEqual({ type: 'cancel', id: 1 })
+    await expect(looping).resolves.toEqual({ output: '', exitCode: 130 })
+    expect(workers).toHaveLength(2)
+    expect(workers[0]?.terminated).toBe(true)
+    expect(hostWrites).toEqual([])
+    await delay(0)
+    expect(hostWrites).toEqual([`${RESTARTED}\n`])
+    await expect(backend.run('1 + 1')).resolves.toEqual({ output: '2', exitCode: 0 })
+  })
+
+  it('restarts at once a worker that never said it waits, and announces it once after the current task [Fix round 4]', async () => {
     const workers: FakeWorker[] = []
     const hostWrites: string[] = []
     const backend = createJavaScriptBackend({
@@ -239,11 +271,176 @@ describe('createJavaScriptBackend protocol', () => {
     controller.abort()
     expect(workers).toHaveLength(2)
     expect(workers[0]?.terminated).toBe(true)
+    expect(workers[0]?.received.some((message) => message.type === 'cancel')).toBe(false)
     expect(hostWrites).toEqual([])
     await expect(looping).resolves.toEqual({ output: '', exitCode: 130 })
     await delay(0)
     expect(hostWrites).toEqual([`${RESTARTED}\n`])
     await expect(backend.run('1 + 1')).resolves.toEqual({ output: '2', exitCode: 0 })
+    expect(hostWrites).toEqual([`${RESTARTED}\n`])
+  })
+
+  it('runs a command sent during the grace of an unanswered cancel on the restarted runtime, after one notice [Fix round 4]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const events: string[] = []
+    const backend = createJavaScriptBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(
+          workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'),
+        )
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init({
+      write: (text) => {
+        hostWrites.push(text)
+        events.push(`notice ${hostWrites.length}`)
+      },
+    })
+    const { controller, context } = session()
+    const stuck = backend.run('await null; while (true) {}', context)
+    const before = backend.run('queued()')
+    await until(() => runsOf(workers[0]) === 1)
+    await delay(5)
+    controller.abort()
+    const during = backend.run('1 + 1').then((result) => {
+      events.push(`result ${result.output}`)
+      return result
+    })
+    await delay(20)
+    expect(workers).toHaveLength(1)
+    await expect(stuck).resolves.toEqual({ output: '', exitCode: 130 })
+    await expect(before).resolves.toEqual({ output: RESTARTED, exitCode: 130 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    expect(events).toEqual(['notice 1', 'result 2'])
+    expect(hostWrites).toEqual([`${RESTARTED}\n`])
+    expect(workers).toHaveLength(2)
+    expect(workers[1]?.received.filter(isRun).map((message) => (message as RunMessage).code)).toEqual(['1 + 1'])
+  })
+
+  it('runs a command sent during the grace of a timed-out command on the restarted runtime [P-1]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker(
+          workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'),
+        )
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host(hostWrites))
+    const stuck = backend.run('await null; while (true) {}')
+    await until(() => workers[0]?.received.some((message) => message.type === 'cancel') === true)
+    const during = backend.run('1 + 1')
+    await delay(20)
+    expect(workers).toHaveLength(1)
+    await expect(stuck).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(2)
+    expect(workers[1]?.received.filter(isRun).map((message) => (message as RunMessage).code)).toEqual(['1 + 1'])
+    await delay(0)
+    expect(hostWrites).toEqual([])
+  })
+
+  it('announces the restart once before a command sent after Ctrl+C dropped a timed-out command [P-2]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const events: string[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker(
+          workers.length === 0 ? (message, self) => self.emit({ type: 'waiting', id: message.id }) : answer('2'),
+        )
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init({
+      write: (text) => {
+        hostWrites.push(text)
+        events.push(`notice ${hostWrites.length}`)
+      },
+    })
+    const { controller, context } = session()
+    const stuck = backend.run('await null; while (true) {}', context)
+    await until(() => workers[0]?.received.some((message) => message.type === 'cancel') === true)
+    controller.abort()
+    const during = backend.run('1 + 1').then((result) => {
+      events.push(`result ${result.output}`)
+      return result
+    })
+    await expect(stuck).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    await delay(0)
+    expect(events).toEqual(['notice 1', 'result 2'])
+    expect(hostWrites).toEqual([`${RESTARTED}\n`])
+    expect(workers).toHaveLength(2)
+  })
+
+  it('runs a command sent during the grace of an answered cancel on the same runtime [Fix round 4]', async () => {
+    const workers: FakeWorker[] = []
+    const hostWrites: string[] = []
+    const backend = createJavaScriptBackend({
+      createWorker: () => {
+        const worker = new FakeWorker((message, self) => {
+          if (message.async === true) self.emit({ type: 'waiting', id: message.id })
+          else queueMicrotask(() => self.emit({ type: 'result', id: message.id, value: '2' }))
+        })
+        const post = worker.postMessage.bind(worker)
+        worker.postMessage = (message) => {
+          post(message)
+          if (message.type === 'cancel') setTimeout(() => worker.emit({ type: 'result', id: message.id, cancelled: true }), 30)
+        }
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host(hostWrites))
+    const { controller, context } = session()
+    const waiting = backend.run('await forever()', context)
+    await until(() => runsOf(workers[0]) === 1)
+    await delay(5)
+    controller.abort()
+    const during = backend.run('1 + 1')
+    await expect(waiting).resolves.toEqual({ output: '', exitCode: 130 })
+    await expect(during).resolves.toEqual({ output: '2', exitCode: 0 })
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.terminated).toBe(false)
+    expect(workers[0]?.received.filter(isRun)).toHaveLength(2)
+    await delay(0)
+    expect(hostWrites).toEqual([])
+  })
+
+  it('keeps the worker when it answers the cancel [JS-3]', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createJavaScriptBackend({
+      timeoutMs: 20,
+      createWorker: () => {
+        const worker = new FakeWorker((message, self) => self.emit({ type: 'waiting', id: message.id }))
+        const post = worker.postMessage.bind(worker)
+        worker.postMessage = (message) => {
+          post(message)
+          if (message.type === 'cancel') queueMicrotask(() => worker.emit({ type: 'result', id: message.id, cancelled: true }))
+        }
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(host())
+    const { controller, context } = session()
+    const waiting = backend.run('await forever()', context)
+    await delay(5)
+    controller.abort()
+    await expect(waiting).resolves.toEqual({ output: '', exitCode: 130 })
+    await expect(backend.run('await forever()')).resolves.toEqual({ output: 'timed out after 0.02 s', exitCode: 124 })
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.terminated).toBe(false)
   })
 
   it('drops a queued command on abort without restarting the worker', async () => {
@@ -481,10 +678,10 @@ describe('output limit', () => {
     const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
     await backend.init(host())
     const { writes, context } = session()
-    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
     expect(writes).toEqual(['abcd\n', 'abcd\n', 'ab', `\n${LIMIT_NOTE(12)}\n`])
     await expect(backend.run('spam()')).resolves.toEqual({
-      output: `abcd\nabcd\nab\n${LIMIT_NOTE(12)}\n1`,
+      output: `abcd\nabcd\nab\n${LIMIT_NOTE(12)}`,
       exitCode: 0,
     })
   })
@@ -494,7 +691,7 @@ describe('output limit', () => {
     const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 8 })
     await backend.init(host())
     const { writes, context } = session('ru')
-    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+    await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
     expect(writes).toEqual(['abcde\n', 'x', '\nдостигнут предел вывода (8 символов), остальное отброшено\n'])
     const exact = new FakeWorker(flood(['abc', 'def', 'ghi']))
     const sized = createJavaScriptBackend({ createWorker: () => exact, outputLimit: 8 })
@@ -510,8 +707,67 @@ describe('output limit', () => {
     await backend.init(host())
     for (let round = 0; round < 2; round += 1) {
       const { writes, context } = session()
-      await expect(backend.run('spam()', context)).resolves.toEqual({ output: '1', exitCode: 0 })
+      await expect(backend.run('spam()', context)).resolves.toEqual({ output: '', exitCode: 0 })
       expect(writes).toEqual([`${'x'.repeat(600_000)}\n`, 'y'.repeat(448_575), `\n${LIMIT_NOTE(1_048_576)}\n`])
+    }
+  })
+
+  it('the printed value counts toward outputLimit, and so does the error [JS-6]', async () => {
+    const reply = (code: string, id: number): WorkerMessage => {
+      if (code === 'fail()') return { type: 'result', id, error: `Error: ${'e'.repeat(20)}` }
+      if (code === 'small()') return { type: 'result', id, value: '1' }
+      return { type: 'result', id, value: 'v'.repeat(20) }
+    }
+    const worker = new FakeWorker((message, self) => {
+      self.emit({ type: 'log', id: message.id, text: message.code === 'flood()' ? 'x'.repeat(20) : 'abcd' })
+      queueMicrotask(() => self.emit(reply(message.code, message.id)))
+    })
+    const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
+    await backend.init(host())
+    const { writes, context } = session()
+    await expect(backend.run('big()', context)).resolves.toEqual({ output: `vvvvvvv\n${LIMIT_NOTE(12)}`, exitCode: 0 })
+    expect(writes).toEqual(['abcd\n'])
+    await expect(backend.run('fail()')).resolves.toEqual({ output: `abcd\nError: ${'e'.repeat(20)}`, exitCode: 1 })
+    await expect(backend.run('small()')).resolves.toEqual({ output: 'abcd\n1', exitCode: 0 })
+    await expect(backend.run('flood()')).resolves.toEqual({ output: `${'x'.repeat(12)}\n${LIMIT_NOTE(12)}`, exitCode: 0 })
+  })
+
+  it('notes the limit only when something was dropped, and always shows the first line of the error [R-9]', async () => {
+    const replies: Record<string, (id: number) => WorkerMessage> = {
+      'fits()': (id) => ({ type: 'result', id, value: "'vvvvv'" }),
+      'long()': (id) => ({ type: 'result', id, error: "Uncaught Error: boom {\n  code: 'E_BOOM'\n}" }),
+      'flood()': (id) => ({ type: 'result', id, error: 'Uncaught Error: boom' }),
+    }
+    const worker = new FakeWorker((message, self) => {
+      self.emit({ type: 'log', id: message.id, text: message.code === 'flood()' ? 'x'.repeat(50) : 'abcd' })
+      queueMicrotask(() => self.emit((replies[message.code] as (id: number) => WorkerMessage)(message.id)))
+    })
+    const backend = createJavaScriptBackend({ createWorker: () => worker, outputLimit: 12 })
+    await backend.init(host())
+    await expect(backend.run('fits()')).resolves.toEqual({ output: "abcd\n'vvvvv'", exitCode: 0 })
+    await expect(backend.run('long()')).resolves.toEqual({ output: `abcd\nUncaught Error: boom {\n${LIMIT_NOTE(12)}`, exitCode: 1 })
+    const { writes, context } = session()
+    await expect(backend.run('flood()', context)).resolves.toEqual({ output: 'Uncaught Error: boom', exitCode: 1 })
+    expect(writes).toEqual(['x'.repeat(12), `\n${LIMIT_NOTE(12)}\n`])
+  })
+
+  it('cuts the first line of an error at the room left, or at 200 characters, and notes it [N-2]', async () => {
+    const huge = `Uncaught Symbol(${'y'.repeat(300_000)})`
+    const respond: Respond = (message, self) => {
+      self.emit({ type: 'log', id: message.id, text: 'abcd' })
+      queueMicrotask(() => self.emit({ type: 'result', id: message.id, error: huge }))
+    }
+    for (const [outputLimit, kept] of [
+      [100, 200],
+      [1000, 995],
+    ] as const) {
+      const backend = createJavaScriptBackend({ createWorker: () => new FakeWorker(respond), outputLimit })
+      await backend.init(host())
+      await expect(backend.run('boom()')).resolves.toEqual({
+        output: `abcd\n${huge.slice(0, kept)}\n${LIMIT_NOTE(outputLimit)}`,
+        exitCode: 1,
+      })
+      backend.dispose()
     }
   })
 
@@ -563,6 +819,7 @@ describe('workers that die before they reply', () => {
     const timedOut = backend.run('while (true) {}')
     await until(() => vi.getTimerCount() === 1)
     await vi.advanceTimersByTimeAsync(20)
+    await vi.advanceTimersByTimeAsync(300)
     await expect(timedOut).resolves.toEqual({ output: `timed out after 0.02 s\n${RESTARTED}`, exitCode: 124 })
     const waiting = backend.run('1 + 1', session('ru').context)
     const next = backend.run('2')
@@ -592,6 +849,29 @@ describe('workers that die before they reply', () => {
       output: 'окружение не запустилось: Uncaught RangeError: out of memory\nперезагрузи страницу, чтобы попробовать ещё раз.',
       exitCode: 1,
     })
+  })
+
+  it('an early error with a message is reported with that message, not as CSP [JS-13]', async () => {
+    const outcome = async (message: string) => {
+      const worker = new FakeWorker(answer('1'), false)
+      const backend = createJavaScriptBackend({ createWorker: () => worker })
+      const starting = backend.init(host())
+      worker.onerror?.(errorEvent(message))
+      const error = await starting.then(
+        () => 'started',
+        (failure: Error) => failure.message,
+      )
+      return [error, (await backend.run('1')).output]
+    }
+    const failed = 'environment failed to start: Uncaught ReferenceError: __name is not defined\nreload the page to try again.'
+    expect(await outcome('Uncaught ReferenceError: __name is not defined')).toEqual([failed, failed])
+    for (const message of [
+      "Refused to create a worker from 'blob:https://docs.example/1' because it violates the following Content Security Policy directive",
+      "Uncaught EvalError: call to eval() blocked by CSP",
+      'Uncaught SecurityError: Failed to construct Worker',
+    ]) {
+      expect(await outcome(message), message).toEqual([CSP_BLOCKED, CSP_BLOCKED])
+    }
   })
 
   it('names an error event without a message in the language of the run, not in English [review: Uncaught error]', async () => {
@@ -636,6 +916,26 @@ describe('init deadline', () => {
     expect(legacy.terminated).toBe(true)
   })
 
+  it('a worker that does not echo the start token fails at once, with a reason that names the cause [R-4]', async () => {
+    class TokenlessWorker extends FakeWorker {
+      override postMessage(message: HostMessage): void {
+        super.postMessage(message)
+        this.token = undefined
+      }
+    }
+    const reason = {
+      en: 'the JavaScript worker answered without the token of init, so it speaks the 0.8 protocol: run the current WORKER_SOURCE in it, or echo the token in every message (protocol 0.9)',
+      ru: 'JavaScript-воркер ответил без токена из init, то есть говорит на протоколе 0.8: запусти в нём текущий WORKER_SOURCE или возвращай этот токен в каждом сообщении (протокол 0.9)',
+    }
+    for (const initTimeoutMs of [10_000, 0]) {
+      const worker = new TokenlessWorker(answer('1'))
+      const backend = createJavaScriptBackend({ createWorker: () => worker, initTimeoutMs })
+      await expect(backend.init(host())).rejects.toThrow(new Error(reason.en))
+      expect(worker.terminated).toBe(true)
+      await expect(backend.run('1', session('ru').context)).resolves.toEqual({ output: reason.ru, exitCode: 1 })
+    }
+  })
+
   it.each([0, Number.POSITIVE_INFINITY])('waits for the worker without a deadline when initTimeoutMs is %s', async (initTimeoutMs) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const worker = new FakeWorker(answer('1'), false)
@@ -664,8 +964,8 @@ describe('init deadline', () => {
 describe('default worker factory', () => {
   it('takes a DOM Worker as a WorkerLike without casts [review: worker types]', () => {
     expectTypeOf<Worker>().toExtend<WorkerLike>()
-    expectTypeOf<WorkerMessage>().toExtend<{ type: 'ready' | 'log' | 'result' }>()
-    expectTypeOf<HostMessage>().toExtend<{ type: 'init' | 'run' }>()
+    expectTypeOf<WorkerMessage>().toExtend<{ type: 'ready' | 'log' | 'result' | 'closing' | 'untrusted' | 'waiting' }>()
+    expectTypeOf<HostMessage>().toExtend<{ type: 'init' | 'run' | 'cancel' }>()
   })
 
   it('shares one DOM-free WorkerLike with the wasi backend, so adapters need no DOM events [review: WorkerLike]', () => {
@@ -745,7 +1045,7 @@ describe('default worker factory', () => {
     const blob = blobs[0]
     expect([blobs.length, blob instanceof Blob ? blob.type : null]).toEqual([1, 'text/javascript'])
     await expect((blob as Blob).text()).resolves.toBe(WORKER_SOURCE)
-    expect(instances[0]?.received[0]).toEqual({ type: 'init', globals: {}, baseURL: 'https://docs.example/guide/' })
+    expect(instances[0]?.received[0]).toEqual({ type: 'init', globals: {}, baseURL: 'https://docs.example/guide/', token: expect.stringMatching(/^[0-9a-f]{32}$/) })
     await backend.run('while (true) {}')
     expect(created).toEqual(['blob:docsterm-test', 'blob:docsterm-test'])
     expect(createObjectURL).toHaveBeenCalledTimes(1)
@@ -796,13 +1096,13 @@ describe('REPL metadata', () => {
 
   it('describes the environment for the AI, naming only the APIs that resolve relative URLs [review: describe]', () => {
     const base =
-      'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the value of the last expression is printed, ' +
-      'top-level await works, and variables, functions and classes persist between commands. ' +
+      'JavaScript REPL in a browser Web Worker, like the Node.js REPL: the last expression is printed, ' +
+      'top-level await works, declarations persist between commands. ' +
       'console.log, table, dir, count, time and group print to the terminal. ' +
-      'There is no DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in ' +
-      'fetch, Request, XMLHttpRequest, importScripts and new URL; import() needs an absolute URL.'
+      'No DOM (no document or window). Relative URLs (/, ./, ../) resolve against the page only in ' +
+      'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket and Worker; import() needs an absolute URL.'
     expect(createJavaScriptBackend({ createWorker: () => new FakeWorker() }).describe?.()).toBe(
-      `${base} A command that runs longer than 10 s is stopped and the runtime restarts, losing all variables.`,
+      `${base} A command that runs longer than 10 s is stopped; a busy loop also restarts the runtime, losing all variables.`,
     )
     expect(
       createJavaScriptBackend({
@@ -836,12 +1136,12 @@ describe('REPL metadata', () => {
     const backend = createJavaScriptBackend({ createWorker: () => new FakeWorker(), timeoutMs: 5000 })
     await backend.init(host([], 'ru'))
     expect(backend.describe?.()).toBe(
-      'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается значение последнего выражения, ' +
-        'await работает на верхнем уровне, а переменные, функции и классы сохраняются между командами. ' +
+      'REPL JavaScript в Web Worker браузера, как REPL Node.js: печатается последнее выражение, ' +
+        'await работает на верхнем уровне, объявления живут между командами. ' +
         'console.log, table, dir, count, time и group выводят в терминал. ' +
         'DOM нет (нет document и window). Относительные URL (/, ./, ../) отсчитываются от страницы только в ' +
-        'fetch, Request, XMLHttpRequest, importScripts и new URL; для import() нужен абсолютный URL. ' +
-        'Команда дольше 5 с останавливается, среда перезапускается, и все переменные теряются.',
+        'fetch, Request, XMLHttpRequest, importScripts, new URL, EventSource, WebSocket и Worker; import() требует абсолютный URL. ' +
+        'Команда дольше 5 с прерывается; цикл без await перезапускает среду, и переменные теряются.',
     )
     backend.dispose()
   })

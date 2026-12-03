@@ -4,6 +4,7 @@ export interface InitMessage {
   type: 'init'
   globals: Record<string, unknown>
   baseURL: string | null
+  token?: string
 }
 
 export interface RunMessage {
@@ -11,16 +12,28 @@ export interface RunMessage {
   id: number
   code: string
   declarations: string
+  lets?: string[]
+  consts?: string[]
+  async?: boolean
   columns: number
   outputLimit?: number | null
 }
 
-export type HostMessage = InitMessage | RunMessage
+export interface CancelMessage {
+  type: 'cancel'
+  id: number
+}
 
-export type WorkerMessage =
+export type HostMessage = InitMessage | RunMessage | CancelMessage
+
+export type WorkerMessage = (
   | { type: 'ready'; evalBlocked: boolean }
   | { type: 'log'; id: number | null; text: string }
-  | { type: 'result'; id: number; value?: string; error?: string }
+  | { type: 'result'; id: number; value?: string; error?: string; cancelled?: boolean }
+  | { type: 'closing' }
+  | { type: 'untrusted' }
+  | { type: 'waiting'; id: number }
+) & { token?: string }
 
 export interface WorkerEventLike {
   data?: unknown
@@ -28,13 +41,15 @@ export interface WorkerEventLike {
   message?: unknown
   reason?: unknown
   preventDefault?: () => void
+  stopImmediatePropagation?: () => void
+  isTrusted?: boolean
 }
 
 type Callable = (...args: unknown[]) => unknown
 
 export interface WorkerScope {
   postMessage(message: WorkerMessage): void
-  addEventListener(type: string, listener: (event: WorkerEventLike) => void): void
+  addEventListener(type: string, listener: (event: WorkerEventLike) => void, capture?: boolean): void
   eval(code: string): unknown
   console: Record<string, unknown>
   URL: typeof URL
@@ -59,8 +74,13 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const ArraySlice = Array.prototype.slice
   const RegExpExec = RegExp.prototype.exec
   const ObjectKeys = Object.keys
+  const ObjectDefineProperty = Object.defineProperty
   const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor
+  const ObjectSetPrototypeOf = Object.setPrototypeOf
   const ObjectToString = Object.prototype.toString
+  const NativeReferenceError = ReferenceError
+  const NativeTypeError = TypeError
+  const NativeFunction = Function
   const MathMin = Math.min
   const MathMax = Math.max
   const MathFloor = Math.floor
@@ -69,18 +89,26 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const clockNow = clockOwner === null ? null : clockOwner.now
   const send = scope.postMessage
   const evaluate = scope.eval
+  const stopImmediate = typeof Event === 'function' ? Event.prototype.stopImmediatePropagation : undefined
+  const dataDescriptor = typeof MessageEvent === 'function' ? ObjectGetOwnPropertyDescriptor(MessageEvent.prototype, 'data') : undefined
+  const readData = dataDescriptor === undefined ? undefined : dataDescriptor.get
   const inspector = createInspector()
   const counts: Record<string, number> = Object.create(null) as Record<string, number>
   const timers: Record<string, number> = Object.create(null) as Record<string, number>
   const resolved: Promise<void> = NativePromise.resolve()
   let current: number | null = null
+  let token: string | undefined
+  let running: { id: number; cancel(): void } | null = null
   let breakLength = 80
   let indent = ''
   let queue = resolved
   let sent = 0
+  let quiet = 0
   let budget = Infinity
 
   const listOf = (args: ArrayLike<unknown>): unknown[] => ReflectApply(ArraySlice, args, []) as unknown[]
+
+  const bare = <T extends object>(object: T): T => ObjectSetPrototypeOf(object, null) as T
 
   const defer = (callback: () => void): void => {
     ReflectApply(PromiseThen, resolved, [callback])
@@ -88,6 +116,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
 
   const post = (message: WorkerMessage): void => {
     try {
+      ObjectDefineProperty(message, 'token', bare({ value: token, writable: true, enumerable: true, configurable: true }))
       ReflectApply(send, scope, [message])
     } catch {
       return
@@ -99,17 +128,18 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   const clock = (): number => (clockNow === null ? DateNow() : (ReflectApply(clockNow, clockOwner, []) as number))
 
   const emit = (text: string): void => {
-    const line = indent === '' ? text : indent + text.split('\n').join('\n' + indent)
-    if (current !== null) {
-      if (sent > budget) return
-      sent += line.length + 1
-    }
+    let line = indent === '' ? text : indent + text.split('\n').join('\n' + indent)
+    const spent = current === null ? quiet : sent
+    if (spent > budget) return
+    if (line.length > budget - spent) line = line.slice(0, budget - spent)
+    if (current === null) quiet += line.length + 1
+    else sent += line.length + 1
     post({ type: 'log', id: current, text: line })
   }
 
-  const show = (value: unknown): string => {
+  const show = (value: unknown, depth?: number): string => {
     try {
-      return inspector.inspect(value, options())
+      return inspector.inspect(value, depth === undefined ? options() : { breakLength, depth })
     } catch {
       try {
         return ReflectApply(ObjectToString, value, []) as string
@@ -119,28 +149,9 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     }
   }
 
-  const isErrorLike = (value: unknown): boolean => {
-    try {
-      return inspector.isError(value)
-    } catch {
-      return false
-    }
-  }
+  const describeThrown = (error: unknown): string => 'Uncaught ' + show(error)
 
-  const describeThrown = (error: unknown): string => (isErrorLike(error) ? show(error) : 'Uncaught ' + show(error))
-
-  const format = (args: unknown[]): string => {
-    try {
-      return inspector.format(args, options())
-    } catch {
-      let text = ''
-      for (let index = 0; index < args.length; index += 1) {
-        const value = args[index]
-        text += (index === 0 ? '' : ' ') + (typeof value === 'string' ? value : show(value))
-      }
-      return text
-    }
-  }
+  const format = (args: unknown[]): string => inspector.format(args, options())
 
   const labelOf = (label: unknown): string => (label === undefined ? 'default' : NativeString(label))
 
@@ -181,7 +192,15 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     error: log,
     dirxml: log,
     trace: (...args: unknown[]) => emit(args.length === 0 ? 'Trace' : 'Trace: ' + format(args)),
-    dir: (value: unknown) => emit(show(value)),
+    dir: (value: unknown, settings: unknown) => {
+      let depth: unknown
+      try {
+        depth = settings !== null && typeof settings === 'object' ? (settings as { depth?: unknown }).depth : undefined
+      } catch {
+        depth = undefined
+      }
+      emit(show(value, depth === null ? Infinity : typeof depth === 'number' ? depth : undefined))
+    },
     table: (data: unknown, properties: unknown) => {
       let rendered: string | null = null
       try {
@@ -245,6 +264,9 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   Object.keys(methods).forEach((name) => {
     scope.console[name] = methods[name]
   })
+  scope.close = function close(): void {
+    post({ type: 'closing' })
+  }
 
   const installBase = (base: string): void => {
     const NativeURL = scope.URL
@@ -256,9 +278,20 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     const NativeXHR = scope.XMLHttpRequest
     const relative = /^(?:\/|\.\.?(?:\/|$)|[?#])/
     const isRelative = (input: unknown): boolean => typeof input === 'string' && ReflectApply(RegExpExec, relative, [input]) !== null
+    let ownLocation: unknown = null
+    let ownHref: unknown = null
+    try {
+      ownLocation = scope.location
+      ownHref = ownLocation !== null && typeof ownLocation === 'object' ? (ownLocation as { href?: unknown }).href : null
+    } catch {
+      ownLocation = null
+    }
+    const isOwnLocation = (value: unknown): boolean =>
+      typeof ownHref === 'string' && value !== null && value !== undefined && (value === ownHref || value === ownLocation)
     const withBase = (args: ArrayLike<unknown>): unknown[] => {
       const list = listOf(args)
       if (list.length > 0 && (list.length < 2 || list[1] === undefined) && isRelative(list[0])) list[1] = base
+      else if (list.length > 1 && isOwnLocation(list[1])) list[1] = base
       return list
     }
     const resolve = (input: unknown): unknown => {
@@ -316,6 +349,27 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
         return ReflectGet(target, key)
       },
     })
+    const resolveSocket = (input: unknown): unknown => {
+      const href = resolve(input)
+      if (typeof href !== 'string') return href
+      if (href.slice(0, 5) === 'http:') return 'ws:' + href.slice(5)
+      if (href.slice(0, 6) === 'https:') return 'wss:' + href.slice(6)
+      return href
+    }
+    const wrapConstructor = (name: string, map: (input: unknown) => unknown): void => {
+      const Native = scope[name]
+      if (typeof Native !== 'function') return
+      scope[name] = new NativeProxy(Native as new (...args: unknown[]) => object, {
+        construct(target, args, newTarget) {
+          const list = listOf(args)
+          if (list.length > 0) list[0] = map(list[0])
+          return ReflectConstruct(target, list, newTarget) as object
+        },
+      })
+    }
+    wrapConstructor('EventSource', resolve)
+    wrapConstructor('Worker', resolve)
+    wrapConstructor('WebSocket', resolveSocket)
     if (typeof nativeImportScripts === 'function') {
       scope.importScripts = function importScripts(): unknown {
         const urls = listOf(arguments)
@@ -334,6 +388,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
   }
 
   const initialize = (message: InitMessage): void => {
+    token = typeof message.token === 'string' ? message.token : undefined
     const globals = message.globals !== null && typeof message.globals === 'object' ? message.globals : {}
     const names = ObjectKeys(globals)
     for (let index = 0; index < names.length; index += 1) {
@@ -350,6 +405,80 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     post({ type: 'ready', evalBlocked })
   }
 
+  const constant = (value: unknown): PropertyDescriptor =>
+    bare({
+      get: () => value,
+      set: () => {
+        throw new NativeTypeError('Assignment to constant variable.')
+      },
+      configurable: true,
+      enumerable: false,
+    })
+
+  const define = (name: string, locked: boolean, value: unknown): void => {
+    ObjectDefineProperty(scope, name, locked ? constant(value) : bare({ value, writable: true, configurable: true, enumerable: false }))
+  }
+
+  const uninitialized = (name: string, locked: boolean): PropertyDescriptor =>
+    bare({
+      get: () => {
+        throw new NativeReferenceError("Cannot access '" + name + "' before initialization")
+      },
+      set: (value: unknown) => define(name, locked, value),
+      configurable: true,
+      enumerable: false,
+    })
+
+  interface Redeclared {
+    name: string
+    previous: PropertyDescriptor
+    read: () => unknown
+    done: boolean
+  }
+
+  const bind = (names: readonly string[] | undefined, locked: boolean, redeclared: Redeclared[]): void => {
+    if (!ArrayIsArray(names)) return
+    for (let index = 0; index < names.length; index += 1) {
+      const name = names[index] as string
+      const found = ObjectGetOwnPropertyDescriptor(scope, name)
+      if (found === undefined) {
+        ObjectDefineProperty(scope, name, uninitialized(name, locked))
+        continue
+      }
+      const previous = bare(found)
+      const getter = previous.get
+      const record: Redeclared = {
+        name,
+        previous,
+        read: () => (getter === undefined ? previous.value : ReflectApply(getter, scope, [])),
+        done: false,
+      }
+      redeclared[redeclared.length] = record
+      ObjectDefineProperty(
+        scope,
+        name,
+        bare({
+          get: record.read,
+          set: (value: unknown) => {
+            record.done = true
+            define(name, locked, value)
+          },
+          configurable: true,
+          enumerable: false,
+        }),
+      )
+    }
+  }
+
+  const restore = (redeclared: readonly Redeclared[]): void => {
+    for (let index = 0; index < redeclared.length; index += 1) {
+      const record = redeclared[index] as Redeclared
+      if (record.done) continue
+      const now = ObjectGetOwnPropertyDescriptor(scope, record.name)
+      if (now !== undefined && now.get === record.read) ObjectDefineProperty(scope, record.name, record.previous)
+    }
+  }
+
   const subscribe = (value: unknown, succeed: (value: unknown) => void, fail: (error: unknown) => void): boolean => {
     try {
       ReflectApply(PromiseThen, value, [succeed, fail])
@@ -359,27 +488,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
     }
   }
 
-  const settle = (value: unknown, succeed: (value: unknown) => void, fail: (error: unknown) => void): void => {
-    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
-      succeed(value)
-      return
-    }
-    if (subscribe(value, succeed, fail)) return
-    let then: unknown
-    try {
-      then = (value as { then?: unknown }).then
-    } catch {
-      then = undefined
-    }
-    if (typeof then !== 'function') {
-      succeed(value)
-      return
-    }
-    const adopted = new NativePromise<unknown>((resolve, reject) => {
-      ReflectApply(then as Callable, value, [resolve, reject])
-    })
-    ReflectApply(PromiseThen, adopted, [succeed, fail])
-  }
+  const isObject = (value: unknown): value is object => value !== null && (typeof value === 'object' || typeof value === 'function')
 
   const execute = (message: RunMessage): Promise<void> =>
     new NativePromise<void>((done) => {
@@ -388,6 +497,7 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const reply = (result: WorkerMessage): void => {
         if (replied) return
         replied = true
+        running = null
         defer(() =>
           defer(() => {
             current = null
@@ -399,27 +509,86 @@ export function workerRuntime(scope: WorkerScope, createInspector: () => Inspect
       const succeed = (value: unknown): void =>
         reply(value === undefined ? { type: 'result', id } : { type: 'result', id, value: show(value) })
       const fail = (error: unknown): void => reply({ type: 'result', id, error: describeThrown(error) })
+      let awaitingValue = false
+      const settle = (value: unknown): void => {
+        awaitingValue = true
+        if (!isObject(value) || !subscribe(value, succeed, fail)) succeed(value)
+      }
+      const unbox = (box: unknown): void => settle(isObject(box) ? (box as { value?: unknown }).value : undefined)
+      running = {
+        id,
+        cancel: () =>
+          reply(awaitingValue ? { type: 'result', id, value: 'Promise { <pending> }', cancelled: true } : { type: 'result', id, cancelled: true }),
+      }
+      const redeclared: Redeclared[] = []
+      const finished = (): void => restore(redeclared)
+      const unboxed = (box: unknown): void => {
+        finished()
+        unbox(box)
+      }
+      const failed = (error: unknown): void => {
+        finished()
+        fail(error)
+      }
       try {
         current = id
         sent = 0
+        quiet = 0
         budget = typeof message.outputLimit === 'number' && message.outputLimit > 0 ? message.outputLimit : Infinity
         breakLength = MathMin(80, MathMax(40, message.columns > 0 ? message.columns : 80))
+        ReflectConstruct(NativeFunction, [message.code], NativeFunction)
+        bind(message.lets, false, redeclared)
+        bind(message.consts, true, redeclared)
         if (message.declarations) ReflectApply(evaluate, scope, [message.declarations])
-        settle(ReflectApply(evaluate, scope, [message.code]), succeed, fail)
+        const completion = ReflectApply(evaluate, scope, [message.code])
+        if (message.async === true && subscribe(completion, unboxed, failed)) {
+          post({ type: 'waiting', id })
+          return
+        }
+        finished()
+        settle(completion)
+        if (!replied) post({ type: 'waiting', id })
       } catch (error) {
-        fail(error)
+        failed(error)
       }
     })
 
+  const ownValue = (target: object, key: string): unknown => {
+    const found = ObjectGetOwnPropertyDescriptor(target, key)
+    if (found === undefined) return undefined
+    const own = bare(found)
+    return own.get === undefined ? own.value : ReflectApply(own.get, target, [])
+  }
+
+  const dataOf = (event: object): unknown => {
+    if (readData === undefined) return ownValue(event, 'data')
+    try {
+      return ReflectApply(readData, event, [])
+    } catch {
+      return ownValue(event, 'data')
+    }
+  }
+
   scope.addEventListener('message', (event) => {
-    const message = event ? (event.data as HostMessage | undefined) : undefined
-    if (!message || typeof message !== 'object') return
+    if (!isObject(event)) return
+    if (ownValue(event, 'isTrusted') !== true) {
+      const data = token === undefined ? dataOf(event) : undefined
+      if (isObject(data) && (data as { type?: unknown }).type === 'init') post({ type: 'untrusted' })
+      return
+    }
+    try {
+      ReflectApply(stopImmediate as () => void, event, [])
+    } catch {
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+    }
+    const message = dataOf(event) as HostMessage | undefined
+    if (!isObject(message)) return
     if (message.type === 'init') initialize(message)
     else if (message.type === 'run') {
       const next = (): Promise<void> => execute(message)
       queue = ReflectApply(PromiseThen, queue, [next, next]) as Promise<void>
-    }
-  })
+    } else if (message.type === 'cancel' && running !== null && running.id === message.id) running.cancel()
+  }, true)
 
   scope.addEventListener('error', (event) => {
     if (event && typeof event.preventDefault === 'function') event.preventDefault()

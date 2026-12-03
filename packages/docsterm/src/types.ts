@@ -8,6 +8,7 @@ export interface BackendRunResult {
 export interface BackendHost {
   write(text: string): void
   readonly locale?: Locale
+  promptChanged?(): void
 }
 
 export interface RunContext {
@@ -26,6 +27,8 @@ export interface InteractiveRun {
 }
 
 export type RunOutcome = BackendRunResult | InteractiveRun
+
+export type PieceBoundary = 'open' | 'close'
 
 export interface CompletionRequest {
   line: string
@@ -46,6 +49,7 @@ export interface Backend {
   run(command: string, context?: RunContext): Promise<RunOutcome>
   complete?(request: CompletionRequest): CompletionReply | Promise<CompletionReply | null> | null
   isComplete?(source: string): boolean | Promise<boolean>
+  split?(text: string): string[] | Promise<string[]>
   describe?(): string
   dispose(): void
 }

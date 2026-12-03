@@ -11,6 +11,7 @@ import type {
   InputSource,
   Locale,
   PageContext,
+  PieceBoundary,
   RunReport,
 } from './types.js'
 import { basicCodePointWidth, type CodePointWidth } from './width.js'
@@ -32,7 +33,7 @@ export interface TerminalSessionOptions {
   ai?: AIProvider
   messages: Messages
   locale: Locale
-  pageContext: PageContext
+  pageContext: PageContext | (() => PageContext)
   welcome: string
   width?: CodePointWidth
   onEvent?(event: DocsTerminalEvent): void
@@ -65,11 +66,24 @@ interface Feed {
   readonly source: 'paste' | 'api'
   readonly enter: boolean
   readonly ticket?: Ticket
+  readonly piece?: PieceBoundary
 }
 
-type Pending = string | Feed | { readonly kind: 'clear' }
+interface Block {
+  readonly kind: 'block'
+  readonly text: string
+  readonly source: 'paste' | 'api'
+  readonly ticket?: Ticket
+}
+
+type Pending = string | Feed | Block | { readonly kind: 'clear' }
 
 type Phase = 'booting' | 'running' | 'failed' | 'disposed'
+
+interface IntroItem {
+  readonly prose: boolean
+  readonly text: string
+}
 
 const INTERRUPT = '\x03'
 const INTERRUPTED = 130
@@ -145,13 +159,17 @@ export function splitKeys(data: string): string[] {
   return keys
 }
 
-function pasteText(key: string): string {
+function pasteBody(key: string): string {
   const body = key.slice(PASTE_START.length)
-  return sanitizeProse(body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body).replace(/\t/g, TAB)
+  return body.endsWith(PASTE_END) ? body.slice(0, -PASTE_END.length) : body
 }
 
-function expandPaste(key: string): Pending[] {
-  const lines = pasteText(key).split('\n')
+function pasteText(key: string): string {
+  return sanitizeProse(pasteBody(key))
+}
+
+function pasteKeys(text: string): Pending[] {
+  const lines = text.split('\n')
   return lines.flatMap((line, index): Pending[] => [
     ...(line === '' ? [] : [{ kind: 'text', text: line, source: 'paste', enter: false } as const]),
     ...(index < lines.length - 1 ? ['\r'] : []),
@@ -162,6 +180,30 @@ function runLines(text: string): string[] {
   const clean = sanitizeProse(text)
   return (clean.endsWith('\n') ? clean.slice(0, -1) : clean).split('\n')
 }
+
+function lineFeeds(block: Block): Pending[] {
+  if (block.source === 'paste') return pasteKeys(block.text)
+  return runLines(block.text).map((text): Feed => ({ kind: 'text', text, source: 'api', enter: true, ticket: block.ticket }))
+}
+
+function pieceFeeds(pieces: readonly string[], block: Block): Feed[] {
+  const submitLast = block.source === 'api' || block.text.endsWith('\n')
+  return pieces.flatMap((piece, pieceIndex) => {
+    const lines = piece.split('\n')
+    return lines.map((text, lineIndex): Feed => {
+      const closing = lineIndex === lines.length - 1
+      const final = closing && pieceIndex === pieces.length - 1
+      const boundary: PieceBoundary | undefined = closing ? (final ? undefined : 'close') : 'open'
+      return { kind: 'text', text, source: block.source, enter: !final || submitLast, ticket: block.ticket, piece: boundary }
+    })
+  })
+}
+
+const isPieces = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((piece) => typeof piece === 'string')
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function'
 
 const isApi = (item: Pending): boolean => typeof item !== 'string' && (item.kind === 'clear' || item.source === 'api')
 
@@ -201,18 +243,33 @@ export class TerminalSession {
   private active: Ticket | null = null
   private draft: Draft | null = null
   private programPaste: boolean | null = null
+  private reflows = 0
+  private resized = false
+  private drawing: boolean | null = null
+  private owed: boolean | null = null
+  private owedInterrupt = false
+  private readonly intro: IntroItem[] = []
+  private pristine = true
+  private piece: PieceBoundary | undefined = undefined
+  private splitting: { readonly block: Block } | null = null
+  private release: () => void = () => {}
+  private readonly firstPrompt = new Promise<void>((resolve) => {
+    this.release = resolve
+  })
 
   constructor(private readonly options: TerminalSessionOptions) {
     this.messages = options.messages
     this.locale = options.locale
     this.width = options.width ?? basicCodePointWidth
-    const write = (text: string) => this.emit(text)
+    const write = (text: string) => this.hostWrite(text)
     const locale = () => this.locale
+    const promptChanged = () => this.promptChanged()
     this.host = {
       write,
       get locale() {
         return locale()
       },
+      promptChanged,
     }
     this.editor = new LineEditor({
       onRender: (buffer, cursor) => this.render(buffer, cursor),
@@ -235,7 +292,7 @@ export class TerminalSession {
       printPrompt: () => {
         this.prompts += 1
         this.finishSubmission()
-        void this.showPrompt(false)
+        this.showPrompt(false)
       },
       clearScreen: () => this.out(CLEAR_ALL),
       setBusy: (busy) => {
@@ -273,8 +330,8 @@ export class TerminalSession {
 
   async start(): Promise<void> {
     this.out(BRACKETED_PASTE)
-    this.print(this.wrapped(this.options.welcome))
-    this.print(this.wrapped(this.messages.backendLoading))
+    this.introduce(this.options.welcome)
+    this.introduce(this.messages.backendLoading)
     try {
       await this.options.backend.init(this.host)
     } catch (error) {
@@ -283,18 +340,20 @@ export class TerminalSession {
       this.failure = error
       this.queue = []
       this.rejectAll(error)
-      this.print(this.wrapped(`${this.messages.backendFailed}: ${sanitizeProse(describeError(error))}`))
-      this.print(this.wrapped(this.messages.reloadHint))
+      this.introduce(`${this.messages.backendFailed}: ${sanitizeProse(describeError(error))}`)
+      this.introduce(this.messages.reloadHint)
       throw error
     }
     if (this.phase === 'disposed') return
     this.phase = 'running'
     this.notify({ type: 'ready' })
-    await this.showPrompt(false)
+    this.showPrompt(false)
+    await this.firstPrompt
   }
 
   input(data: string): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     const pasted = data.length >= PASTE_START.length + PASTE_END.length && data.startsWith(PASTE_START) && data.endsWith(PASTE_END)
     for (const key of pasted ? [data] : splitKeys(data)) this.dispatch(key)
   }
@@ -302,7 +361,10 @@ export class TerminalSession {
   run(text: string): Promise<RunReport> {
     if (this.phase === 'disposed') return Promise.reject(abortError())
     if (this.phase === 'failed') return Promise.reject(this.failure)
-    const lines = runLines(text)
+    this.pristine = false
+    const clean = sanitizeProse(text)
+    const whole = clean.includes('\n') && typeof this.options.backend.split === 'function'
+    const lines = whole ? [clean] : runLines(text)
     return new Promise<RunReport>((resolve, reject) => {
       const ticket: Ticket = {
         resolve,
@@ -315,19 +377,22 @@ export class TerminalSession {
         cut: false,
       }
       this.tickets.add(ticket)
-      for (const line of lines) this.queue.push({ kind: 'text', text: line, source: 'api', enter: true, ticket })
+      if (whole) this.queue.push({ kind: 'block', text: clean, source: 'api', ticket })
+      else for (const line of lines) this.queue.push({ kind: 'text', text: line, source: 'api', enter: true, ticket })
       this.kick()
     })
   }
 
   insert(text: string): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     this.queue.push({ kind: 'text', text: sanitizeProse(text).replace(/\n/g, ' '), source: 'api', enter: false })
     this.kick()
   }
 
   clear(): void {
     if (this.phase === 'failed' || this.phase === 'disposed') return
+    this.pristine = false
     this.queue.push({ kind: 'clear' })
     this.kick()
   }
@@ -335,9 +400,27 @@ export class TerminalSession {
   resize(columns: number, rows: number): void {
     if (this.phase === 'disposed') return
     this.controller.resize(columns, rows)
-    if (!this.accepting) return
-    this.out(this.clearBlock())
-    void this.showPrompt(true)
+  }
+
+  reflow(apply: () => boolean): void {
+    if (this.phase === 'disposed') return
+    this.suspend()
+    this.reflows += 1
+    this.options.terminal.write('', () => {
+      if (this.phase === 'disposed') return
+      try {
+        if (apply()) this.resized = true
+      } catch (error) {
+        console.error(error)
+      } finally {
+        this.reflows -= 1
+        if (this.reflows === 0) {
+          const resized = this.resized
+          this.resized = false
+          this.resume(resized)
+        }
+      }
+    })
   }
 
   setMessages(messages: Messages, locale: Locale): void {
@@ -350,21 +433,75 @@ export class TerminalSession {
     this.controller.setAI(ai)
   }
 
-  setPageContext(context: PageContext): void {
-    this.controller.setPageContext(context)
-  }
-
   dispose(): void {
     if (this.phase === 'disposed') return
     this.phase = 'disposed'
     this.accepting = false
     this.queue = []
     this.promptSeq += 1
+    this.drawing = null
+    this.owed = null
+    this.owedInterrupt = false
+    this.splitting = null
     this.controller.dispose()
     this.rejectAll(abortError())
+    this.release()
+  }
+
+  private suspend(): void {
+    if (this.accepting) {
+      this.out(this.clearBlock())
+      this.accepting = false
+      this.owe(true)
+    } else if (this.drawing !== null) {
+      this.promptSeq += 1
+      this.owe(this.drawing)
+      this.drawing = null
+    }
+  }
+
+  private owe(keep: boolean): void {
+    this.owed = this.owed === null ? keep : this.owed && keep
+  }
+
+  private resume(resized: boolean): void {
+    if (resized && this.pristine) this.replayIntro()
+    const owed = this.owed
+    this.owed = null
+    if (owed !== null) void this.drawPrompt(owed)
+  }
+
+  private introduce(text: string): void {
+    this.intro.push({ prose: true, text })
+    this.print(this.wrapped(text))
+  }
+
+  private promptChanged(): void {
+    if (!this.accepting || this.controller.isConfirming || this.controller.isContinuing) return
+    this.out(this.clearBlock())
+    this.showPrompt(true)
+  }
+
+  private hostWrite(text: string): void {
+    if (this.phase === 'booting') this.intro.push({ prose: false, text })
+    else this.pristine = false
+    this.emit(text)
+  }
+
+  private replayIntro(): void {
+    this.out(CLEAR_ALL)
+    for (const item of this.intro) {
+      if (item.prose) this.print(this.wrapped(item.text))
+      else this.out(normalizeOutput(item.text))
+    }
   }
 
   private dispatch(key: string): void {
+    if (key === INTERRUPT && this.owed !== null) {
+      this.dropQueue()
+      this.owedInterrupt = true
+      return
+    }
     if (key === INTERRUPT) {
       this.interrupt()
       return
@@ -394,10 +531,12 @@ export class TerminalSession {
         return
       }
       if (typeof item === 'string' && item.startsWith(PASTE_START)) {
-        this.queue.splice(index, 0, ...expandPaste(item))
-        step()
+        const keys = this.programPaste === true ? [item] : splitKeys(pasteBody(item))
+        for (const key of keys) this.controller.handleInteractiveKey(key)
+        setTimeout(step, 0)
         return
       }
+      if (typeof item !== 'string' && item.kind === 'text' && item.enter) this.queue.splice(index, 0, '\r')
       this.controller.handleInteractiveKey(typeof item === 'string' ? item : item.kind === 'text' ? item.text : '')
       setTimeout(step, 0)
     }
@@ -405,7 +544,7 @@ export class TerminalSession {
   }
 
   private drain(): void {
-    while (this.accepting && this.queue.length > 0) {
+    while (this.accepting && this.splitting === null && this.queue.length > 0) {
       const index = this.controller.isConfirming ? this.queue.findIndex((item) => !isApi(item)) : 0
       const [item] = index === -1 ? [] : this.queue.splice(index, 1)
       if (item === undefined) return
@@ -415,13 +554,13 @@ export class TerminalSession {
 
   private feed(item: Pending, index: number): void {
     if (typeof item === 'string') {
-      if (item.startsWith(PASTE_START)) this.queue.splice(index, 0, ...expandPaste(item))
+      if (item.startsWith(PASTE_START)) this.paste(pasteText(item), index)
       else this.editor.handleKey(item)
       return
     }
     if (item.kind === 'clear') {
       this.out(CLEAR_ALL)
-      void this.showPrompt(true)
+      this.showPrompt(true)
       return
     }
     const ticket = item.ticket
@@ -433,18 +572,73 @@ export class TerminalSession {
         this.editor.reset()
         this.queue.splice(index, 0, item)
         this.out(this.clearBlock())
-        void this.showPrompt(true)
+        this.showPrompt(true)
         return
       }
+    }
+    if (item.kind === 'block') {
+      this.expand(item, index)
+      return
     }
     this.editor.insert(item.text, item.source)
     if (!item.enter) return
     this.submitting = ticket ?? null
+    this.piece = item.piece
     this.editor.handleKey('\r')
+  }
+
+  private paste(text: string, index: number): void {
+    const whole =
+      text.includes('\n') &&
+      typeof this.options.backend.split === 'function' &&
+      this.editor.value === '' &&
+      !this.controller.isContinuing &&
+      !this.controller.isConfirming
+    if (whole) this.expand({ kind: 'block', text, source: 'paste' }, index)
+    else this.queue.splice(index, 0, ...pasteKeys(text))
+  }
+
+  private expand(block: Block, index: number): void {
+    let result: unknown
+    try {
+      result = this.options.backend.split?.(block.text)
+    } catch {
+      result = null
+    }
+    if (!isThenable(result)) {
+      this.place(block, result, index)
+      return
+    }
+    const waiting = { block }
+    this.splitting = waiting
+    const settle = (pieces: unknown) => {
+      if (this.splitting !== waiting) return
+      this.splitting = null
+      this.place(block, pieces, 0)
+      this.drain()
+    }
+    void Promise.resolve(result).then(settle, () => settle(null))
+  }
+
+  private place(block: Block, pieces: unknown, index: number): void {
+    const ticket = block.ticket
+    const feeds: Pending[] = !isPieces(pieces)
+      ? lineFeeds(block)
+      : pieces.length > 0
+        ? pieceFeeds(pieces, block)
+        : ticket
+          ? [{ kind: 'text', text: '', source: 'api', enter: true, ticket }]
+          : []
+    if (ticket) ticket.lines = feeds.filter((feed) => typeof feed !== 'string' && feed.kind === 'text' && feed.enter).length
+    this.queue.splice(index, 0, ...feeds)
   }
 
   private interrupt(): void {
     this.dropQueue()
+    this.cancel()
+  }
+
+  private cancel(): void {
     if (this.controller.isInteractive || this.controller.busy) {
       this.controller.interrupt()
       return
@@ -458,14 +652,15 @@ export class TerminalSession {
     this.editor.reset()
     const prompts = this.prompts
     this.controller.interrupt()
-    if (this.prompts === prompts) void this.showPrompt(false)
+    if (this.prompts === prompts) this.showPrompt(false)
   }
 
   private dropQueue(): void {
-    const dropped = this.queue
+    const dropped = this.splitting ? [this.splitting.block, ...this.queue] : this.queue
     this.queue = []
+    this.splitting = null
     for (const item of dropped) {
-      if (typeof item === 'string' || item.kind !== 'text' || !item.ticket) continue
+      if (typeof item === 'string' || item.kind === 'clear' || !item.ticket) continue
       const ticket = item.ticket
       ticket.cut = true
       ticket.lines -= 1
@@ -475,12 +670,14 @@ export class TerminalSession {
 
   private submit(line: string, source: InputSource): void {
     const confirming = this.controller.isConfirming
+    const piece = this.piece
+    this.piece = undefined
     this.active = this.submitting
     this.submitting = null
     this.programPaste = null
     this.leave(line)
     if (!confirming) this.editor.pushHistory(line)
-    void this.controller.submit(line, source)
+    void this.controller.submit(line, source, piece)
   }
 
   private finishSubmission(): void {
@@ -559,13 +756,13 @@ export class TerminalSession {
     if (!this.accepting) return
     this.leave(this.editor.value)
     this.out(normalizeOutput(`${candidates.join('  ')}\n`))
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private clearScreen(): void {
     if (!this.accepting) return
     this.out(CLEAR_SCREEN)
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private emit(text: string): void {
@@ -575,7 +772,7 @@ export class TerminalSession {
       return
     }
     this.out(`${this.clearBlock()}${normalizeOutput(text)}`)
-    void this.showPrompt(true)
+    this.showPrompt(true)
   }
 
   private print(line: string): void {
@@ -588,14 +785,26 @@ export class TerminalSession {
     this.options.terminal.write(text)
   }
 
-  private async showPrompt(keep: boolean): Promise<void> {
+  private showPrompt(keep: boolean): void {
+    this.preparePrompt(keep)
+    if (this.reflows > 0) {
+      this.owe(keep)
+      return
+    }
+    void this.drawPrompt(keep)
+  }
+
+  private preparePrompt(keep: boolean): void {
+    if (keep) return
+    this.editor.reset()
+    this.restoreDraft()
+  }
+
+  private async drawPrompt(keep: boolean): Promise<void> {
     const seq = (this.promptSeq += 1)
     const stale = () => seq !== this.promptSeq || this.phase !== 'running'
     this.accepting = false
-    if (!keep) {
-      this.editor.reset()
-      this.restoreDraft()
-    }
+    this.drawing = keep
     this.out(PROMPT_MODES)
     const terminal = this.options.terminal
     for (let round = 1; ; round += 1) {
@@ -615,9 +824,16 @@ export class TerminalSession {
     const top = cursorY + (fresh ? 1 : 0) + this.headRows()
     this.geometry = { row: 0, top: Math.min(top, terminal.rows - 1) }
     if (!keep && this.controller.isConfirming) this.queue = this.queue.filter(isApi)
+    this.drawing = null
     this.accepting = true
     this.out(`${fresh ? '\r\n' : ''}${lines.map((line) => `${line}\r\n`).join('')}`)
     this.render(this.editor.value, this.editor.position)
+    this.release()
+    if (this.owedInterrupt) {
+      this.owedInterrupt = false
+      this.cancel()
+      return
+    }
     this.drain()
   }
 

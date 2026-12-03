@@ -4,8 +4,8 @@ import { getMessages } from '../messages.js'
 import {
   buildExplainSystem,
   buildSuggestSystem,
-  renderExplainUser,
-  renderSuggestUser,
+  renderExplainMessage,
+  renderSuggestMessage,
 } from '../prompts.js'
 import { sanitizeProse } from '../text.js'
 import type { AIProvider, CommandSuggestion, ExplainInput, Locale, SuggestInput } from '../types.js'
@@ -15,6 +15,7 @@ import {
   NOT_JSON,
   parseSuggestionText,
   SUGGESTION_SCHEMA,
+  thoughtFilter,
   tryJson,
   type Fields,
 } from './suggestion.js'
@@ -51,6 +52,7 @@ export interface OpenAIProviderOptions {
   headers?: Record<string, string>
   jsonMode?: OpenAIJsonMode
   stream?: boolean
+  maxRetries?: number
   id?: string
   fetchImpl?: typeof fetch
 }
@@ -91,6 +93,9 @@ const HOSTED_ENDPOINTS = new Set<string>(
 )
 
 const DEFAULT_MAX_TOKENS = 4096
+const DEFAULT_MAX_RETRIES = 2
+const MAX_RETRY_DELAY_MS = 10_000
+const RETRY_STATUSES = new Set([408, 409, 429])
 
 const hostOf = (baseURL: string): string => {
   try {
@@ -154,41 +159,62 @@ interface SseEvent {
   data: string
 }
 
+const DONE = Symbol('done')
+
 const payloadsOf = (data: string): unknown[] => {
   const whole = tryJson(data)
   if (whole !== NOT_JSON) return [whole]
   return data
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line !== '' && line !== '[DONE]')
-    .map(tryJson)
+    .filter((line) => line !== '')
+    .map((line) => (line === '[DONE]' ? DONE : tryJson(line)))
     .filter((payload) => payload !== NOT_JSON)
 }
 
 const collector = (fallback: string, onText?: (text: string) => void) => {
   let text = ''
   let finish: string | null = null
+  let streamed = false
+  let done = false
+  const thoughts = thoughtFilter()
+  const show = (part: string): void => {
+    if (part === '') return
+    text += part
+    onText?.(part)
+  }
   const take = (payload: unknown): void => {
     const step = stepOf(payload, fallback)
-    if (step.text !== '') {
-      text += step.text
-      onText?.(step.text)
-    }
+    if (step.text !== '') show(thoughts.push(step.text))
     if (step.finish) finish = step.finish
   }
+  const flush = (): void => show(thoughts.end())
   return {
     take,
+    flush,
     event(event: SseEvent): void {
+      if (done) return
+      streamed = true
       if (event.type === 'error') {
         const payload = tryJson(event.data)
         if (payload === NOT_JSON) throw upstreamError(event.data, fallback)
         throw upstreamError(isFields(payload) && payload.error !== undefined ? payload.error : payload, fallback)
       }
-      for (const payload of payloadsOf(event.data)) take(payload)
+      for (const payload of payloadsOf(event.data)) {
+        if (payload === DONE) {
+          done = true
+          return
+        }
+        take(payload)
+      }
     },
     result(): string {
+      flush()
       if (finish === 'length') throw new AIProviderError('truncated', 'the answer hit the token limit')
       if (finish === 'content_filter') throw new AIProviderError('refused', 'the answer was blocked by a content filter')
+      if (streamed && !done && finish === null) {
+        throw new AIProviderError('network', 'the stream ended before the answer was complete')
+      }
       if (text.trim() === '') throw new AIProviderError('empty', 'the model returned no text')
       return text
     },
@@ -253,6 +279,7 @@ export function extractStreamDeltas(chunk: string): string[] {
   const parser = sseParser(collect.event)
   parser.push(chunk)
   parser.end()
+  collect.flush()
   return deltas
 }
 
@@ -275,6 +302,36 @@ const transportError = (error: unknown, signal?: AbortSignal): Error => {
   if (signal?.aborted || isAbortError(error)) return abortError()
   return new AIProviderError('network', error instanceof Error ? error.message : String(error), { cause: error })
 }
+
+const isRetryable = (status: number): boolean => RETRY_STATUSES.has(status) || status >= 500
+
+const retriesOf = (value: number | undefined): number => {
+  if (value === undefined) return DEFAULT_MAX_RETRIES
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
+const retryDelay = (response: Response | null, attempt: number): number => {
+  const header = response?.headers.get('retry-after')?.trim()
+  if (header) {
+    const seconds = Number(header)
+    const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now()
+    if (Number.isFinite(delay)) return Math.min(Math.max(delay, 0), MAX_RETRY_DELAY_MS)
+  }
+  return Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25)
+}
+
+const sleep = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 
 const bodyMessage = (root: unknown): string => {
   if (!isFields(root)) return messageOf(root)
@@ -300,7 +357,8 @@ const httpFailure = async (
   })
   if (signal?.aborted) throw abortError()
   const message = `${response.status}: ${errorDetail(body) || fallback}`
-  return { error: new AIProviderError('http', message, { status: response.status }), body }
+  const code = response.status === 401 || response.status === 403 ? 'unauthorized' : 'http'
+  return { error: new AIProviderError(code, message, { status: response.status }), body }
 }
 
 const readText = async (response: Response, signal?: AbortSignal): Promise<string> => {
@@ -371,6 +429,7 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
   const keyName = options.keyName ?? defaultKeyName(options)
   const keyOptional = (preset !== undefined && LOCAL_PRESETS.includes(preset)) || !HOSTED_ENDPOINTS.has(baseURL)
   const useStream = options.stream ?? true
+  const maxRetries = retriesOf(options.maxRetries)
   const doFetch = options.fetchImpl ?? globalThis.fetch
 
   const resolveKey = (): string | null => {
@@ -380,22 +439,35 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
     throw new ProviderKeyMissingError(keyName)
   }
 
+  const customHeaders = Object.fromEntries(
+    Object.entries(options.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
+  )
+
   const post = async (body: Fields, signal?: AbortSignal): Promise<Response> => {
     const key = resolveKey()
-    if (signal?.aborted) throw abortError()
-    try {
-      return await doFetch(`${baseURL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(key ? { authorization: `Bearer ${key}` } : {}),
-          ...options.headers,
-        },
-        body: JSON.stringify(body),
-        signal,
-      })
-    } catch (error) {
-      throw transportError(error, signal)
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) throw abortError()
+      let response: Response
+      try {
+        response = await doFetch(`${baseURL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(key ? { authorization: `Bearer ${key}` } : {}),
+            ...customHeaders,
+          },
+          body: JSON.stringify(body),
+          signal,
+        })
+      } catch (error) {
+        const failure = transportError(error, signal)
+        if (isAbortError(failure) || attempt >= maxRetries) throw failure
+        await sleep(retryDelay(null, attempt), signal)
+        continue
+      }
+      if (!isRetryable(response.status) || attempt >= maxRetries) return response
+      void response.body?.cancel().catch(() => undefined)
+      await sleep(retryDelay(response, attempt), signal)
     }
   }
 
@@ -422,14 +494,14 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         model: options.model,
         [tokenParam]: maxTokens,
         messages: [
-          { role: 'system', content: `${buildSuggestSystem(input.context, input.backendId)}\n\n${JSON_INSTRUCTION}` },
-          { role: 'user', content: renderSuggestUser(input) },
+          { role: 'system', content: `${buildSuggestSystem(input.backendId)}\n\n${JSON_INSTRUCTION}` },
+          { role: 'user', content: renderSuggestMessage(input) },
         ],
       }
       const fallback = serviceError(input.locale)
       const format = responseFormat()
       let response = await post(format ? { ...base, response_format: format } : base, input.signal)
-      if (format && response.status === 400) {
+      if (format && (response.status === 400 || response.status === 422)) {
         const failure = await httpFailure(response, input.signal, fallback)
         if (!/response_format/i.test(failure.body)) throw failure.error
         response = await post(base, input.signal)
@@ -443,8 +515,8 @@ export function createOpenAIProvider(options: OpenAIProviderOptions): AIProvider
         model: options.model,
         [tokenParam]: maxTokens,
         messages: [
-          { role: 'system', content: buildExplainSystem(input.context, input.backendId) },
-          { role: 'user', content: renderExplainUser(input) },
+          { role: 'system', content: buildExplainSystem(input.backendId) },
+          { role: 'user', content: renderExplainMessage(input) },
         ],
       }
       const fallback = serviceError(input.locale)

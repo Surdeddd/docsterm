@@ -137,6 +137,58 @@ describe('visual rows [sb-20]', () => {
   })
 })
 
+describe('colour state across wrapped rows [SB-39]', () => {
+  it('a long line with 39m resets keeps each frame below 32 KB', () => {
+    const frames: string[] = []
+    const context: RunContext = { write: (text) => frames.push(text), signal: new AbortController().signal, columns: 80, rows: 24 }
+    const run = createPager(`${'\x1b[31mX\x1b[39m'.repeat(20000)}\n`, 'c', context)
+    run.onKey('G')
+    expect(frames.length).toBe(3)
+    expect(Math.max(...frames.map((frame) => frame.length))).toBeLessThan(32_768)
+  })
+
+  it('carries the reduced colour into each wrapped row', async () => {
+    const screen = new Screen(4, 4)
+    createPager('\x1b[1;31mab\x1b[22mcd\x1b[39mef\x1b[44mgh\n', 'x', screen.context())
+    const rows = await screen.flush()
+    expect(rows.slice(0, 2)).toEqual(['abcd', 'efgh'])
+    const buffer = screen.term.buffer.active
+    const second = buffer.getLine(1)
+    expect([second?.getCell(0)?.isFgDefault(), second?.getCell(0)?.isBold(), second?.getCell(2)?.getBgColor()]).toEqual([
+      true,
+      0,
+      4,
+    ])
+    expect(buffer.getLine(0)?.getCell(2)?.getFgColor()).toBe(1)
+  })
+})
+
+describe('a pager whose output is piped [SB-44]', () => {
+  it('copies like cat in the middle of a pipeline on a terminal', async () => {
+    const screen = new Screen(40, 5)
+    const shell = createShellBackend({ files: { 'a.txt': 'alpha\nbeta\ngamma\n', 'b.txt': 'b\n' } })
+    const written: string[] = []
+    const result = await shell.run('less a.txt | wc -l; more a.txt b.txt | head -4', {
+      ...screen.context(),
+      write: (text) => written.push(text),
+    })
+    expect(result).toEqual({ output: '', exitCode: 0 })
+    expect(written.join('')).toBe('3\n::::::::::::::\na.txt\n::::::::::::::\nalpha\n')
+    expect(screen.alternate).toBe(false)
+  })
+})
+
+describe('empty input [SB-42]', () => {
+  it('an empty file reports 0 lines', async () => {
+    const screen = new Screen(30, 4)
+    createPager('', 'empty.txt', screen.context())
+    expect(await screen.flush()).toEqual(['', '', '', ' empty.txt 0/0 (100%) - space/'])
+    const blank = new Screen(30, 4)
+    createPager('\n', 'blank.txt', blank.context())
+    expect(await blank.flush()).toEqual(['', '', '', ' blank.txt 1/1 (100%) - space/'])
+  })
+})
+
 describe('status line and keys [sb-23]', () => {
   it('cuts the status line to the terminal width and localizes the hint', async () => {
     const narrow = new Screen(40, 4)

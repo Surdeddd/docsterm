@@ -20,6 +20,7 @@ self.onmessage = (event) => {
     outputLimit: message.outputLimit,
     write: (text) => self.postMessage({ type: 'output', id, text }),
     truncated: () => self.postMessage({ type: 'truncated', id }),
+    exited: (code) => self.postMessage({ type: 'exited', id, code }),
   })
   let exit
   try {
@@ -27,6 +28,13 @@ self.onmessage = (event) => {
   } catch (error) {
     exit = host.fail(error)
   }
-  self.postMessage({ type: 'exit', id, code: exit.code, error: exit.error })
+  self.postMessage({
+    type: 'exit',
+    id,
+    code: exit.code,
+    error: exit.error,
+    trap: exit.trap,
+    startSection: exit.startSection,
+  })
 }
 `

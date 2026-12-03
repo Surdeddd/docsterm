@@ -2,6 +2,7 @@ packages:
   - packages/*
   - demo
   - examples/*
+  - tools/*
 
 allowBuilds:
   node-pty: true

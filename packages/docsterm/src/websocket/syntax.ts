@@ -1,17 +1,43 @@
-type Closer = 'fi' | 'done' | 'esac' | '}' | ')'
+type Closer = 'fi' | 'done' | 'esac' | '}' | ')' | '$)'
 
-type Position = 'command' | 'argument' | 'for-name' | 'for-in' | 'for-list' | 'case-word' | 'case-in'
-
-type Nested = { kind: 'dquote' } | { kind: 'backtick' } | { kind: 'param'; depth: number } | { kind: 'cmdsub'; depth: number }
+type Position =
+  | 'command'
+  | 'argument'
+  | 'for-name'
+  | 'for-in'
+  | 'for-list'
+  | 'case-word'
+  | 'case-in'
+  | 'pattern'
+  | 'pattern-next'
+  | 'pattern-end'
 
 interface Heredoc {
   delimiter: string
   strip: boolean
+  quoted: boolean
 }
+
+interface Saved {
+  position: Position
+  word: string | null
+  literal: boolean
+  dangling: boolean
+  redirect: boolean
+}
+
+type Nested =
+  | { kind: 'dquote' }
+  | { kind: 'backtick' }
+  | { kind: 'param'; depth: number }
+  | { kind: 'arith'; depth: number }
+  | { kind: 'cmdsub'; saved: Saved }
+  | { kind: 'body'; docs: Heredoc[]; lineStart: boolean }
+
+type Scanned = Exclude<Nested, { kind: 'cmdsub' }>
 
 const OPERATORS = new Set([';', '&', '|', '(', ')', '<', '>'])
 const WORD_BREAKS = new Set([' ', '\t', '\n', ...OPERATORS])
-const COMMENT_AFTER = new Set([' ', '\t', '\n', ';', '&', '|', '('])
 
 const isBlank = (char: string | undefined): boolean => char === ' ' || char === '\t'
 
@@ -36,18 +62,26 @@ export function isShellComplete(source: string): boolean {
   }
 
   const reserved = (value: string): void => {
-    if (inCase()) {
-      if (position === 'case-word') position = 'case-in'
-      else if (position === 'case-in') {
-        if (value === 'in') position = 'command'
-        else unsure = true
-      } else if (position === 'command' && value === 'esac') {
-        blocks.pop()
-        position = 'argument'
-      } else if (position === 'command' && value === 'case') {
-        blocks.push('esac')
-        position = 'case-word'
-      } else position = 'argument'
+    if (position === 'case-word') {
+      position = 'case-in'
+      return
+    }
+    if (position === 'case-in') {
+      if (value === 'in') position = 'pattern'
+      else unsure = true
+      return
+    }
+    if (position === 'pattern' && value === 'esac') {
+      close('esac')
+      position = 'argument'
+      return
+    }
+    if (position === 'pattern' || position === 'pattern-next') {
+      position = 'pattern-end'
+      return
+    }
+    if (position === 'pattern-end') {
+      unsure = true
       return
     }
     if (position === 'for-name') {
@@ -89,11 +123,9 @@ export function isShellComplete(source: string): boolean {
       case 'fi':
       case 'done':
       case '}':
+      case 'esac':
         close(value)
         position = 'argument'
-        return
-      case 'esac':
-        unsure = true
         return
       default:
         position = 'argument'
@@ -114,7 +146,8 @@ export function isShellComplete(source: string): boolean {
   }
 
   const lineBreak = (): void => {
-    if (position !== 'case-word' && position !== 'case-in') position = 'command'
+    if (position === 'pattern-next' || position === 'pattern-end') unsure = true
+    else if (position !== 'case-word' && position !== 'case-in' && position !== 'pattern') position = 'command'
   }
 
   const startWord = (quoted: boolean): void => {
@@ -122,10 +155,11 @@ export function isShellComplete(source: string): boolean {
     if (quoted) literal = false
   }
 
-  const delimiterAt = (from: number): { value: string; next: number } | null => {
+  const delimiterAt = (from: number): { value: string; quoted: boolean; next: number } | null => {
     let at = from
     while (isBlank(text[at])) at += 1
     let value = ''
+    let quoted = false
     const start = at
     while (at < text.length && !WORD_BREAKS.has(text[at] ?? '')) {
       const char = text[at]
@@ -135,36 +169,57 @@ export function isShellComplete(source: string): boolean {
         if (end >= text.length) return null
         const inner = text.slice(at + 1, end)
         value += char === '"' ? inner.replace(/\\(.)/g, '$1') : inner
+        quoted = true
         at = end + 1
       } else if (char === '\\') {
         value += text[at + 1] ?? ''
+        quoted = true
         at += 2
       } else {
         value += char
         at += 1
       }
     }
-    return at > start ? { value, next: at } : null
+    return at > start ? { value, quoted, next: at } : null
   }
 
-  const bodiesFrom = (from: number): number => {
-    let at = from
-    for (const doc of heredocs) {
-      for (;;) {
-        if (at >= text.length) return -1
-        const end = text.indexOf('\n', at)
-        const line = text.slice(at, end === -1 ? text.length : end)
-        at = end === -1 ? text.length : end + 1
-        if ((doc.strip ? line.replace(/^\t+/, '') : line) === doc.delimiter) break
-        if (end === -1) return -1
-      }
+  const substitution = (): void => {
+    if (text[index + 1] === '{') {
+      nested.push({ kind: 'param', depth: 1 })
+      index += 2
+    } else if (text[index + 2] === '(') {
+      nested.push({ kind: 'arith', depth: 2 })
+      index += 3
+    } else {
+      nested.push({ kind: 'cmdsub', saved: { position, word, literal, dangling, redirect } })
+      blocks.push('$)')
+      position = 'command'
+      word = null
+      literal = true
+      dangling = false
+      redirect = false
+      index += 2
     }
-    heredocs.length = 0
-    return at
+  }
+
+  const leaveSubstitution = (): void => {
+    const context = nested.pop()
+    blocks.pop()
+    if (context?.kind !== 'cmdsub') return
+    position = context.saved.position
+    word = context.saved.word
+    literal = context.saved.literal
+    dangling = context.saved.dangling
+    redirect = context.saved.redirect
   }
 
   const operator = (char: string): void => {
     const next = text[index + 1]
+    if (char === '|' && next !== '|' && position === 'pattern-end') {
+      index += 1
+      position = 'pattern-next'
+      return
+    }
     if (char === '|' || char === '&') {
       const doubled = next === char
       dangling = char === '|' || doubled
@@ -174,13 +229,16 @@ export function isShellComplete(source: string): boolean {
     }
     if (char === ';') {
       dangling = false
-      index += next === ';' ? 2 : 1
-      position = 'command'
+      const doubled = next === ';'
+      index += doubled ? 2 : 1
+      position = doubled && inCase() ? 'pattern' : 'command'
       return
     }
     if (char === '(' || char === ')') {
       index += 1
-      if (inCase()) position = 'command'
+      if (char === '(' && position === 'pattern') position = 'pattern-next'
+      else if (char === ')' && position === 'pattern-end') position = 'command'
+      else if (char === ')' && blocks.at(-1) === '$)') leaveSubstitution()
       else if (char === ')') {
         close(')')
         position = 'argument'
@@ -191,6 +249,7 @@ export function isShellComplete(source: string): boolean {
         if (text[after] === ')') {
           index = after + 1
           position = 'command'
+          dangling = true
         } else unsure = true
       }
       return
@@ -208,7 +267,7 @@ export function isShellComplete(source: string): boolean {
         index = text.length
         return
       }
-      heredocs.push({ delimiter: found.value, strip })
+      heredocs.push({ delimiter: found.value, strip, quoted: found.quoted })
       index = found.next
       return
     }
@@ -216,7 +275,52 @@ export function isShellComplete(source: string): boolean {
     redirect = true
   }
 
-  const scanNested = (context: Nested): void => {
+  const quotedParam = (): boolean => {
+    for (let at = nested.length - 2; at >= 0; at -= 1) {
+      const kind = nested[at]?.kind
+      if (kind !== 'param') return kind === 'dquote' || kind === 'body'
+    }
+    return false
+  }
+
+  const ansiQuoteEnd = (from: number): number => {
+    for (let at = from; at < text.length; at += text[at] === '\\' ? 2 : 1) {
+      if (text[at] === "'") return at
+    }
+    return -1
+  }
+
+  const scanBody = (context: Extract<Nested, { kind: 'body' }>): void => {
+    const doc = context.docs[0]
+    if (context.lineStart && doc) {
+      context.lineStart = false
+      const end = text.indexOf('\n', index)
+      const line = text.slice(index, end === -1 ? text.length : end)
+      const closes = (doc.strip ? line.replace(/^\t+/, '') : line) === doc.delimiter
+      if (closes || doc.quoted) {
+        index = end === -1 ? text.length : end + 1
+        context.lineStart = true
+        if (closes) context.docs.shift()
+        if (context.docs.length === 0) nested.pop()
+        return
+      }
+    }
+    const char = text[index] ?? ''
+    const next = text[index + 1]
+    if (char === '\n') context.lineStart = true
+    else if (char === '\\') index += 1
+    else if (char === '$' && (next === '(' || next === '{')) {
+      substitution()
+      return
+    } else if (char === '`') nested.push({ kind: 'backtick' })
+    index += 1
+  }
+
+  const scanNested = (context: Scanned): void => {
+    if (context.kind === 'body') {
+      scanBody(context)
+      return
+    }
     const char = text[index] ?? ''
     const next = text[index + 1]
     if (char === '\\') {
@@ -229,8 +333,7 @@ export function isShellComplete(source: string): boolean {
       return
     }
     if (char === '$' && (next === '(' || next === '{')) {
-      nested.push({ kind: next === '(' ? 'cmdsub' : 'param', depth: 1 })
-      index += 2
+      substitution()
       return
     }
     if (char === '`') {
@@ -248,7 +351,7 @@ export function isShellComplete(source: string): boolean {
       index += 1
       return
     }
-    if (char === "'") {
+    if (char === "'" && !(context.kind === 'param' && quotedParam())) {
       const end = text.indexOf("'", index + 1)
       index = end === -1 ? text.length : end + 1
       return
@@ -259,17 +362,13 @@ export function isShellComplete(source: string): boolean {
     else if (char === closer) {
       context.depth -= 1
       if (context.depth === 0) nested.pop()
-    } else if (char === '#' && context.kind === 'cmdsub' && COMMENT_AFTER.has(text[index - 1] ?? '')) {
-      const end = text.indexOf('\n', index)
-      index = end === -1 ? text.length : end
-      return
     }
     index += 1
   }
 
   while (index < text.length && !unsure) {
     const context = nested.at(-1)
-    if (context) {
+    if (context && context.kind !== 'cmdsub') {
       scanNested(context)
       continue
     }
@@ -284,14 +383,18 @@ export function isShellComplete(source: string): boolean {
       const end = text.indexOf("'", index + 1)
       if (end === -1) return false
       index = end + 1
+    } else if (char === '$' && next === "'") {
+      startWord(true)
+      const end = ansiQuoteEnd(index + 2)
+      if (end === -1) return false
+      index = end + 1
     } else if (char === '"' || char === '`') {
       startWord(true)
       nested.push({ kind: char === '"' ? 'dquote' : 'backtick' })
       index += 1
     } else if (char === '$' && (next === '(' || next === '{')) {
       startWord(true)
-      nested.push({ kind: next === '(' ? 'cmdsub' : 'param', depth: 1 })
-      index += 2
+      substitution()
     } else if (char === '#' && word === null) {
       const end = text.indexOf('\n', index)
       index = end === -1 ? text.length : end
@@ -302,11 +405,7 @@ export function isShellComplete(source: string): boolean {
       endWord()
       lineBreak()
       index += 1
-      if (heredocs.length > 0) {
-        const after = bodiesFrom(index)
-        if (after === -1) return false
-        index = after
-      }
+      if (heredocs.length > 0) nested.push({ kind: 'body', docs: heredocs.splice(0), lineStart: true })
     } else if (OPERATORS.has(char)) {
       endWord()
       operator(char)

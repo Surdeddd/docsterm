@@ -3,7 +3,7 @@ import type { BackendHost, BackendRunResult, Locale, RunContext, SimpleBackend }
 import type { WorkerLike } from '../worker-like.js'
 import { createInspector } from './inspect.js'
 import { workerRuntime, type HostMessage } from './runtime.js'
-import { isCompleteSource, preloadTransform, transformSource } from './transform.js'
+import { isCompleteSource, preloadTransform, splitSource, transformSource } from './transform.js'
 
 export type { HostMessage, InitMessage, RunMessage, WorkerMessage } from './runtime.js'
 export type { WorkerLike } from '../worker-like.js'
@@ -39,16 +39,21 @@ export function buildOutput(reply: EvalReply): BackendRunResult {
 export const WORKER_SOURCE = `;(${workerRuntime.toString()})(self, ${createInspector.toString()})\n`
 
 const CSP_DIRECTIVE = "worker-src blob:; script-src 'unsafe-eval'"
+const CSP_TEXT = /Content[- ]Security[- ]Policy|\bCSP\b|SecurityError|Refused to/i
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_INIT_TIMEOUT_MS = 10_000
 const DEFAULT_OUTPUT_LIMIT = 1_048_576
 const MAX_DELAY_MS = 2 ** 31 - 1
 const DESCRIPTION_LIMIT = 600
 const EARLY_CRASH_LIMIT = 3
+const CANCEL_GRACE_MS = 300
+const ERROR_LINE_FLOOR = 200
 const EXIT_INTERRUPTED = 130
 const EXIT_TIMED_OUT = 124
 
 type Reason = (locale: Locale) => string
+
+type Cancel = 'interrupt' | 'timeout'
 
 interface Budget {
   used: number
@@ -59,16 +64,23 @@ interface PendingRun {
   id: number
   code: string
   declarations: string
+  lets: string[]
+  consts: string[]
+  async: boolean
   context?: RunContext
   logs: string[]
   budget: Budget
   timer: ReturnType<typeof setTimeout> | null
+  cancelling: Cancel | null
+  waiting: boolean
+  behind: number
   detach(): void
   settle(result: BackendRunResult): void
 }
 
 interface Slot {
   worker: WorkerLike
+  token: string
   replied: boolean
 }
 
@@ -84,6 +96,11 @@ function normalizeTimeout(value: number | undefined, fallback: number): number |
   return Math.min(ms, MAX_DELAY_MS)
 }
 
+function cut(text: string, length: number): string {
+  const kept = text.slice(0, length)
+  return /[\ud800-\udbff]$/.test(kept) ? kept.slice(0, -1) : kept
+}
+
 function normalizeLimit(value: number | undefined): number | null {
   const limit = value ?? DEFAULT_OUTPUT_LIMIT
   return Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : null
@@ -91,6 +108,13 @@ function normalizeLimit(value: number | undefined): number | null {
 
 function formatSeconds(ms: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(ms / 1000)
+}
+
+function createToken(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes)
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function pageBaseURL(): string | null {
@@ -125,6 +149,12 @@ const failedToStart =
   }
 
 const parserFailed: Reason = (locale) => `${getMessages(locale).jsParserFailed}\n${getMessages(locale).reloadHint}`
+
+const withoutToken: Reason = (locale) => getMessages(locale).jsWorkerWithoutToken
+
+const untrustedEvents: Reason = (locale) => getMessages(locale).jsWorkerUntrusted
+
+const WORKER_MESSAGE_TYPES: readonly unknown[] = ['ready', 'log', 'result', 'closing', 'waiting']
 
 function cloneGlobals(source: Record<string, unknown> | undefined): { globals: Record<string, unknown> } | { failed: Reason } {
   const globals: Record<string, unknown> = {}
@@ -249,17 +279,52 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     if (note !== null) write(`${kept === '' || kept.endsWith('\n') ? '' : '\n'}${note}\n`)
   }
 
-  const complete = (id: number, value: string | undefined, error: string | undefined): void => {
+  const timedOutText = (locale: Locale): string =>
+    formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
+
+  const limited = (run: PendingRun, text: string | undefined, failed: boolean): string[] => {
+    if (text === undefined || outputLimit === null) return text === undefined ? [] : [text]
+    const room = outputLimit - run.budget.used
+    if (!run.budget.full && text.length <= room) return [text]
+    const note = run.budget.full ? [] : [formatMessage(getMessages(localeOf(run.context)).wasiOutputLimit, { limit: outputLimit })]
+    if (failed) {
+      const end = text.indexOf('\n')
+      const first = end === -1 ? text : text.slice(0, end)
+      const line = first.length > Math.max(room, ERROR_LINE_FLOOR) ? cut(first, Math.max(room, ERROR_LINE_FLOOR)) : first
+      if (line === text) return [text]
+      run.budget.full = true
+      return [line].concat(note)
+    }
+    if (run.budget.full) return []
+    run.budget.full = true
+    const kept = cut(text, room)
+    return kept === '' ? note : [kept].concat(note)
+  }
+
+  const complete = (id: number, value: string | undefined, error: string | undefined, cancelled: boolean): void => {
     const run = active
     if (run === null || run.id !== id) return
     active = null
-    finish(run, buildOutput({ id, logs: run.logs, value, error }))
+    const stopped = value === undefined ? run.logs : run.logs.concat(value)
+    if (cancelled && run.cancelling === 'timeout') {
+      finish(run, { output: stopped.concat(timedOutText(localeOf(run.context))).join('\n'), exitCode: EXIT_TIMED_OUT })
+    } else if (cancelled) {
+      finish(run, { output: stopped.join('\n'), exitCode: EXIT_INTERRUPTED })
+    } else {
+      const shown = limited(run, error ?? value, error !== undefined)
+      finish(run, { output: run.logs.concat(shown).join('\n'), exitCode: error === undefined ? 0 : 1 })
+    }
     pump()
   }
 
   const receive = (current: Slot, data: unknown): void => {
     if (typeof data !== 'object' || data === null) return
     const message = data as Record<string, unknown>
+    if (message.token !== current.token) {
+      if (!current.replied && message.type === 'untrusted') breakDown(untrustedEvents)
+      else if (!current.replied && WORKER_MESSAGE_TYPES.includes(message.type)) breakDown(withoutToken)
+      return
+    }
     current.replied = true
     if (message.type === 'ready') {
       if (message.evalBlocked === true) {
@@ -271,11 +336,16 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       settleStarting()
     } else if (message.type === 'log' && typeof message.text === 'string') {
       routeLog(typeof message.id === 'number' ? message.id : null, message.text)
+    } else if (message.type === 'waiting') {
+      if (active !== null && active.id === message.id) active.waiting = true
+    } else if (message.type === 'closing') {
+      closed()
     } else if (message.type === 'result' && typeof message.id === 'number') {
       complete(
         message.id,
         typeof message.value === 'string' ? message.value : undefined,
         typeof message.error === 'string' ? message.error : undefined,
+        message.cancelled === true,
       )
     }
   }
@@ -291,6 +361,8 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       routeLog(active === null ? null : active.id, detail ?? getMessages(localeOf(active?.context)).backendError)
     } else if (proven) {
       recover(detail)
+    } else if (detail !== null && !CSP_TEXT.test(detail)) {
+      breakDown(failedToStart(detail))
     } else {
       breakDown(cspBlocked)
     }
@@ -315,7 +387,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
   }
 
   const spawn = (globals: Record<string, unknown>): void => {
-    const current: Slot = { worker: createWorker(), replied: false }
+    const current: Slot = { worker: createWorker(), token: createToken(), replied: false }
     slot = current
     current.worker.onmessage = (event) => {
       if (slot === current) receive(current, event.data)
@@ -323,7 +395,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     current.worker.onerror = (event) => {
       if (slot === current) crash(current, event)
     }
-    const init: HostMessage = { type: 'init', globals, baseURL: options.baseURL ?? pageBaseURL() }
+    const init: HostMessage = { type: 'init', globals, baseURL: options.baseURL ?? pageBaseURL(), token: current.token }
     current.worker.postMessage(init)
   }
 
@@ -352,16 +424,53 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
     for (const run of runs) finish(run, { output: notice(localeOf(run.context)), exitCode: EXIT_INTERRUPTED })
   }
 
-  const expire = (run: PendingRun): void => {
+  const giveUp = (run: PendingRun): void => {
     run.timer = null
     if (active !== run) return
     active = null
+    const queued = queue.filter((entry) => entry.id <= run.behind)
+    queue.splice(0, queue.length, ...queue.filter((entry) => entry.id > run.behind))
+    const notice = restart() ?? restarted
+    if (run.cancelling === 'timeout') {
+      const locale = localeOf(run.context)
+      finish(run, { output: run.logs.concat(timedOutText(locale), notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
+      interruptQueued(queued, notice)
+      if (run.context?.signal.aborted === true) announce(notice(localeOf()), pump)
+      else pump()
+      return
+    }
+    finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
+    interruptQueued(queued, notice)
+    announce(notice(localeOf()), pump)
+  }
+
+  const closed = (): void => {
+    const run = active
+    active = null
     const queued = queue.splice(0)
     const notice = restart() ?? restarted
-    const locale = localeOf(run.context)
-    const timedOut = formatMessage(getMessages(locale).timedOut, { seconds: formatSeconds(limit ?? 0, locale) })
-    finish(run, { output: run.logs.concat(timedOut, notice(locale)).join('\n'), exitCode: EXIT_TIMED_OUT })
+    if (run === null) announce(notice(localeOf()))
+    else finish(run, { output: run.logs.concat(notice(localeOf(run.context))).join('\n'), exitCode: 0 })
     interruptQueued(queued, notice)
+  }
+
+  const cancel = (run: PendingRun, reason: Cancel): void => {
+    if (run.cancelling !== null) return
+    run.cancelling = reason
+    run.behind = counter
+    if (run.timer !== null) clearTimeout(run.timer)
+    run.timer = null
+    if (!run.waiting) {
+      giveUp(run)
+      return
+    }
+    run.timer = setTimeout(() => giveUp(run), CANCEL_GRACE_MS)
+    slot?.worker.postMessage({ type: 'cancel', id: run.id } satisfies HostMessage)
+  }
+
+  const expire = (run: PendingRun): void => {
+    run.timer = null
+    if (active === run) cancel(run, 'timeout')
   }
 
   const pump = (): void => {
@@ -376,17 +485,22 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       id: run.id,
       code: run.code,
       declarations: run.declarations,
+      lets: run.lets,
+      consts: run.consts,
+      async: run.async,
       columns: run.context?.columns ?? 80,
       outputLimit,
     }
     slot.worker.postMessage(message)
   }
 
-  const announce = (text: string): void => {
+  const announce = (text: string, then?: () => void): void => {
     const target = host
     const ticket = lifetime
     setTimeout(() => {
-      if (target !== null && host === target && lifetime === ticket) target.write(`${text}\n`)
+      if (lifetime !== ticket) return
+      if (target !== null && host === target) target.write(`${text}\n`)
+      then?.()
     }, 0)
   }
 
@@ -397,13 +511,7 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
       return
     }
-    if (active !== run) return
-    active = null
-    const queued = queue.splice(0)
-    const notice = restart() ?? restarted
-    finish(run, { output: '', exitCode: EXIT_INTERRUPTED })
-    interruptQueued(queued, notice)
-    announce(notice(localeOf()))
+    if (active === run) cancel(run, 'interrupt')
   }
 
   const unavailable = (locale: Locale): BackendRunResult | null => {
@@ -464,16 +572,22 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
       const late = unavailable(locale)
       if (late !== null) return late
       if (transformed === null) return { output: parserFailed(locale), exitCode: 1 }
-      if (!transformed.ok) return { output: transformed.error, exitCode: 1 }
+      if (!transformed.ok) return { output: `Uncaught ${transformed.error}`, exitCode: 1 }
       return new Promise<BackendRunResult>((resolve) => {
         const run: PendingRun = {
           id: (counter += 1),
           code: transformed.code,
           declarations: transformed.declarations,
+          lets: transformed.lets,
+          consts: transformed.consts,
+          async: transformed.async,
           context,
           logs: [],
           budget: { used: 0, full: false },
           timer: null,
+          cancelling: null,
+          waiting: false,
+          behind: 0,
           detach: () => {},
           settle: resolve,
         }
@@ -490,6 +604,10 @@ export function createJavaScriptBackend(options: JavaScriptBackendOptions = {}):
 
     isComplete(source: string): Promise<boolean> {
       return isCompleteSource(source).catch(() => true)
+    },
+
+    split(text: string): string[] | Promise<string[]> {
+      return splitSource(text)
     },
 
     describe(): string {

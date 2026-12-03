@@ -35,7 +35,9 @@ export function createInspector(): Inspector {
 
   const ObjectKeys = Object.keys
   const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor
+  const ObjectGetOwnPropertyNames = Object.getOwnPropertyNames
   const ObjectGetOwnPropertySymbols = Object.getOwnPropertySymbols
+  const ObjectPrototype: object = Object.prototype
   const ObjectGetPrototypeOf = Object.getPrototypeOf
   const ObjectCreate = Object.create
   const ObjectAssign = Object.assign
@@ -61,6 +63,7 @@ export function createInspector(): Inspector {
   const nativeIsError = (NativeError as unknown as { isError?: unknown }).isError
   const errorIsError = typeof nativeIsError === 'function' ? (nativeIsError as (value: unknown) => boolean) : null
   const SymbolToStringTag = Symbol.toStringTag
+  const SymbolToPrimitive = Symbol.toPrimitive
   const RegExpPrototype = RegExp.prototype
   const hasOwn = uncurry(Object.prototype.hasOwnProperty)
   const isEnumerable = uncurry(Object.prototype.propertyIsEnumerable)
@@ -88,10 +91,13 @@ export function createInspector(): Inspector {
   const COMPACT = 3
   const MIN_LINE_WIDTH = 16
   const PROTOTYPE_LIMIT = 1000
+  const PROPERTY_LIMIT = 1000
   const KEY_SCAN_LIMIT = 10_000
   const KEY_PATTERN = /^[a-zA-Z_][a-zA-Z_0-9]*$/
   const INDEX_PATTERN = /^(?:0|[1-9][0-9]*)$/
   const CLASS_PATTERN = /^class[\s{]/
+  const NATIVE_PATTERN = /\{\s*\[native code\]\s*\}\s*$/
+  const ENTRY_TAGS = ['Headers', 'URLSearchParams', 'FormData']
 
   const getter = (target: object, key: PropertyKey): ((self: unknown) => unknown) | undefined => {
     const descriptor = ObjectGetOwnPropertyDescriptor(target, key)
@@ -102,8 +108,32 @@ export function createInspector(): Inspector {
   const mapSize = getter(Map.prototype, 'size')
   const regExpSource = getter(RegExp.prototype, 'source')
   const bufferLength = getter(ArrayBuffer.prototype, 'byteLength')
+  const sharedLength = typeof SharedArrayBuffer === 'function' ? getter(SharedArrayBuffer.prototype, 'byteLength') : undefined
+  const viewLength = getter(DataView.prototype, 'byteLength')
+  const viewOffset = getter(DataView.prototype, 'byteOffset')
+  const viewBuffer = getter(DataView.prototype, 'buffer')
 
   const BUILT_INS: string[] = Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z][a-zA-Z0-9]+$/.test(name))
+
+  const WIDE: number[] = []
+  const wideRanges = (
+    '1100-115f,231a-231b,2329-232a,23e9-23ec,23f0,23f3,25fd-25fe,2614-2615,2648-2653,267f,2693,26a1,' +
+    '26aa-26ab,26bd-26be,26c4-26c5,26ce,26d4,26ea,26f2-26f3,26f5,26fa,26fd,2705,270a-270b,2728,274c,274e,' +
+    '2753-2755,2757,2795-2797,27b0,27bf,2b1b-2b1c,2b50,2b55,2e80-2e99,2e9b-2ef3,2f00-2fd5,2ff0-2ffb,' +
+    '3000-3029,302e-303e,3041-3096,309b-30ff,3105-312f,3131-318e,3190-31ba,31c0-31e3,31f0-321e,3220-3247,' +
+    '3250-4dbf,4e00-a48c,a490-a4c6,a960-a97c,ac00-d7a3,f900-faff,fe10-fe19,fe30-fe52,fe54-fe66,fe68-fe6b,' +
+    'ff01-ff60,ffe0-ffe6,16fe0-16fe3,17000-187f7,18800-18af2,1b000-1b11e,1b150-1b152,1b164-1b167,' +
+    '1b170-1b2fb,1f004,1f0cf,1f18e,1f191-1f19a,1f200-1f202,1f210-1f23b,1f240-1f248,1f250-1f251,' +
+    '1f260-1f265,1f300-1f320,1f32d-1f335,1f337-1f37c,1f37e-1f393,1f3a0-1f3ca,1f3cf-1f3d3,1f3e0-1f3f0,' +
+    '1f3f4,1f3f8-1f43e,1f440,1f442-1f4fc,1f4ff-1f53d,1f54b-1f54e,1f550-1f567,1f57a,1f595-1f596,1f5a4,' +
+    '1f5fb-1f64f,1f680-1f6c5,1f6cc,1f6d0-1f6d2,1f6d5,1f6eb-1f6ec,1f6f4-1f6fa,1f7e0-1f7eb,1f90d-1f971,' +
+    '1f973-1f976,1f97a-1f9a2,1f9a5-1f9aa,1f9ae-1f9ca,1f9cd-1f9ff,1fa70-1fa73,1fa78-1fa7a,1fa80-1fa82,' +
+    '1fa90-1fa95,20000-2fffd,30000-3fffd'
+  ).split(',')
+  for (let index = 0; index < wideRanges.length; index += 1) {
+    const bounds = (wideRanges[index] as string).split('-')
+    WIDE.push(NativeParseInt(bounds[0] as string, 16), NativeParseInt(bounds[bounds.length - 1] as string, 16))
+  }
 
   const META: string[] = []
   for (let code = 0; code < 160; code += 1) {
@@ -281,7 +311,7 @@ export function createInspector(): Inspector {
 
   const isRevokedProxy = (value: object): boolean => !passes(() => ArrayIsArray(value))
 
-  const errorText = (value: object, constructor: string | null, tag: string, nested: boolean): string => {
+  const errorText = (ctx: Context, value: object, constructor: string | null, tag: string, nested: boolean): string => {
     let name = 'Error'
     let message = ''
     try {
@@ -294,6 +324,10 @@ export function createInspector(): Inspector {
       message = raw === undefined ? '' : NativeString(raw)
     } catch {
       message = ''
+    }
+    if (message.length > ctx.maxStringLength) {
+      const remaining = message.length - ctx.maxStringLength
+      message = message.slice(0, ctx.maxStringLength) + '... ' + remaining + ' more character' + (remaining > 1 ? 's' : '')
     }
     let text = message === '' ? name : name + ': ' + message
     if (constructor === null || name.slice(-5) === 'Error') {
@@ -352,29 +386,87 @@ export function createInspector(): Inspector {
     return null
   }
 
+  const isNativeGetter = (callable: unknown, key: PropertyKey): callable is (...args: unknown[]) => unknown =>
+    typeof callable === 'function' &&
+    typeof key === 'string' &&
+    attempt(() => NATIVE_PATTERN.test(functionToString(callable)) && callable.name === 'get ' + key, false)
+
+  const propertyName = (key: PropertyKey, enumerable: boolean | undefined): string => {
+    if (typeof key === 'symbol') return symbolToString(key)
+    if (key === '__proto__') return "['__proto__']"
+    if (enumerable === false) return '[' + NativeString(key) + ']'
+    if (KEY_PATTERN.test(NativeString(key))) return NativeString(key)
+    return quote(NativeString(key))
+  }
+
+  const nested = (ctx: Context, value: unknown, recurseTimes: number): string => {
+    ctx.indentationLvl += 2
+    const text = formatValue(ctx, value, recurseTimes)
+    ctx.indentationLvl -= 2
+    return text
+  }
+
   const formatProperty = (ctx: Context, value: object, recurseTimes: number, key: PropertyKey, type: number): string => {
     let descriptor = ObjectGetOwnPropertyDescriptor(value, key)
     if (descriptor === undefined) descriptor = { value: (value as Bag)[key], enumerable: true }
+    const read = descriptor.get
     let text: string
     if (descriptor.value !== undefined) {
-      ctx.indentationLvl += 2
-      text = formatValue(ctx, descriptor.value, recurseTimes)
-      ctx.indentationLvl -= 2
-    } else if (descriptor.get !== undefined) {
-      text = descriptor.set !== undefined ? '[Getter/Setter]' : '[Getter]'
+      text = nested(ctx, descriptor.value, recurseTimes)
+    } else if (read !== undefined) {
+      const shown = isNativeGetter(read, key) ? attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null) : null
+      if (shown !== null) text = nested(ctx, shown.value, recurseTimes)
+      else text = descriptor.set !== undefined ? '[Getter/Setter]' : '[Getter]'
     } else if (descriptor.set !== undefined) {
       text = '[Setter]'
     } else {
       text = 'undefined'
     }
     if (type === ARRAY_TYPE) return text
-    let name: string
-    if (typeof key === 'symbol') name = symbolToString(key)
-    else if (key === '__proto__') name = "['__proto__']"
-    else if (descriptor.enumerable === false) name = '[' + NativeString(key) + ']'
-    else if (KEY_PATTERN.test(NativeString(key))) name = NativeString(key)
-    else name = quote(NativeString(key))
-    return name + ': ' + text
+    return propertyName(key, descriptor.enumerable) + ': ' + text
+  }
+
+  const nativeFields = (value: object, chain: readonly object[], keys: readonly PropertyKey[]): Array<[string, unknown]> => {
+    const fields: Array<[string, unknown]> = []
+    const seen: string[] = []
+    for (let index = 0; index < chain.length && chain[index] !== ObjectPrototype; index += 1) {
+      const owner = chain[index] as object
+      const names = attempt(() => ObjectGetOwnPropertyNames(owner), [] as string[])
+      for (let position = 0; position < names.length; position += 1) {
+        const name = names[position] as string
+        if (name === 'constructor' || includes(seen, name) || includes(keys, name)) continue
+        seen.push(name)
+        const read = attempt(() => ObjectGetOwnPropertyDescriptor(owner, name), undefined)?.get
+        if (!isNativeGetter(read, name)) continue
+        const shown = attempt(() => ({ value: ReflectApply(read, value, []) as unknown }), null)
+        if (shown !== null) fields.push([name, shown.value])
+      }
+    }
+    return fields
+  }
+
+  const entryPairs = (value: object, tag: string): Array<[unknown, unknown]> | null => {
+    if (!includes(ENTRY_TAGS, tag)) return null
+    return attempt(() => {
+      const iterator = ReflectApply((value as Bag).entries as () => Iterator<unknown>, value, []) as Iterator<unknown>
+      const pairs: Array<[unknown, unknown]> = []
+      for (let step = iterator.next(); !step.done; step = iterator.next()) {
+        const pair = step.value as [unknown, unknown]
+        pairs.push([pair[0], pair[1]])
+      }
+      return pairs
+    }, null)
+  }
+
+  const formatPairs = (ctx: Context, pairs: ReadonlyArray<[unknown, unknown]>, recurseTimes: number): string[] => {
+    const limit = MathMin(MathMax(0, ctx.maxArrayLength), pairs.length)
+    const output: string[] = []
+    for (let index = 0; index < limit; index += 1) {
+      const pair = pairs[index] as [unknown, unknown]
+      output.push(nested(ctx, pair[0], recurseTimes) + ' => ' + nested(ctx, pair[1], recurseTimes))
+    }
+    if (pairs.length > limit) output.push(remainingText(pairs.length - limit))
+    return output
   }
 
   const formatSparseArray = (ctx: Context, value: unknown[], recurseTimes: number, limit: number, output: string[], start: number): string[] => {
@@ -614,6 +706,7 @@ export function createInspector(): Inspector {
         if (keys.length === 0) return base
       } else if (constructor === 'Object') {
         if (label !== '') braces[0] = prefixFor(constructor, label, 'Object') + '{'
+        if (attempt(() => objectToString(value) === '[object Arguments]', false)) braces[0] = '[Arguments] {'
         if (keys.length === 0) return braces[0] + '}'
       } else if (regExpSource !== undefined && value !== RegExpPrototype && passes(() => regExpSource(value))) {
         base = regExpToString(value)
@@ -627,11 +720,30 @@ export function createInspector(): Inspector {
         if (prefix !== 'Date ') base = prefix + base
         if (keys.length === 0) return base
       } else if (isError(value, chain)) {
-        base = errorText(value, constructor, label, recurseTimes > 0)
+        base = errorText(ctx, value, constructor, label, recurseTimes > 0)
+        keys = keys.filter((key) => {
+          if (key !== 'name' && key !== 'message') return true
+          const shown = attempt(() => (value as Bag)[key], undefined)
+          return typeof shown === 'string' && base.indexOf(shown) === -1
+        })
+        for (const hidden of ['cause', 'errors']) {
+          const own = hasOwn(value, hidden) && !isEnumerable(value, hidden)
+          if (own && (hidden === 'cause' || attempt(() => ArrayIsArray((value as Bag)[hidden]), false))) keys.push(hidden)
+        }
         if (keys.length === 0) return base
       } else if (bufferLength !== undefined && passes(() => bufferLength(value))) {
         braces[0] = prefixFor(constructor, label, 'ArrayBuffer') + '{'
         formatter = () => formatArrayBuffer(ctx, value as ArrayBuffer)
+      } else if (sharedLength !== undefined && passes(() => sharedLength(value))) {
+        braces[0] = prefixFor(constructor, label, 'SharedArrayBuffer') + '{'
+        formatter = () => formatArrayBuffer(ctx, value as ArrayBuffer)
+      } else if (viewLength !== undefined && viewOffset !== undefined && viewBuffer !== undefined && passes(() => viewLength(value))) {
+        braces[0] = prefixFor(constructor, label, 'DataView') + '{'
+        formatter = (depth) => [
+          '[byteLength]: ' + formatNumber(viewLength(value) as number),
+          '[byteOffset]: ' + formatNumber(viewOffset(value) as number),
+          '[buffer]: ' + nested(ctx, viewBuffer(value), depth),
+        ]
       } else if (passes(() => weakMapHas(value, {}))) {
         braces[0] = prefixFor(constructor, label, 'WeakMap') + '{'
         formatter = () => ['<items unknown>']
@@ -650,8 +762,20 @@ export function createInspector(): Inspector {
           if (type === 'String') keys = nonIndexKeys(value, textLength)
           if (keys.length === 0) return base
         } else {
-          if (keys.length === 0) return prefixFor(constructor, label, 'Object') + '{}'
-          braces[0] = prefixFor(constructor, label, 'Object') + '{'
+          const prefix = prefixFor(constructor, label, 'Object')
+          const pairs = entryPairs(value, label)
+          const fields = pairs === null && label.slice(0, 5) !== 'Intl.' ? nativeFields(value, chain, keys) : []
+          if (keys.length === 0 && fields.length === 0 && (pairs === null || pairs.length === 0)) return prefix + '{}'
+          braces[0] = prefix + '{'
+          formatter = (depth) => {
+            if (pairs !== null) return formatPairs(ctx, pairs, depth)
+            const output: string[] = []
+            for (let index = 0; index < fields.length; index += 1) {
+              const field = fields[index] as [string, unknown]
+              output.push(propertyName(field[0], true) + ': ' + nested(ctx, field[1], depth))
+            }
+            return output
+          }
         }
       }
     }
@@ -664,9 +788,12 @@ export function createInspector(): Inspector {
     ctx.seen.push(value)
     ctx.currentDepth = depth
     const output = formatter(depth)
-    for (let index = 0; index < keys.length; index += 1) {
+    const shown = MathMin(keys.length, PROPERTY_LIMIT)
+    for (let index = 0; index < shown; index += 1) {
       output.push(formatProperty(ctx, value, depth, keys[index] as PropertyKey, extrasType))
     }
+    const hidden = keys.length - shown
+    if (hidden > 0) output.push('... ' + hidden + ' more propert' + (hidden > 1 ? 'ies' : 'y'))
     const reference = ctx.circular.get(value)
     if (reference !== undefined) {
       const marker = '<ref *' + reference + '>'
@@ -712,11 +839,11 @@ export function createInspector(): Inspector {
 
   const hasCustomToString = (value: object): boolean => {
     try {
-      if (hasOwn(value, 'toString')) return true
+      if (hasOwn(value, 'toString') || hasOwn(value, SymbolToPrimitive)) return true
       const chain = prototypes(value)
       for (let index = 0; index < chain.length; index += 1) {
         const owner = chain[index] as object
-        if (!hasOwn(owner, 'toString')) continue
+        if (!hasOwn(owner, 'toString') && !hasOwn(owner, SymbolToPrimitive)) continue
         const descriptor = ObjectGetOwnPropertyDescriptor(owner, 'constructor')
         return !(descriptor !== undefined && typeof descriptor.value === 'function' && BUILT_INS.indexOf(descriptor.value.name) !== -1)
       }
@@ -745,12 +872,20 @@ export function createInspector(): Inspector {
     }
   }
 
+  const safeInspect = (value: unknown, options?: InspectOptions): string => {
+    try {
+      return inspect(value, options)
+    } catch {
+      return attempt(() => objectToString(value), '[object Unknown]')
+    }
+  }
+
   const placeholder = (code: number, argument: unknown, options: InspectOptions | undefined): string => {
     if (code === 115) {
       if (typeof argument === 'number') return formatNumber(argument)
       if (typeof argument === 'bigint') return NativeString(argument) + 'n'
       if (typeof argument !== 'object' || argument === null || hasCustomToString(argument)) return NativeString(argument)
-      return inspect(argument, withOptions(options, { depth: 0 }))
+      return safeInspect(argument, withOptions(options, { depth: 0 }))
     }
     if (code === 106) return stringify(argument)
     if (code === 100) {
@@ -758,12 +893,12 @@ export function createInspector(): Inspector {
       if (typeof argument === 'symbol') return 'NaN'
       return formatNumber(NativeNumber(argument))
     }
-    if (code === 79) return inspect(argument, options)
-    if (code === 111) return inspect(argument, withOptions(options, { depth: 4 }))
+    if (code === 79) return safeInspect(argument, options)
+    if (code === 111) return safeInspect(argument, withOptions(options, { depth: 4 }))
     if (code === 105) {
       if (typeof argument === 'bigint') return NativeString(argument) + 'n'
       if (typeof argument === 'symbol') return 'NaN'
-      return formatNumber(NativeParseInt(NativeString(argument), 10))
+      return formatNumber(NativeParseInt(NativeString(argument)))
     }
     if (typeof argument === 'symbol') return 'NaN'
     return formatNumber(NativeParseFloat(NativeString(argument)))
@@ -812,7 +947,7 @@ export function createInspector(): Inspector {
     }
     while (next < args.length) {
       const value = args[next]
-      text += join + (typeof value === 'string' ? value : inspect(value, options))
+      text += join + (typeof value === 'string' ? value : safeInspect(value, options))
       join = ' '
       next += 1
     }
@@ -832,27 +967,13 @@ export function createInspector(): Inspector {
       return 0
     }
     if (code < 0x1100) return 1
-    if (
-      code <= 0x115f ||
-      code === 0x2329 ||
-      code === 0x232a ||
-      (code >= 0x2e80 && code <= 0x3247 && code !== 0x303f) ||
-      (code >= 0x3250 && code <= 0x4dbf) ||
-      (code >= 0x4e00 && code <= 0xa4c6) ||
-      (code >= 0xa960 && code <= 0xa97c) ||
-      (code >= 0xac00 && code <= 0xd7a3) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0xfe10 && code <= 0xfe19) ||
-      (code >= 0xfe30 && code <= 0xfe6b) ||
-      (code >= 0xff01 && code <= 0xff60) ||
-      (code >= 0xffe0 && code <= 0xffe6) ||
-      (code >= 0x1b000 && code <= 0x1b001) ||
-      (code >= 0x1f200 && code <= 0x1f251) ||
-      (code >= 0x1f300 && code <= 0x1f64f) ||
-      (code >= 0x1f900 && code <= 0x1f9ff) ||
-      (code >= 0x20000 && code <= 0x3fffd)
-    ) {
-      return 2
+    let low = 0
+    let high = WIDE.length / 2 - 1
+    while (low <= high) {
+      const middle = MathFloor((low + high) / 2)
+      if (code < (WIDE[middle * 2] as number)) high = middle - 1
+      else if (code > (WIDE[middle * 2 + 1] as number)) low = middle + 1
+      else return 2
     }
     return 1
   }

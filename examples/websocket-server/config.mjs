@@ -51,6 +51,7 @@ export function loadConfig(env) {
     idleTimeoutMs: integer(env, 'IDLE_TIMEOUT_MS', 600_000, 1000, 86_400_000),
     authTimeoutMs: integer(env, 'AUTH_TIMEOUT_MS', 10_000, 100, 600_000),
     startTimeoutMs: integer(env, 'START_TIMEOUT_MS', 30_000, 1000, 600_000),
+    boundaryTimeoutMs: integer(env, 'BOUNDARY_TIMEOUT_MS', 10_000, 1000, 600_000),
     readyWaitMs: integer(env, 'READY_WAIT_MS', 500, 0, 1000),
     localStartDelayMs: sandbox === 'local' ? integer(env, 'LOCAL_START_DELAY_MS', 0, 0, 60_000) : 0,
     maxMessageBytes: integer(env, 'MAX_MESSAGE_BYTES', 65_536, 1024, 16 * 1024 * 1024),

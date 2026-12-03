@@ -1,10 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { loadConfig, originAllowed } from './config.mjs'
 import { clientKey, createLogLimiter, createTokenBucket } from './limits.mjs'
 import {
   checkDockerImage,
+  checkPty,
   dockerSecurityWarnings,
   ensureSpawnHelper,
   sweepDockerSandboxes,
@@ -21,9 +23,66 @@ const DOCKER_SWEEP_MS = 5 * 60 * 1000
 const BUCKET_CLEANUP_MS = 60_000
 const PARENT_POLL_MS = 1000
 
+const SERVER_DIR = fileURLToPath(new URL('.', import.meta.url))
+const callSites = new WeakMap()
+
 const clean = (value) => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
 
+const headerOf = (error) => {
+  try {
+    return Error.prototype.toString.call(error)
+  } catch {
+    return 'Error'
+  }
+}
+
+Error.prepareStackTrace = (error, sites) => {
+  if (error !== null && typeof error === 'object') callSites.set(error, sites)
+  return `${headerOf(error)}${sites.map((site) => `\n    at ${site}`).join('')}`
+}
+
+const placeOf = (file) => {
+  if (typeof file !== 'string' || file === '') return 'unknown'
+  let path = file
+  if (file.startsWith('file://')) {
+    try {
+      path = fileURLToPath(file)
+    } catch {
+      path = file
+    }
+  }
+  return path.startsWith(SERVER_DIR) ? path.slice(SERVER_DIR.length) : path
+}
+
+const frameOf = (site) => {
+  const name = site.getFunctionName() ?? '<anonymous>'
+  const type = site.isToplevel() || site.isConstructor() ? null : site.getTypeName()
+  return {
+    function: (type ? `${type}.${name}` : name).replace(/\s+/g, '_'),
+    at: `${placeOf(site.getFileName())}:${site.getLineNumber() ?? 0}`,
+  }
+}
+
+const framesOf = (error) => {
+  if (error === null || typeof error !== 'object') return []
+  try {
+    void error.stack
+  } catch {
+    return []
+  }
+  return (callSites.get(error) ?? []).flatMap((site) => {
+    try {
+      return [frameOf(site)]
+    } catch {
+      return []
+    }
+  })
+}
+
+let outputClosed = false
+
 const log = (event, fields = {}) => {
+  if (outputClosed) return
   const details = Object.entries(fields)
     .map(([key, value]) => `${key}=${clean(value)}`)
     .join(' ')
@@ -37,6 +96,12 @@ try {
   config = loadConfig(process.env)
 } catch (error) {
   process.stderr.write(`docsterm-server: ${error.message}\n`)
+  process.exit(1)
+}
+
+const ptyProblem = checkPty()
+if (ptyProblem) {
+  process.stderr.write(`docsterm-server: ${ptyProblem}\n`)
   process.exit(1)
 }
 
@@ -141,11 +206,11 @@ server.on('upgrade', (request, socket, head) => {
   } catch {
     return refuse(socket, 400, 'url', ip)
   }
+  if (!connectAllowed(key)) return refuse(socket, 429, 'connection rate', ip)
   const queryToken = url.searchParams.get('token')
   if (config.token !== null && queryToken !== null && !verifyToken(queryToken)) {
     return refuse(socket, 401, 'token', ip)
   }
-  if (!connectAllowed(key)) return refuse(socket, 429, 'connection rate', ip)
   if (connections >= config.maxConnections) return refuse(socket, 503, 'connection limit', ip)
   if ((perClient.get(key) ?? 0) >= config.maxConnectionsPerIp) return refuse(socket, 429, 'per-ip limit', ip)
   wss.handleUpgrade(request, socket, head, (ws) => {
@@ -227,7 +292,7 @@ function accept(ws, ip, key, authenticated) {
   })
 }
 
-const shutdown = async (signal) => {
+const shutdown = async (signal, code = 0) => {
   if (shuttingDown) return
   shuttingDown = true
   log('shutdown', { signal })
@@ -238,11 +303,27 @@ const shutdown = async (signal) => {
     Promise.allSettled(pending),
     new Promise((resolve) => setTimeout(resolve, SHUTDOWN_LIMIT_MS)),
   ])
-  process.exit(0)
+  process.exit(code)
+}
+
+const crash = (error) => {
+  log('crash', { error: error?.name ?? typeof error, code: error?.code ?? 'none' })
+  for (const frame of framesOf(error)) log('crash-frame', frame)
+  void shutdown('crash', 1)
+}
+
+const outputFailed = () => {
+  if (outputClosed) return
+  outputClosed = true
+  void shutdown('output-closed', 1)
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGHUP', () => shutdown('SIGHUP'))
+process.on('uncaughtException', crash)
+process.stdout.on('error', outputFailed)
+process.stderr.on('error', outputFailed)
 
 server.on('error', (error) => {
   process.stderr.write(`docsterm-server: cannot listen: ${error.code ?? error.message}\n`)

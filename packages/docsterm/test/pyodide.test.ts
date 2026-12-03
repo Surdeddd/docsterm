@@ -11,12 +11,14 @@ import {
   type PyodideWorker,
 } from '../src/pyodide/index.js'
 import type { BackendHost, Locale, SimpleBackend } from '../src/types.js'
+import { excess } from './timing.js'
 
 const INDEX_URL = new URL('../node_modules/pyodide/', import.meta.url).href
 const CDN = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/'
 const MICROPIP_WHEEL = `${CDN}micropip-0.11.1-py3-none-any.whl`
 const BANNER = 'Python 3.14.2 (pyodide 314.0.7)\n'
-const RESTARTED = 'runtime restarted, variables were reset\n'
+const RESTARTED = 'runtime restarted, variables, installed packages and files were reset\n'
+const RESTARTED_RU = 'среда перезапущена, переменные, установленные пакеты и файлы сброшены\n'
 const DESCRIPTION_EN =
   "CPython compiled to WebAssembly, running in a web worker. Type Python statements; expression results print with repr(). Blocks continue on '... ' lines and end with an empty line. Top-level await works. Imports of Pyodide packages load automatically; pip install <package> (or %pip install) installs pure-Python wheels through micropip. input() and shell commands are not available; files live in an in-memory filesystem."
 const DESCRIPTION_RU =
@@ -212,8 +214,73 @@ const abortAfter = (backend: SimpleBackend, code: string, delay: number): Promis
   return pending
 }
 
+const abortWhen = async (backend: SimpleBackend, code: string, marker: string): Promise<Captured> => {
+  const controller = new AbortController()
+  const chunks: string[] = []
+  const pending = backend.run(code, {
+    write: (text) => void chunks.push(text),
+    signal: controller.signal,
+    columns: 80,
+    rows: 24,
+  })
+  await vi.waitFor(
+    () => {
+      if (!chunks.join('').includes(marker)) throw new Error(`no ${JSON.stringify(marker)} yet`)
+    },
+    { timeout: 10_000, interval: 5 },
+  )
+  controller.abort()
+  const result = await pending
+  return { text: chunks.join('') + result.output, exitCode: result.exitCode }
+}
+
 const realBackend = (probe: Probe, options: PyodideBackendOptions = {}) =>
   createPyodideBackend({ indexURL: INDEX_URL, createWorker: nodeWorkers(probe), ...options })
+
+const AWAITING_HANDLER = [
+  'import asyncio, time',
+  'try:',
+  "    print('looping')",
+  '    while True:',
+  '        time.sleep(0.01)',
+  'except KeyboardInterrupt:',
+  "    print('handler start')",
+  '    await asyncio.sleep(0.2)',
+  '    time.sleep(0.05)',
+  "    print('cleanup done')",
+].join('\n')
+
+const SELF_SIGNAL_THEN_AWAIT = [
+  'import asyncio, signal',
+  'try:',
+  '    signal.raise_signal(signal.SIGINT)',
+  'except KeyboardInterrupt:',
+  "    print('simulated')",
+  'await asyncio.sleep(30)',
+].join('\n')
+
+const SLEEP_PROBE = [
+  'import time',
+  "for value in (-1, -0.5, float('nan'), '1', None, 2**70, float('inf'), False, 0):",
+  '    try:',
+  '        time.sleep(value)',
+  "        print('ok')",
+  '    except Exception as error:',
+  "        print(f'{type(error).__name__}: {error}')",
+].join('\n')
+
+const SLEEP_VERDICTS = [
+  'ValueError: sleep length must be non-negative',
+  'ValueError: sleep length must be non-negative',
+  'ValueError: Invalid value NaN (not a number)',
+  "TypeError: 'str' object cannot be interpreted as an integer or float",
+  "TypeError: 'NoneType' object cannot be interpreted as an integer or float",
+  'OverflowError: timestamp too large to convert to C PyTime_t',
+  'OverflowError: timestamp out of range for platform time_t',
+  'ok',
+  'ok',
+  '',
+].join('\n')
 
 const OFFLINE_MICROPIP = [
   'Loading micropip',
@@ -254,9 +321,36 @@ describe('pyodide backend REPL', () => {
       ["'a\\nb'", "'a\\nb'\n"],
       ['[1, 2.5]', '[1, 2.5]\n'],
       ['None', ''],
+      ['1 + 1;', '2\n'],
+      ['[1,\n 2];', '[1, 2]\n'],
+      ['semi = 5', ''],
+      ['semi;  # quiet?', '5\n'],
     ]
     for (const [code, text] of cases) {
-      expect(await capture(backend, code)).toEqual({ text, exitCode: 0 })
+      expect([code, await capture(backend, code)]).toEqual([code, { text, exitCode: 0 }])
+    }
+  }, RUN_TIMEOUT)
+
+  it('echoes expressions inside a top-level for/if/with like the CPython REPL', async () => {
+    const context = [
+      'import contextlib',
+      '@contextlib.asynccontextmanager',
+      'async def ctx():',
+      '    yield 7',
+      '',
+    ].join('\n')
+    const cases: Array<[string, string]> = [
+      ['for i in range(3): i\n', '0\n1\n2\n'],
+      ['if True: 42\n', '42\n'],
+      [context, ''],
+      ['async with ctx() as value:\n    value\n', '7\n'],
+      ['x = 1\n2\n3', '3\n'],
+      ['1; 2', '2\n'],
+      ['def f():\n    1\n', ''],
+      ['f()', ''],
+    ]
+    for (const [code, text] of cases) {
+      expect([code, await capture(backend, code)]).toEqual([code, { text, exitCode: 0 }])
     }
   }, RUN_TIMEOUT)
 
@@ -319,12 +413,149 @@ describe('pyodide backend REPL', () => {
       ['1 +', true],
       ['pip install six', true],
       ['x = 1', true],
+      ['z = 5\nfor i in range(2):', false],
+      ['x = 1\ns = """abc', false],
+      ['x = 1\ny = 2', true],
+      ['z = 5\ndef f(:\n  pass', true],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)', false],
+      ['if True:\n    a = 1\nfor i in range(2):\n    print(i)\n', true],
+      ['if True:\n    a = 1\n@staticmethod\ndef g():\n    pass', false],
+      ['def f():\n  return 1\nx = 5', true],
     ]
     for (const [source, complete] of checks) {
       expect([source, await backend.isComplete?.(source)]).toEqual([source, complete])
     }
     expect(await capture(backend, 'def f():\n  return 1\n')).toEqual({ text: '', exitCode: 0 })
     expect(await capture(backend, 'f()')).toEqual({ text: '1\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('splits a PEP 8 class with a blank line between its methods into one piece that runs whole', async () => {
+    const point = [
+      'class Point:',
+      '    def __init__(self, x):',
+      '        self.x = x',
+      '',
+      '    def norm(self):',
+      '        return abs(self.x)',
+    ].join('\n')
+    const pieces = await backend.split?.(`${point}\n\nPoint(-3).norm()\n`)
+    expect(pieces).toEqual([point, 'Point(-3).norm()'])
+    expect(await capture(backend, point)).toEqual({ text: '', exitCode: 0 })
+    expect(await capture(backend, 'Point(-3).norm()')).toEqual({ text: '3\n', exitCode: 0 })
+    expect(await capture(backend, `${point}\n\nPoint(-4).norm()`)).toEqual({ text: '4\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('splits two statements into two pieces and keeps statements that share a line together', async () => {
+    expect(await backend.split?.('x = 1\ny = 2')).toEqual(['x = 1', 'y = 2'])
+    expect(await backend.split?.('a = 1; b = 2\nc = (a,\n\n     b)\n')).toEqual(['a = 1; b = 2', 'c = (a,\n\n     b)'])
+  }, RUN_TIMEOUT)
+
+  it('keeps a decorator and the comments above a statement with it, and trailing comments with the last piece', async () => {
+    const source = [
+      'import functools',
+      '',
+      '# cached',
+      '@functools.cache',
+      '@functools.wraps(print)',
+      'def f():',
+      '    return 1',
+      '',
+      '',
+      'f()  # one',
+      '# the end',
+      '',
+    ].join('\n')
+    expect(await backend.split?.(source)).toEqual([
+      'import functools',
+      '# cached\n@functools.cache\n@functools.wraps(print)\ndef f():\n    return 1',
+      'f()  # one\n# the end',
+    ])
+  }, RUN_TIMEOUT)
+
+  it('dedents an indented block before splitting it', async () => {
+    expect(await backend.split?.('    x = 1\n    if x:\n\n        y = 2\n')).toEqual(['x = 1', 'if x:\n\n    y = 2'])
+  }, RUN_TIMEOUT)
+
+  it('keeps whitespace-only lines inside strings, removing only a common margin', async () => {
+    expect(await backend.split?.('s = """a\n    \nb"""\nlen(s)')).toEqual(['s = """a\n    \nb"""', 'len(s)'])
+    expect(await capture(backend, 's = """a\n    \nb"""')).toEqual({ text: '', exitCode: 0 })
+    expect(await capture(backend, 'len(s)')).toEqual({ text: '8\n', exitCode: 0 })
+    expect(await backend.split?.('    t = """a\n      \n    b"""\n    len(t)\n')).toEqual(['t = """a\n  \nb"""', 'len(t)'])
+  }, RUN_TIMEOUT)
+
+  it('does not cut a block at a pip-like line inside a string', async () => {
+    expect(await backend.split?.('pip install six\ndoc = """\npip install foo\n"""\n')).toEqual([
+      'pip install six',
+      'doc = """\npip install foo\n"""',
+    ])
+  }, RUN_TIMEOUT)
+
+  it('splits the finished statements off an unfinished last one, which stays one piece', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['z = 5\nfor i in range(2):', ['z = 5', 'for i in range(2):']],
+      ['x = 1\n# loop\nfor i in range(2):\n', ['x = 1', '# loop\nfor i in range(2):']],
+      ['x = 1\ns = """abc', ['x = 1', 's = """abc']],
+      ['pip install six\n@property\ndef f(self):', ['pip install six', '@property\ndef f(self):']],
+      ['x = 1\nif x:\n    a = 1\nelse:', ['x = 1', 'if x:\n    a = 1\nelse:']],
+      ['for i in range(2):', ['for i in range(2):']],
+      ['a = 1\nb = 1 + \\\n', ['a = 1', 'b = 1 + \\']],
+      ['a = 1\nif a:\n    b = 1 + \\\n\n', ['a = 1', 'if a:\n    b = 1 + \\']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
+  }, RUN_TIMEOUT)
+
+  it('gives a block with a syntax error back as one dedented piece without blank lines around it', async () => {
+    const cases: Array<[string, string[]]> = [
+      ['x = 1\ndef f(:\n    pass\n', ['x = 1\ndef f(:\n    pass']],
+      ['    def f(:\n        return 1\n    f()\n', ['def f(:\n    return 1\nf()']],
+      ['\n\n    def f(:\n\n        pass\n\n', ['def f(:\n\n    pass']],
+    ]
+    for (const [text, pieces] of cases) {
+      expect([text, await backend.split?.(text)]).toEqual([text, pieces])
+    }
+  }, RUN_TIMEOUT)
+
+  it('answers an empty list for a text of spaces Python does not accept and nothing else', async () => {
+    expect(await backend.split?.(' \n ')).toEqual([])
+    expect(await backend.split?.(' \n\n \n')).toEqual([])
+  }, RUN_TIMEOUT)
+
+  it('splits a long block that does not parse or ends unfinished about as fast as a valid block of the same size', async () => {
+    const size = 400
+    const assignments = Array.from({ length: size }, (_, index) => `v${index} = ${index}`)
+    const rows = Array.from({ length: size }, (_, index) => `${index},`)
+    const valid = assignments.join('\n')
+    const blocks: Array<[string, string, string[]]> = [
+      ['wrong first line', valid.replace('v0 = 0', 'v0 = = 0'), [valid.replace('v0 = 0', 'v0 = = 0')]],
+      ['open bracket', ['a = 1', 'data = [', ...rows].join('\n'), ['a = 1', ['data = [', ...rows].join('\n')]],
+      ['unfinished last', [...assignments, 'for i in range(2):'].join('\n'), [...assignments, 'for i in range(2):']],
+    ]
+    for (const [name, text, pieces] of blocks) {
+      expect([name, await backend.split?.(text)]).toEqual([name, pieces])
+      const ratio = await excess(
+        async () => backend.split?.(text),
+        async () => backend.split?.(valid),
+        30,
+        20,
+      )
+      expect(ratio, name).toBeLessThan(1)
+    }
+  }, 120_000)
+
+  it('keeps pip commands as pieces of their own', async () => {
+    expect(await backend.split?.('pip install six\nimport sys\n%pip install -q attrs\nsys.version_info > (3,)')).toEqual([
+      'pip install six',
+      'import sys',
+      '%pip install -q attrs',
+      'sys.version_info > (3,)',
+    ])
+    expect(await backend.split?.('# install the dependency first\npip install six\nimport six\n')).toEqual([
+      '# install the dependency first\npip install six',
+      'import six',
+    ])
+    expect(await backend.split?.('import sys\npip install six\n# done\n')).toEqual(['import sys', 'pip install six\n# done'])
   }, RUN_TIMEOUT)
 
   it('prints a compiler warning once, from the command and not from the completeness or import checks', async () => {
@@ -360,8 +591,8 @@ describe('pyodide backend REPL', () => {
       const captured = await capture(backend, code)
       expect([code, captured, typeof captured.exitCode]).toEqual([code, expected, 'number'])
     }
-    expect(await capture(backend, 'sys.stdin.closed, repr(exit)')).toEqual({
-      text: "(False, 'Use exit() or Ctrl-D (i.e. EOF) to exit')\n",
+    expect(await capture(backend, 'sys.stdin.closed, repr(exit), repr(quit)')).toEqual({
+      text: "(False, 'Use exit() to exit', 'Use quit() to exit')\n",
       exitCode: 0,
     })
     expect(probe.errors).toEqual([])
@@ -425,6 +656,65 @@ describe('pyodide backend REPL', () => {
       ].join('\n'),
       exitCode: 1,
     })
+    await capture(backend, 'class R:\n    def __repr__(self):\n        raise ValueError("bad repr")\n')
+    expect(numbered(await capture(backend, 'R()'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    R()',
+        '    ~^^',
+        '  File "<python-input-N>", line 3, in __repr__',
+        '    raise ValueError("bad repr")',
+        'ValueError: bad repr',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+  }, RUN_TIMEOUT)
+
+  it('uses a replaced sys.excepthook and sets sys.last_exc like the CPython REPL', async () => {
+    expect(numbered(await capture(backend, '1/0'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    1/0',
+        '    ~^~',
+        'ZeroDivisionError: division by zero',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect(
+      await capture(
+        backend,
+        'import sys\nsys.last_exc.__class__.__name__, sys.last_type.__name__, sys.last_value is sys.last_exc, sys.last_traceback is sys.last_exc.__traceback__, sys.last_traceback.tb_frame.f_code.co_name',
+      ),
+    ).toEqual({ text: "('ZeroDivisionError', 'ZeroDivisionError', True, True, '<module>')\n", exitCode: 0 })
+    expect(await capture(backend, 'sys.excepthook = lambda *a: print("HOOKED", a[0].__name__)')).toEqual({
+      text: '',
+      exitCode: 0,
+    })
+    expect(await capture(backend, '1/0')).toEqual({ text: 'HOOKED ZeroDivisionError\n', exitCode: 1 })
+    expect(await capture(backend, 'sys.excepthook = lambda *a: 1/0')).toEqual({ text: '', exitCode: 0 })
+    expect(numbered(await capture(backend, "raise ValueError('x')"))).toEqual({
+      text: [
+        'Error in sys.excepthook:',
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <lambda>',
+        '    sys.excepthook = lambda *a: 1/0',
+        `${' '.repeat(32)}~^~`,
+        'ZeroDivisionError: division by zero',
+        '',
+        'Original exception was:',
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        "    raise ValueError('x')",
+        'ValueError: x',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect(await capture(backend, 'sys.excepthook = sys.__excepthook__')).toEqual({ text: '', exitCode: 0 })
   }, RUN_TIMEOUT)
 
   it('shows a CancelledError from user code as a traceback, not as Ctrl+C', async () => {
@@ -487,6 +777,8 @@ describe('pyodide backend REPL', () => {
       'async def install(requirements, **options):',
       "    print('install', requirements, sorted(options.items()))",
       'fake.install = install',
+      "fake.list = lambda: {'six': types.SimpleNamespace(name='six', version='1.17.0'), 'attrs': types.SimpleNamespace(name='attrs', version='25.4.0')}",
+      "fake.uninstall = lambda packages, **options: print('uninstall', packages, sorted(options.items()))",
       "sys.modules['micropip'] = fake",
       '',
     ].join('\n')
@@ -495,6 +787,59 @@ describe('pyodide backend REPL', () => {
       text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n",
       exitCode: 0,
     })
+    expect(await capture(backend, 'pip install six  # the six package')).toEqual({
+      text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n",
+      exitCode: 0,
+    })
+    for (const piece of ['# install the dependency first\npip install six', 'pip install six\n# done', '\n  # a\n\n!pip install six\n']) {
+      expect([piece, await capture(backend, piece)]).toEqual([
+        piece,
+        { text: "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]\n", exitCode: 0 },
+      ])
+    }
+    expect(await capture(backend, 'pip3 install --user --no-cache-dir six', { locale: 'ru' })).toEqual({
+      text: [
+        'pip: --user в браузере ни на что не влияет, пропущен',
+        'pip: --no-cache-dir в браузере ни на что не влияет, пропущен',
+        "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]",
+        '',
+      ].join('\n'),
+      exitCode: 0,
+    })
+    expect(await capture(backend, '!pip3 install --disable-pip-version-check six')).toEqual({
+      text: [
+        'pip: --disable-pip-version-check has no effect in the browser, ignored',
+        "install ['six'] [('deps', True), ('pre', False), ('verbose', True)]",
+        '',
+      ].join('\n'),
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip list')).toEqual({
+      text: 'Package Version\n------- -------\nattrs   25.4.0\nsix     1.17.0\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip show six attrs')).toEqual({
+      text: 'Name: six\nVersion: 1.17.0\n---\nName: attrs\nVersion: 25.4.0\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip show nope')).toEqual({
+      text: 'WARNING: Package(s) not found: nope\n',
+      exitCode: 1,
+    })
+    expect(await capture(backend, 'pip uninstall -y six')).toEqual({
+      text: "uninstall ['six'] [('verbose', True)]\n",
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'pip show')).toEqual({
+      text: 'ERROR: Please provide a package name or names.\n',
+      exitCode: 1,
+    })
+    for (const line of ['pip uninstall', 'pip uninstall -y']) {
+      expect([line, await capture(backend, line)]).toEqual([
+        line,
+        { text: 'ERROR: You must give at least one requirement to uninstall (see "pip help uninstall")\n', exitCode: 1 },
+      ])
+    }
     expect(await capture(backend, '%pip install -q --pre --no-deps -U a "b>=1"')).toEqual({
       text: "install ['a', 'b>=1'] [('deps', False), ('pre', True), ('verbose', False)]\n",
       exitCode: 0,
@@ -566,6 +911,37 @@ describe('pyodide backend REPL', () => {
     })
   }, RUN_TIMEOUT)
 
+  it('caps a flood of prints at 1 MiB with a note and keeps the session', async () => {
+    const note = 'output limit reached (1048576 characters), the rest is dropped\n'
+    const printed = Array.from({ length: 200_000 }, (_, index) => `${index}\n`).join('').slice(0, 1_048_576)
+    expect(await capture(backend, 'for i in range(200000): print(i)')).toEqual({
+      text: `${printed}${printed.endsWith('\n') ? '' : '\n'}${note}`,
+      exitCode: 0,
+    })
+    expect(await capture(backend, "'x' * 10_000_000")).toEqual({ text: `'${'x'.repeat(1_048_575)}\n${note}`, exitCode: 0 })
+    expect(await capture(backend, '1 + 1')).toEqual({ text: '2\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('time.sleep rejects negative, non-number and out-of-range delays like CPython 3.14', async () => {
+    expect(await capture(backend, SLEEP_PROBE)).toEqual({ text: SLEEP_VERDICTS, exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it("time.sleep fails with the same errors as the runtime's own time.sleep", async () => {
+    const code = [
+      'import time',
+      "values = (-1, -0.5, float('nan'), '1', None, 2**70, -2**70, 2**63, float('inf'), float('-inf'), 1e300, -1e300)",
+      'def failure(call, value):',
+      '    try:',
+      '        call(value)',
+      '    except Exception as error:',
+      "        return f'{type(error).__name__}: {error}'",
+      'import pyodide.webloop',
+      'native = pyodide.webloop._orig_sleep',
+      '[(value, failure(time.sleep, value)) for value in values if failure(time.sleep, value) != failure(native, value)]',
+    ].join('\n')
+    expect(await capture(backend, code)).toEqual({ text: '[]\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
   it('runs in a worker realm that cannot reach page globals or the DOM', async () => {
     vi.stubGlobal('docstermPageSecret', 'sk-page-secret')
     try {
@@ -593,6 +969,28 @@ describe('pyodide backend REPL', () => {
     const seen = host.writes.length
     expect(await capture(backend, code)).toEqual({ text: '', exitCode: 0 })
     expect(await hostWritesAfter(host, seen)).toEqual(['late\n'])
+  }, RUN_TIMEOUT)
+
+  it('ends a background task that calls sys.exit without printing runtime frames', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, sys',
+      'async def f():',
+      '    sys.exit(3)',
+      't = asyncio.ensure_future(f())',
+      'await asyncio.sleep(0.05)',
+      "print('after')",
+    ].join('\n')
+    expect(await capture(backend, code)).toEqual({ text: 'after\n', exitCode: 0 })
+    expect(await capture(backend, 't.done(), type(t.exception()).__name__, t.exception().code')).toEqual({
+      text: "(True, 'SystemExit', 3)\n",
+      exitCode: 0,
+    })
+    expect(await capture(backend, "del t\nimport gc\ngc.collect()\nprint('collected')")).toEqual({
+      text: 'collected\n',
+      exitCode: 0,
+    })
+    expect([host.writes.slice(seen), probe.errors, probe.unhandled]).toEqual([[], [], []])
   }, RUN_TIMEOUT)
 
   it('prints an exception raised in a JS callback and keeps every variable', async () => {
@@ -688,6 +1086,55 @@ describe('pyodide backend Ctrl+C without cross-origin isolation', () => {
     ).toEqual({ text: 'second starts\nsecond ends\n42\n', exitCode: 0 })
     expect(await capture(backend, 'kept')).toEqual({ text: "'state'\n", exitCode: 0 })
     expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[], 0])
+  }, RUN_TIMEOUT)
+
+  it('shows what a finally block prints when Ctrl+C cancels an awaiting command, and nothing printed before', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      "print('before')",
+      'try:',
+      '    await asyncio.sleep(30)',
+      'finally:',
+      "    print('cleaned up')",
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'before\n')).toEqual({ text: 'before\n', exitCode: 130 })
+    expect(await hostWritesAfter(host, seen)).toEqual(['cleaned up\n'])
+  }, RUN_TIMEOUT)
+
+  it('lets a finally block sleep after Ctrl+C cancels an await, without a second interrupt', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, time',
+      'try:',
+      "    print('waiting')",
+      '    await asyncio.sleep(30)',
+      'finally:',
+      "    print('f start')",
+      '    time.sleep(0.1)',
+      "    print('f done')",
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
+    expect(host.writes.slice(seen)).toEqual(['f start\n', 'f done\n'])
+  }, RUN_TIMEOUT)
+
+  it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
+    const [seen, workers] = [host.writes.length, probe.workers]
+    expect(await capture(backend, 'kept_after_signal = 1')).toEqual({ text: '', exitCode: 0 })
+    expect(await abortWhen(backend, SELF_SIGNAL_THEN_AWAIT, 'simulated\n')).toEqual({ text: 'simulated\n', exitCode: 130 })
+    expect(await capture(backend, 'kept_after_signal')).toEqual({ text: '1\n', exitCode: 0 })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[], 0])
+    expect(numbered(await capture(backend, 'signal.raise_signal(signal.SIGINT)'))).toEqual({
+      text: [
+        'Traceback (most recent call last):',
+        '  File "<python-input-N>", line 1, in <module>',
+        '    signal.raise_signal(signal.SIGINT)',
+        '    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^',
+        'KeyboardInterrupt',
+        '',
+      ].join('\n'),
+      exitCode: 130,
+    })
   }, RUN_TIMEOUT)
 
   it('restarts a busy runtime on Ctrl+C while the page stays responsive', async () => {
@@ -834,6 +1281,30 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
   }, RUN_TIMEOUT)
 
+  it('leaves a CPU-busy background task of an earlier command running when Ctrl+C stops an awaiting command', async () => {
+    const spinner = [
+      'import asyncio',
+      'spins = 0',
+      'async def spin():',
+      '    global spins',
+      '    while True:',
+      '        await asyncio.sleep(0)',
+      '        spins += 1',
+      '        for _ in range(300000): pass',
+      'bg = asyncio.ensure_future(spin())',
+    ].join('\n')
+    expect(await capture(backend, spinner)).toEqual({ text: '', exitCode: 0 })
+    const awaiting = "asyncio.get_running_loop().call_soon(print, 'waiting')\nawait asyncio.sleep(5)"
+    expect(await abortWhen(backend, awaiting, 'waiting')).toEqual({ text: 'waiting\n', exitCode: 130 })
+    expect(await capture(backend, 'before = spins\nawait asyncio.sleep(0.3)\nbg.done(), spins > before')).toEqual({
+      text: '(False, True)\n',
+      exitCode: 0,
+    })
+    expect(await capture(backend, 'bg.cancel()')).toEqual({ text: 'True\n', exitCode: 0 })
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
+  }, RUN_TIMEOUT)
+
   it('never raises KeyboardInterrupt inside the asyncio or Pyodide event loop machinery', async () => {
     const code = [
       'import asyncio, signal, sys',
@@ -852,6 +1323,94 @@ describe('pyodide backend Ctrl+C under cross-origin isolation', () => {
       "[verdict(name) for name in (asyncio.tasks.__file__, pyodide.webloop.__file__, '/lib/python3.14/json/decoder.py', '<python-input-0>')]",
     ].join('\n')
     expect(await capture(backend, code)).toEqual({ text: "['deferred', 'deferred', 'raised', 'raised']\n", exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it("shows what a KeyboardInterrupt handler prints after Ctrl+C and reports the program's own status", async () => {
+    const seen = host.writes.length
+    const code = [
+      'import time',
+      'try:',
+      "    print('looping')",
+      '    while True:',
+      '        time.sleep(0.01)',
+      'except KeyboardInterrupt:',
+      "    print('stopped by the reader')",
+      '    handled = True',
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
+    expect(await hostWritesAfter(host, seen)).toEqual(['stopped by the reader\n'])
+    expect(await capture(backend, 'handled, state')).toEqual({ text: '(True, 41)\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a CancelledError handler of an awaiting command await its cleanup after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      'try:',
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
+      '    await asyncio.sleep(30)',
+      'except asyncio.CancelledError:',
+      "    print('cancel handler')",
+      '    await asyncio.sleep(0.3)',
+      '    total = sum(i for i in range(300000))',
+      "    print('cleanup done')",
+      '    raise',
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
+    expect(host.writes.slice(seen)).toEqual(['cancel handler\n', 'cleanup done\n'])
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    expect(await abortWhen(backend, AWAITING_HANDLER, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish when the interrupt stops a busy loop', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio',
+      'try:',
+      "    print('looping')",
+      '    while True: pass',
+      'except KeyboardInterrupt:',
+      "    print('handler start')",
+      '    await asyncio.sleep(0.2)',
+      "    print('cleanup done')",
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('cancels an await in place after the program raised and caught a SIGINT itself', async () => {
+    const seen = host.writes.length
+    expect(await abortWhen(backend, SELF_SIGNAL_THEN_AWAIT, 'simulated\n')).toEqual({ text: 'simulated\n', exitCode: 130 })
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([host.writes.slice(seen), probe.workers, probe.errors, probe.unhandled]).toEqual([[], 1, [], []])
+  }, RUN_TIMEOUT)
+
+  it('lets a CancelledError handler sleep after Ctrl+C cancels an await, without a second interrupt', async () => {
+    const seen = host.writes.length
+    const code = [
+      'import asyncio, time',
+      'try:',
+      "    marker = asyncio.get_running_loop().call_soon(print, 'waiting')",
+      '    await asyncio.sleep(30)',
+      'except asyncio.CancelledError:',
+      "    print('cancel start')",
+      '    time.sleep(0.1)',
+      "    print('cancel done')",
+      '    raise',
+    ].join('\n')
+    expect(await abortWhen(backend, code, 'waiting\n')).toEqual({ text: 'waiting\n', exitCode: 130 })
+    expect(host.writes.slice(seen)).toEqual(['cancel start\n', 'cancel done\n'])
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
   }, RUN_TIMEOUT)
 })
 
@@ -873,9 +1432,13 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
   }, BOOT_TIMEOUT)
   afterAll(() => backend.dispose())
 
+  it('time.sleep rejects negative, non-number and out-of-range delays like CPython 3.14', async () => {
+    expect(await capture(backend, SLEEP_PROBE)).toEqual({ text: SLEEP_VERDICTS, exitCode: 0 })
+  }, RUN_TIMEOUT)
+
   it('interrupts time.sleep in place with a KeyboardInterrupt the code can catch', async () => {
     const code = ['import time', 'try:', '    time.sleep(30)', 'except KeyboardInterrupt:', '    caught = True'].join('\n')
-    expect(await abortAfter(backend, code, 150)).toEqual({ text: '', exitCode: 130 })
+    expect(await abortAfter(backend, code, 150)).toEqual({ text: '', exitCode: 0 })
     expect(await capture(backend, 'state, caught')).toEqual({ text: '(41, True)\n', exitCode: 0 })
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
   }, RUN_TIMEOUT)
@@ -901,6 +1464,14 @@ describe.runIf(JSPI_ARGS !== undefined || JSPI_REQUIRED)(JSPI_SUITE, () => {
     expect(await capture(backend, 'ticker.cancel()')).toEqual({ text: 'True\n', exitCode: 0 })
     expect([host.writes, probe.workers, probe.errors, probe.unhandled]).toEqual([[BANNER], 1, [], []])
   }, RUN_TIMEOUT)
+
+  it('lets a KeyboardInterrupt handler that awaits finish after one Ctrl+C', async () => {
+    const seen = host.writes.length
+    expect(await abortWhen(backend, AWAITING_HANDLER, 'looping\n')).toEqual({ text: 'looping\n', exitCode: 0 })
+    expect(host.writes.slice(seen)).toEqual(['handler start\n', 'cleanup done\n'])
+    expect(await capture(backend, 'state')).toEqual({ text: '41\n', exitCode: 0 })
+    expect([probe.workers, probe.errors, probe.unhandled]).toEqual([1, [], []])
+  }, RUN_TIMEOUT)
 })
 
 describe('pyodide backend output ownership', () => {
@@ -910,6 +1481,13 @@ describe('pyodide backend output ownership', () => {
 
   beforeAll(() => backend.init(host), BOOT_TIMEOUT)
   afterAll(() => backend.dispose())
+
+  it("starts with the dir() of CPython's REPL", async () => {
+    expect(await capture(backend, 'dir()')).toEqual({
+      text: "['__builtins__', '__doc__', '__loader__', '__name__', '__package__', '__spec__']\n",
+      exitCode: 0,
+    })
+  }, RUN_TIMEOUT)
 
   it('shows late prints of an earlier command in the command that is running when they arrive', async () => {
     const code = [
@@ -929,6 +1507,84 @@ describe('pyodide backend output ownership', () => {
     })
     expect(host.writes.slice(seen)).toEqual([])
   }, RUN_TIMEOUT)
+
+  it('applies outputLimit per command in the run locale, without counting the output of other commands', async () => {
+    const small = realBackend(newProbe(), { packages: [], outputLimit: 8 })
+    await small.init(recordingHost())
+    try {
+      expect(await capture(small, "print('abc'); print('defghij')", { locale: 'ru' })).toEqual({
+        text: 'abc\ndefg\nдостигнут предел вывода (8 символов), остальное отброшено\n',
+        exitCode: 0,
+      })
+      expect(await small.run("print('1234567')")).toEqual({ output: '1234567', exitCode: 0 })
+      expect(await small.run("print('1234567'); print('more')")).toEqual({
+        output: '1234567\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 0,
+      })
+      expect(await small.run("print('1234567'); 1/0")).toEqual({
+        output: '1234567\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 1,
+      })
+      expect(await small.run("print('a' + '😀' * 5)")).toEqual({
+        output: 'a😀😀😀\noutput limit reached (8 characters), the rest is dropped',
+        exitCode: 0,
+      })
+    } finally {
+      small.dispose()
+    }
+  }, BOOT_TIMEOUT)
+
+  it('applies outputLimit to background output between commands, with one note to the host', async () => {
+    const small = realBackend(newProbe(), { packages: [], outputLimit: 8 })
+    const smallHost = recordingHost()
+    await small.init(smallHost)
+    try {
+      const afterCommand = [
+        'import asyncio',
+        'command = asyncio.current_task()',
+        'async def after_command():',
+        '    while not command.done():',
+        '        await asyncio.sleep(0)',
+        '    await asyncio.sleep(0)',
+      ]
+      const flood = [
+        ...afterCommand,
+        'async def flood():',
+        '    await after_command()',
+        '    for i in range(5):',
+        '        print(i)',
+        '        await asyncio.sleep(0)',
+        'flooding = asyncio.ensure_future(flood())',
+      ].join('\n')
+      const seen = smallHost.writes.length
+      expect(await small.run(flood)).toEqual({ output: '', exitCode: 0 })
+      await vi.waitFor(
+        () => {
+          if (!smallHost.writes.at(-1)?.startsWith('output limit')) throw new Error('no note yet')
+        },
+        { timeout: 5000, interval: 20 },
+      )
+      expect(await small.run('await flooding')).toEqual({ output: '', exitCode: 0 })
+      expect(smallHost.writes.slice(seen)).toEqual([
+        '0\n',
+        '1\n',
+        '2\n',
+        '3\n',
+        'output limit reached (8 characters), the rest is dropped\n',
+      ])
+      const later = [
+        ...afterCommand,
+        'async def late():',
+        '    await after_command()',
+        "    print('late')",
+        'later = asyncio.ensure_future(late())',
+      ].join('\n')
+      expect(await small.run(later)).toEqual({ output: '', exitCode: 0 })
+      expect(await hostWritesAfter(smallHost, seen + 5)).toEqual(['late\n'])
+    } finally {
+      small.dispose()
+    }
+  }, BOOT_TIMEOUT)
 
   it('keeps the output of the tasks a command awaits in that command', async () => {
     const code = [
@@ -1002,6 +1658,50 @@ describe('pyodide backend output ownership', () => {
       'The following error occurred while loading micropip:\n',
       `Failed to load '${MICROPIP_WHEEL}': request failed.\n`,
     ])
+    expect([probe.errors, probe.unhandled]).toEqual([[], []])
+  }, RUN_TIMEOUT)
+})
+
+describe('pyodide backend runtime crashes', () => {
+  const probe = newProbe()
+  const host = recordingHost()
+  const backend = realBackend(probe, { packages: [] })
+
+  beforeAll(() => backend.init(host), BOOT_TIMEOUT)
+  afterAll(() => backend.dispose())
+
+  it('ends a command whose runtime suffers a fatal error with a message and restarts the runtime', async () => {
+    const setup = [
+      'import sys',
+      'sys.setrecursionlimit(10**6)',
+      'class A:',
+      '    def __getattr__(self, name):',
+      '        return getattr(self, name)',
+      '',
+    ].join('\n')
+    expect(await capture(backend, setup)).toEqual({ text: '', exitCode: 0 })
+    const [seen, workers] = [host.writes.length, probe.workers]
+    const crashed = numbered(await capture(backend, 'A().x'))
+    const frame = '  File "<python-input-N>", line 5 in __getattr__'
+    expect(crashed).toEqual({
+      text: [
+        'Stack (most recent call first):',
+        ...Array<string>(50).fill(frame),
+        'Python runtime crashed: RangeError: Maximum call stack size exceeded',
+        '',
+      ].join('\n'),
+      exitCode: 1,
+    })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[RESTARTED], 1])
+    expect(await capture(backend, '1 + 1')).toEqual({ text: '2\n', exitCode: 0 })
+  }, RUN_TIMEOUT)
+
+  it('ends a command that calls os._exit(3) with status 3 and restarts the runtime', async () => {
+    expect(await capture(backend, 'kept = 1')).toEqual({ text: '', exitCode: 0 })
+    const [seen, workers] = [host.writes.length, probe.workers]
+    expect(await capture(backend, 'import os\nos._exit(3)')).toEqual({ text: '', exitCode: 3 })
+    expect([host.writes.slice(seen), probe.workers - workers]).toEqual([[RESTARTED], 1])
+    expect(await capture(backend, "'kept' in globals()")).toEqual({ text: 'False\n', exitCode: 0 })
     expect([probe.errors, probe.unhandled]).toEqual([[], []])
   }, RUN_TIMEOUT)
 })
@@ -1261,7 +1961,49 @@ describe('pyodide backend defaults and failures', () => {
       workers.length,
       workers[0]?.terminated,
       workers[0]?.posted.map((message) => (message as WorkerMessage).type),
-    ]).toEqual([[BANNER, 'среда перезапущена, переменные сброшены\n'], 2, true, ['boot', 'run', 'interrupt']])
+    ]).toEqual([[BANNER, RESTARTED_RU], 2, true, ['boot', 'run', 'interrupt']])
+    backend.dispose()
+  })
+
+  it('reports a runtime crash in the run locale, or to the host between commands, and restarts each time', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createPyodideBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(answersReady)
+        workers.push(worker)
+        return worker
+      },
+    })
+    const host = recordingHost('en')
+    await backend.init(host)
+    const chunks: string[] = []
+    const running = backend.run('crash()', {
+      write: (text) => void chunks.push(text),
+      signal: new AbortController().signal,
+      columns: 80,
+      rows: 24,
+      locale: 'ru',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[0]?.emit({ type: 'fatal', status: null, reason: 'RangeError: Maximum call stack size exceeded' })
+    expect([await running, chunks]).toEqual([
+      { output: '', exitCode: 1 },
+      ['среда Python аварийно завершилась: RangeError: Maximum call stack size exceeded\n'],
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[1]?.emit({ type: 'fatal', status: 7, reason: '' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    workers[2]?.emit({ type: 'fatal', status: null, reason: 'Error: lost' })
+    expect([host.writes, workers.map((worker) => worker.terminated)]).toEqual([
+      [
+        BANNER,
+        RESTARTED_RU,
+        RESTARTED_RU,
+        'среда Python аварийно завершилась: Error: lost\n',
+        RESTARTED_RU,
+      ],
+      [true, true, true, false],
+    ])
     backend.dispose()
   })
 
@@ -1397,6 +2139,61 @@ describe('pyodide backend defaults and failures', () => {
     expect([await judging, await booting]).toEqual([true, undefined])
   })
 
+  it('gives up on a runtime that does not start within initTimeoutMs, 90 s by default, and boots again on the next init', async () => {
+    vi.useFakeTimers()
+    try {
+      const workers: FakeWorker[] = []
+      let answer = false
+      const backend = createPyodideBackend({
+        createWorker: () => {
+          const worker = new FakeWorker((target, message) => {
+            if (answer) answersReady(target, message)
+          })
+          workers.push(worker)
+          return worker
+        },
+      })
+      let failure: unknown = null
+      const booting = backend.init(recordingHost()).catch((error: unknown) => {
+        failure = error
+      })
+      const judging = Promise.resolve(backend.isComplete?.('def f():'))
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(failure).toBe(null)
+      await vi.advanceTimersByTimeAsync(1)
+      await booting
+      expect([String(failure), await judging, workers[0]?.terminated]).toEqual([
+        'Error: the Python runtime did not start within 90 s',
+        true,
+        true,
+      ])
+      expect(await backend.run('1')).toEqual({
+        output: 'environment failed to start: the Python runtime did not start within 90 s\nreload the page to try again.',
+        exitCode: 1,
+      })
+      answer = true
+      const host = recordingHost()
+      await backend.init(host)
+      expect([host.writes, workers.length]).toEqual([[BANNER], 2])
+      backend.dispose()
+      const russian = createPyodideBackend({ initTimeoutMs: 500, createWorker: () => new FakeWorker(silent) })
+      const refused = russian.init(recordingHost('ru')).catch((error: unknown) => String(error))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await refused).toBe('Error: среда Python не запустилась за 0,5 с')
+      const patient = createPyodideBackend({ initTimeoutMs: 0, createWorker: () => new FakeWorker(silent) })
+      let waited = false
+      const waiting = patient.init(recordingHost()).then(() => {
+        waited = true
+      })
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(waited).toBe(false)
+      patient.dispose()
+      await waiting
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps waiting past one second for a check while an isolated Ctrl+C is still landing', async () => {
     vi.stubGlobal('crossOriginIsolated', true)
     try {
@@ -1431,13 +2228,67 @@ describe('pyodide backend defaults and failures', () => {
     }
   })
 
-  it('answers isComplete with true when an idle runtime does not reply within a second', async () => {
+  it('judges a block by its text, as codeop does, when an idle runtime does not reply within a second', async () => {
     const backend = createPyodideBackend({ createWorker: () => new FakeWorker(answersReady) })
     await backend.init(recordingHost())
+    const cases: Array<[string, boolean]> = [
+      ['def f():', false],
+      ['def f():\n    return 1', false],
+      ['def f():\n    return 1\n', true],
+      ['for i in range(3): print(i)', false],
+      ['for i in range(3): print(i)\n', true],
+      ['@property', false],
+      ['if x:\n    pass\nelse:', false],
+      ['class A: pass', false],
+      ['x = (1,', false],
+      ['s = """doc', false],
+      ['x = 1 + \\', false],
+      ['x = 1 \\\n  + 2', true],
+      ["d = {'a:': 1}  # a comment:", true],
+      ["s = 'abc", true],
+      ['iffy = 1', true],
+      ['match = 1', true],
+      ['x = 1', true],
+      ['1 +', true],
+      ['pip install six', true],
+    ]
     const started = performance.now()
-    expect(await backend.isComplete?.('def f():')).toBe(true)
+    const verdicts = await Promise.all(cases.map(([source]) => backend.isComplete?.(source)))
     expect(performance.now() - started).toBeGreaterThan(900)
+    expect(cases.map(([source], index) => [source, verdicts[index]])).toEqual(cases)
     backend.dispose()
+  })
+
+  it('rejects split when the runtime does not answer within a second, so the session falls back to lines', async () => {
+    const workers: FakeWorker[] = []
+    const backend = createPyodideBackend({
+      createWorker: () => {
+        const worker = new FakeWorker(answersReady)
+        workers.push(worker)
+        return worker
+      },
+    })
+    await backend.init(recordingHost())
+    vi.useFakeTimers()
+    try {
+      let outcome: unknown = PENDING
+      const splitting = Promise.resolve(backend.split?.('x = 1\ny = 2')).then(
+        (pieces) => {
+          outcome = pieces
+        },
+        (error: unknown) => {
+          outcome = error
+        },
+      )
+      await vi.advanceTimersByTimeAsync(999)
+      expect([outcome, postedTypes(workers[0])]).toEqual([PENDING, ['boot', 'split']])
+      await vi.advanceTimersByTimeAsync(1)
+      await splitting
+      expect(outcome).toEqual(new Error('the Python worker did not answer'))
+    } finally {
+      vi.useRealTimers()
+      backend.dispose()
+    }
   })
 
   it('describes the environment in the host locale and within the limit the other backends use', async () => {

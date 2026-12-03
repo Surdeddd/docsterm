@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { builtins, type CommandContext, type CommandResult } from '../src/shell/builtins.js'
+import { builtins, type CommandContext, type CommandResult, type ShellCommand } from '../src/shell/builtins.js'
 import { ShellFileSystem, type FileTree } from '../src/shell/fs.js'
 import { createShellBackend } from '../src/shell/index.js'
 import { isOptionError, parseOptions } from '../src/shell/options.js'
 import { isInteractiveRun, type BackendRunResult, type InteractiveRun, type RunContext } from '../src/types.js'
+import { excess as timingExcess } from './timing.js'
 
 const README = '# demo app\n\nDeployed with the orbit CLI.\nRun `orbit help` to start.\n'
 const REGIONS = 'name,region\nalpha,eu-central\nbeta,us-east\ngamma,eu-west\n'
@@ -570,7 +571,7 @@ describe('wc [sb-14, sb-28]', () => {
 
   it('reports a missing file and still totals the rest', async () => {
     expect(await sb.sh('wc -l nope.txt nums.txt')).toEqual(
-      failed('wc: nope.txt: No such file or directory\n', 1, '4 nums.txt\n4 total\n'),
+      failed('wc: nope.txt: No such file or directory\n', 1, ' 4 nums.txt\n 4 total\n'),
     )
   })
 })
@@ -619,7 +620,7 @@ describe('grep [sb-8, sb-13, sb-14]', () => {
       ok("export const \x1b[01;31m\x1b[Khandler\x1b[m\x1b[K = () => 'hello from orbit'\n"),
     )
     expect(await sb.sh('grep')).toEqual(failed('Usage: grep [OPTION]... PATTERNS [FILE]...\n', 2))
-    expect(await sb.sh('grep -E ( regions.csv')).toEqual(failed('grep: invalid pattern: (\n', 2))
+    expect(await sb.sh('grep -E ( regions.csv')).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
     expect(await sb.sh('grep -C x eu regions.csv')).toEqual(failed('grep: x: invalid context length argument\n', 2))
   })
 
@@ -786,7 +787,11 @@ describe('wc on a directory', () => {
       failed('wc: src: Is a directory\n', 1, '      0       0       0 src\n      4       4      10 nums.txt\n      4       4      10 total\n'),
     )
     expect(await sb.sh('wc nope.txt src')).toEqual(
-      failed('wc: nope.txt: No such file or directory\nwc: src: Is a directory\n', 1, '0 0 0 src\n0 0 0 total\n'),
+      failed(
+        'wc: nope.txt: No such file or directory\nwc: src: Is a directory\n',
+        1,
+        '      0       0       0 src\n      0       0       0 total\n',
+      ),
     )
     expect(await sb.stream('wc src')).toEqual({
       events: [
@@ -947,12 +952,36 @@ describe('find [sb-11]', () => {
     expect(await sb.sh('find . -bogus')).toEqual(failed("find: unknown predicate '-bogus'\n"))
     expect(await sb.sh('find . -name')).toEqual(failed("find: missing argument to '-name'\n"))
   })
+
+  it('find rejects a dangling -o [SB-34]', async () => {
+    const nothingBefore = (operator: string): string =>
+      `find: invalid expression; you have used a binary operator '${operator}' with nothing before it.\n`
+    expect(await sb.sh('find src -o -name x')).toEqual(failed(nothingBefore('-o')))
+    expect(await sb.sh('find src -and -name x')).toEqual(failed(nothingBefore('-and')))
+    expect(await sb.sh('find src -name x -o')).toEqual(failed("find: expected an expression after '-o'\n"))
+    expect(await sb.sh('find src -name x -a')).toEqual(failed("find: expected an expression after '-a'\n"))
+    expect(await sb.sh('find src !')).toEqual(failed("find: expected an expression after '!'\n"))
+  })
+
+  it('find groups alternatives with \\( \\) [SB-35]', async () => {
+    expect(await sb.sh("find . '(' -name '*.md' -o -name 'c*' ')' -print")).toEqual(ok('./README.md\n./src/config.ts\n'))
+    expect(await sb.sh("find . -name '*.md' -o -name 'c*' -print")).toEqual(ok('./src/config.ts\n'))
+    expect(await sb.sh("find . ! '(' -type d -o -name '*.ts' ')'")).toEqual(
+      ok('./README.md\n./access.log\n./nums.txt\n./regions.csv\n'),
+    )
+    expect(await sb.sh("find . '(' '(' -name src ')' ')' -a -type d")).toEqual(ok('./src\n'))
+    expect(await sb.sh("find src '(' ')'")).toEqual(failed('find: invalid expression; empty parentheses are not allowed.\n'))
+    expect(await sb.sh("find src '(' -name x")).toEqual(
+      failed("find: invalid expression; I was expecting to find a ')' somewhere but did not see one.\n"),
+    )
+    expect(await sb.sh("find src -name x ')'")).toEqual(failed("find: you have too many ')'\n"))
+  })
 })
 
 describe('cp and mv [sb-4, sb-5, sb-7, sb-19, shell-cp-mv-multi, shell-mv-same-path, shell-cp-mv-directories]', () => {
   it('refuses several sources when the target is not a directory', async () => {
-    expect(await sb.sh('cp README.md regions.csv backup')).toEqual(failed("cp: target 'backup' is not a directory\n"))
-    expect(await sb.sh('mv README.md regions.csv backup')).toEqual(failed("mv: target 'backup' is not a directory\n"))
+    expect(await sb.sh('cp README.md regions.csv backup')).toEqual(failed("cp: target 'backup': No such file or directory\n"))
+    expect(await sb.sh('mv README.md regions.csv backup')).toEqual(failed("mv: target 'backup': No such file or directory\n"))
     expect(sb.fs.read('/project/regions.csv')).toBe(REGIONS)
     expect(sb.fs.read('/project/README.md')).toBe(README)
     expect(sb.fs.exists('/project/backup')).toBe(false)
@@ -1200,6 +1229,21 @@ describe('cat [sb-29 ordering inside the builtin, sb-33]', () => {
     expect(await sb.sh('cat -e raw.txt')).toEqual(ok('a\tb^A^?$\n'))
     expect(await sb.sh('cat -t raw.txt')).toEqual(ok('a^Ib^A^?\n'))
   })
+
+  it('cat -E shows CRLF endings as ^M$ [SB-15]', async () => {
+    sb.fs.write('/project/crlf.txt', 'a\r\nb\r\nx\ry\n\r\r\nend\r')
+    expect(await sb.sh('cat -E crlf.txt')).toEqual(ok('a^M$\nb^M$\nx\ry$\n\r^M$\nend\r'))
+    expect(await sb.sh('cat -nE crlf.txt')).toEqual(
+      ok('     1\ta^M$\n     2\tb^M$\n     3\tx\ry$\n     4\t\r^M$\n     5\tend\r'),
+    )
+  })
+
+  it('cat -v shows bytes ≥ 0x80 in M- notation [SB-16]', async () => {
+    sb.fs.write('/project/u.txt', 'привет\n\u0085x\né\n')
+    expect(await sb.sh('cat -v u.txt')).toEqual(ok('M-PM-?M-QM-^@M-PM-8M-PM-2M-PM-5M-QM-^B\nM-BM-^Ex\nM-CM-)\n'))
+    expect(await sb.sh('cat -A u.txt')).toEqual(ok('M-PM-?M-QM-^@M-PM-8M-PM-2M-PM-5M-QM-^B$\nM-BM-^Ex$\nM-CM-)$\n'))
+    expect(await sb.sh('cat u.txt')).toEqual(ok('привет\n\u0085x\né\n'))
+  })
 })
 
 describe('operand order through write/writeError [sb-29]', () => {
@@ -1358,7 +1402,7 @@ describe('operand order through write/writeError [sb-29]', () => {
       "printf 'a%zb'",
       [
         ['out', 'a'],
-        ['err', 'printf: %z: invalid conversion specification\n'],
+        ['err', 'printf: %zb: invalid conversion specification\n'],
       ],
       1,
     ],
@@ -1384,6 +1428,69 @@ describe('printf', () => {
     expect(await sb.sh("printf '%s\\n' a b c")).toEqual(ok('a\nb\nc\n'))
     expect(await sb.sh("printf '%s=%s\\n' a 1 b")).toEqual(ok('a=1\nb=\n'))
     expect(await sb.sh('printf hi')).toEqual(ok('hi'))
+  })
+
+  it('printf rounds exact halves to even and prints large %f without an exponent [SB-19]', async () => {
+    expect(await sb.sh("printf '%.0f %.0f %.0f %.2f\\n' 0.5 1.5 2.5 0.125")).toEqual(ok('0 2 2 0.12\n'))
+    expect(await sb.sh("printf '%f\\n' 1e21")).toEqual(ok('1000000000000000000000.000000\n'))
+    expect(await sb.sh("printf '%.0f\\n' 1e22")).toEqual(ok('10000000000000000000000\n'))
+    expect(await sb.sh("printf '%.0e %.1e %e\\n' 2.5 0.125 1e300")).toEqual(ok('2e+00 1.2e-01 1.000000e+300\n'))
+    expect(await sb.sh("printf '%.1g %.2g %g %g %g\\n' 2.5 0.125 1e21 0.0001 123456789")).toEqual(
+      ok('2 0.12 1e+21 0.0001 1.23457e+08\n'),
+    )
+    expect(await sb.sh("printf '%f %e %g %.2e\\n' 0 0 0 9.995")).toEqual(ok('0.000000 0.000000e+00 0 9.99e+00\n'))
+    expect(await sb.sh("printf '%G %E %f\\n' 1e-10 123.456 -2.5")).toEqual(ok('1E-10 1.234560E+02 -2.500000\n'))
+  })
+
+  it('printf converts the numeric prefix and flags leftovers [SB-20]', async () => {
+    const partial = (arg: string): string => `printf: '${arg}': value not completely converted\n`
+    expect(await sb.sh("printf '%d\\n' 1.5")).toEqual(failed(partial('1.5'), 1, '1\n'))
+    expect(await sb.sh("printf '%d\\n' 12abc")).toEqual(failed(partial('12abc'), 1, '12\n'))
+    expect(await sb.sh("printf '%d|' '12 ' ' 12'")).toEqual(failed(partial('12 '), 1, '12|12|'))
+    expect(await sb.sh("printf '%d %i\\n' 08 0x")).toEqual(failed(partial('08') + partial('0x'), 1, '0 0\n'))
+    expect(await sb.sh("printf '%f|%.*f\\n' 1.5abc 2x 1")).toEqual(failed(partial('1.5abc') + partial('2x'), 1, '1.500000|1.00\n'))
+    expect(await sb.sh("printf '%f %f %f %e %g\\n' inf -inf nan INFINITY Nan")).toEqual(ok('inf -inf nan inf nan\n'))
+    expect(await sb.sh("printf '%5.1f|%05f|\\n' nan -inf")).toEqual(ok('  nan| -inf|\n'))
+    expect(await sb.sh("printf '%d\\n' inf")).toEqual(failed("printf: 'inf': expected a numeric value\n", 1, '0\n'))
+    expect(await sb.sh("printf '%f\\n' .")).toEqual(failed("printf: '.': expected a numeric value\n", 1, '0.000000\n'))
+  })
+
+  it('printf %#o adds no second leading zero [SB-21]', async () => {
+    expect(await sb.sh("printf '%#.3o %#o %#o %#x %#.3x\\n' 8 8 0 0 255")).toEqual(ok('010 010 0 0 0x0ff\n'))
+  })
+
+  it('printf %b reads \\NNN and \\0NNN [SB-22]', async () => {
+    expect(await sb.sh("printf '%b|%b|%b|%b\\n' 'x\\101' 'x\\0101' 'x\\1018' 'x\\08'")).toEqual(ok('xA|xA|xA8|x\x008\n'))
+    expect(await sb.sh("echo -e 'x\\101|x\\0101'")).toEqual(ok('x\\101|xA\n'))
+  })
+
+  it('printf ignores length modifiers [SB-23]', async () => {
+    expect(await sb.sh("printf '%ld %lu %hd %zu %lld %jd %td %Lf %hhd\\n' 1 2 3 4 5 6 7 8 9")).toEqual(
+      ok('1 2 3 4 5 6 7 8.000000 9\n'),
+    )
+    expect(await sb.sh("printf 'a%zb'")).toEqual(failed('printf: %zb: invalid conversion specification\n', 1, 'a'))
+  })
+
+  it('printf with precision 101 pads with zeros and never throws [SB-24]', async () => {
+    expect(await sb.sh("printf '%.101f\\n' 1")).toEqual(ok(`1.${'0'.repeat(101)}\n`))
+    expect(await sb.sh("printf '%.150e|%.120g\\n' 1 1")).toEqual(ok(`1.${'0'.repeat(150)}e+00|1\n`))
+    expect(await sb.sh("printf '%.*f|%*d|\\n' -1 2.5 -3 7")).toEqual(ok('2.500000|7  |\n'))
+    const range = (spec: string): string => `printf: ${spec}: Numerical result out of range\n`
+    expect(await sb.sh("printf 'a%600000000d|' 1")).toEqual(failed(range('%600000000d'), 1, 'a'))
+    expect(await sb.sh("printf '%.*f|' 600000000 1")).toEqual(failed(range('%.*f')))
+  })
+
+  it('printf %5% is an invalid conversion [SB-25]', async () => {
+    const invalid = (spec: string): string => `printf: ${spec}: invalid conversion specification\n`
+    expect(await sb.sh("printf 'a%5%|\\n'")).toEqual(failed(invalid('%5%'), 1, 'a'))
+    expect(await sb.sh("printf '%-%|\\n'")).toEqual(failed(invalid('%-%')))
+    expect(await sb.sh("printf '%.1%|\\n'")).toEqual(failed(invalid('%.1%')))
+    expect(await sb.sh("printf '%%|\\n'")).toEqual(ok('%|\n'))
+  })
+
+  it('printf width counts code points like precision [SB-45]', async () => {
+    expect(await sb.sh("printf '%5s|%-4s|%.1s|%3c|\\n' 😀 😀 😀😀 😀")).toEqual(ok('    😀|😀   |😀|  😀|\n'))
+    expect(await sb.sh('uniq -i', { stdin: 'İ\ni̇\nЁлка\nёлка\nABC\nabc\n' })).toEqual(ok('İ\ni̇\nЁлка\nABC\n'))
   })
 
   it('reports bad numbers and a missing format', async () => {
@@ -1439,6 +1546,643 @@ describe('tail -f', () => {
     expect(settled).toBe(false)
     controller.abort()
     expect(await pending).toEqual({ stdout: '10\n', stderr: '', exitCode: 130 })
+  })
+})
+
+describe('empty operands [SB-1]', () => {
+  it("an empty operand is a missing file: rm -rf '' keeps the tree, touch/ls/find '' fail with ENOENT", async () => {
+    const before = sb.fs.entries()
+    expect(await sb.sh("rm -rf ''")).toEqual(ok(''))
+    expect(await sb.sh("rm -r ''")).toEqual(failed("rm: cannot remove '': No such file or directory\n"))
+    expect(await sb.sh("touch ''")).toEqual(failed("touch: cannot touch '': No such file or directory\n"))
+    expect(await sb.sh("ls ''")).toEqual(failed("ls: cannot access '': No such file or directory\n"))
+    expect(await sb.sh("find ''")).toEqual(failed("find: '': No such file or directory\n"))
+    expect(await sb.sh("mkdir ''")).toEqual(failed("mkdir: cannot create directory '': No such file or directory\n"))
+    expect(await sb.sh("cat ''")).toEqual(failed("cat: '': No such file or directory\n"))
+    expect(await sb.sh("head ''")).toEqual(failed("head: cannot open '' for reading: No such file or directory\n"))
+    expect(await sb.sh("wc ''")).toEqual(failed('wc: invalid zero-length file name\n'))
+    expect(await sb.sh("wc '' nums.txt")).toEqual(
+      failed('wc: invalid zero-length file name\n', 1, ' 4  4 10 nums.txt\n 4  4 10 total\n'),
+    )
+    expect(await sb.sh("grep -r x ''")).toEqual(failed('grep: : No such file or directory\n', 2))
+    expect(await sb.sh("echo hi | tee ''")).toEqual(failed("tee: '': No such file or directory\n", 1, 'hi\n'))
+    expect(await sb.sh("sort -o '' nums.txt")).toEqual(failed("sort: open failed: '': No such file or directory\n", 2))
+    expect(await sb.sh("sort ''")).toEqual(failed("sort: cannot read: '': No such file or directory\n", 2))
+    expect(await sb.sh("uniq nums.txt ''")).toEqual(failed("uniq: '': No such file or directory\n"))
+    expect(await sb.sh("uniq ''")).toEqual(failed("uniq: '': No such file or directory\n"))
+    expect(await sb.sh("cp '' x")).toEqual(failed("cp: cannot stat '': No such file or directory\n"))
+    expect(await sb.sh("cp README.md ''")).toEqual(
+      failed("cp: cannot create regular file '': No such file or directory\n"),
+    )
+    expect(await sb.sh("mv README.md ''")).toEqual(
+      failed("mv: cannot move 'README.md' to '': No such file or directory\n"),
+    )
+    expect(sb.fs.entries()).toEqual(before)
+  })
+
+  it('keeps the tree and the working directory when an unset variable empties rm -rf', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('X=; rm -rf "$X"; ls; pwd')).toEqual({
+      output: 'access.log  nums.txt  README.md  regions.csv  src\n/project',
+      exitCode: 0,
+    })
+  })
+})
+
+describe('cp and mv with a . or .. source [SB-2]', () => {
+  it('cp -r dir/. dest merges the contents of dir into an existing dest', async () => {
+    sb.fs.mkdir('/project/dest')
+    sb.fs.write('/project/dest/old', 'o\n')
+    expect(await sb.sh('cp -r src/. dest')).toEqual(ok(''))
+    expect(sb.fs.list('/project/dest')).toEqual(['config.ts', 'index.ts', 'old'])
+    sb.fs.mkdir('/project/up')
+    expect(await sb.sh('cp -r src/.. up')).toEqual(failed("cp: cannot copy a directory, 'src/..', into itself, 'up/.'\n"))
+    expect(await sb.sh('cp -r . dest')).toEqual(failed("cp: cannot copy a directory, '.', into itself, 'dest/.'\n"))
+    expect(await sb.sh('mv src/. moved')).toEqual(failed("mv: cannot move 'src/.' to 'moved': Device or resource busy\n"))
+    expect(await sb.sh('mv src/. dest')).toEqual(failed("mv: cannot move 'src/.' to 'dest/.': Device or resource busy\n"))
+    expect(sb.fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
+    expect(sb.fs.exists('/project/moved')).toBe(false)
+  })
+})
+
+describe('grep against GNU grep 3.11', () => {
+  const ANCHORS = 'a^b\na$b\n$HOME/bin\ncost $5\n^x\nend$\n'
+
+  it("grep (BRE) reads ^ and $ literally outside anchor positions: '$HOME', 'a^b' [SB-3]", async () => {
+    sb.fs.write('/project/r.txt', ANCHORS)
+    expect(await sb.sh("grep '$HOME' r.txt")).toEqual(ok('$HOME/bin\n'))
+    expect(await sb.sh("grep '$5' r.txt")).toEqual(ok('cost $5\n'))
+    expect(await sb.sh("grep 'a^b' r.txt")).toEqual(ok('a^b\n'))
+    expect(await sb.sh("grep 'a$b' r.txt")).toEqual(ok('a$b\n'))
+    expect(await sb.sh("grep '^^' r.txt")).toEqual(ok('^x\n'))
+    expect(await sb.sh("grep '$$' r.txt")).toEqual(ok('end$\n'))
+    expect(await sb.sh("grep 'b$' r.txt")).toEqual(ok('a^b\na$b\n'))
+    expect(await sb.sh("grep '\\(b$\\)' r.txt")).toEqual(ok('a^b\na$b\n'))
+    expect(await sb.sh("grep 'a\\|^c' r.txt")).toEqual(ok('a^b\na$b\ncost $5\n'))
+    expect(await sb.sh("grep -E 'a$b' r.txt")).toEqual(failed(''))
+    expect(await sb.sh("grep -E 'a^b' r.txt")).toEqual(failed(''))
+  })
+
+  it('grep -oP supports \\K and a leading (?i) [SB-4]', async () => {
+    sb.fs.write('/project/kv.txt', 'name=alpha\nNAME=Beta\nid=7\n')
+    expect(await sb.sh("grep -oP 'name=\\K\\w+' kv.txt")).toEqual(ok('alpha\n'))
+    expect(await sb.sh("grep -P '(?i)beta' kv.txt")).toEqual(ok('NAME=Beta\n'))
+    expect(await sb.sh("grep -oP '(?i)name=\\K\\w+' kv.txt")).toEqual(ok('alpha\nBeta\n'))
+    expect(await sb.sh("grep -cP 'id\\=\\d' kv.txt")).toEqual(ok('1\n'))
+    expect(await sb.sh("grep -P '\\Qa.b\\E' kv.txt")).toEqual(failed('grep: unsupported Perl escape: \\Q\n', 2))
+  })
+
+  it('back-references stay local to their -e pattern [SB-8]', async () => {
+    const stdin = 'aa\nbb\nab\na1\n'
+    expect(await sb.sh("grep -e '\\(a\\)\\1' -e '\\(b\\)\\1'", { stdin })).toEqual(ok('aa\nbb\n'))
+    expect(await sb.sh("grep -E -e '(a)\\1' -e '(b)\\1'", { stdin })).toEqual(ok('aa\nbb\n'))
+    expect(await sb.sh("grep -e x -e '\\(a\\)\\1'", { stdin })).toEqual(ok('aa\n'))
+  })
+
+  it('-l and -L take precedence over -c [SB-9]', async () => {
+    expect(await sb.sh('grep -l -c 200 access.log regions.csv')).toEqual(ok('access.log\n'))
+    expect(await sb.sh('grep -c -L 200 access.log regions.csv')).toEqual(ok('regions.csv\n'))
+    expect(await sb.sh('grep -L -l 200 access.log regions.csv')).toEqual(ok('access.log\n'))
+  })
+
+  it('grep -L exits 1 when no line matched even though it listed files [SB-10]', async () => {
+    sb.fs.write('/project/empty.txt', '')
+    expect(await sb.sh('grep -L x empty.txt')).toEqual(failed('', 1, 'empty.txt\n'))
+    expect(await sb.sh('grep -L 200 access.log empty.txt')).toEqual(ok('empty.txt\n'))
+  })
+
+  it('-C0 still separates non-adjacent matches with -- [SB-11]', async () => {
+    sb.fs.write('/project/m.txt', 'a\na\nb\na\nc\nd\na\n')
+    expect(await sb.sh('grep -n -C0 a m.txt')).toEqual(ok('1:a\n2:a\n--\n4:a\n--\n7:a\n'))
+    expect(await sb.sh('grep -A0 a m.txt')).toEqual(ok('a\na\n--\na\n--\na\n'))
+    expect(await sb.sh('grep a m.txt')).toEqual(ok('a\na\na\na\n'))
+  })
+
+  it('stacked ERE quantifiers are greedy and valid [SB-12]', async () => {
+    const stdin = 'aaa\n'
+    expect(await sb.sh("grep -oE 'a+?'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -oE 'a{1}{2}'", { stdin })).toEqual(ok('aa\n'))
+    expect(await sb.sh("grep -oE 'a+*'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -oE 'a??'", { stdin })).toEqual(ok('a\na\na\n'))
+    expect(await sb.sh("grep -o 'a**'", { stdin })).toEqual(ok('aaa\n'))
+    expect(await sb.sh("grep -o 'a\\{1\\}\\{2\\}'", { stdin })).toEqual(ok('aa\n'))
+    expect(await sb.sh("grep -oE '(ab)+?'", { stdin: 'ababx\n' })).toEqual(ok('abab\n'))
+    expect(await sb.sh("grep -cE 'a**' regions.csv")).toEqual(ok('4\n'))
+  })
+
+  it('grep -m -1 means no limit [SB-13]', async () => {
+    expect(await sb.sh('grep -m -1 200 access.log')).toEqual(
+      ok('GET /index.html 200\nGET /docs 200\nPOST /api/deploy 200\n'),
+    )
+    expect(await sb.sh('grep -c --max-count=-5 200 access.log')).toEqual(ok('3\n'))
+    expect(await sb.sh('grep -m 0 200 access.log')).toEqual(failed(''))
+    expect(await sb.sh('grep -m x 200 access.log')).toEqual(failed('grep: invalid max count\n', 2))
+  })
+
+  it("binary files report 'binary file matches' unless -a [SB-14]", async () => {
+    sb.fs.write('/project/bin.dat', 'abc\0def\nxyz\ndef2\n')
+    const matches = (name: string): Outcome => ({ stdout: '', stderr: `grep: ${name}: binary file matches\n`, exitCode: 0 })
+    expect(await sb.sh('grep def bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep -o def bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep -n -C1 xyz bin.dat')).toEqual(matches('bin.dat'))
+    expect(await sb.sh('grep def', { stdin: 'def\0\n' })).toEqual(matches('(standard input)'))
+    expect(await sb.sh('grep -a def bin.dat')).toEqual(ok('abc\0def\ndef2\n'))
+    expect(await sb.sh('grep --text -c def bin.dat')).toEqual(ok('2\n'))
+    expect(await sb.sh('grep -c def bin.dat')).toEqual(ok('2\n'))
+    expect(await sb.sh('grep -l def bin.dat')).toEqual(ok('bin.dat\n'))
+    expect(await sb.sh('grep zzz bin.dat')).toEqual(failed(''))
+    expect(await sb.sh('grep -I def bin.dat')).toEqual(failed(''))
+    expect(await sb.sh('grep -I -a def bin.dat')).toEqual(ok('abc\0def\ndef2\n'))
+  })
+})
+
+describe('/dev [SB-37]', () => {
+  it('lists the four devices, hides /dev from the root until it holds something else, and refuses changes', async () => {
+    expect(await sb.sh('ls /dev')).toEqual(ok('null\nstderr\nstdin\nstdout\n'))
+    expect(await sb.sh('ls -d /dev')).toEqual(ok('/dev\n'))
+    expect(await sb.sh('cat /dev/null')).toEqual(ok(''))
+    expect(await sb.sh('find /dev')).toEqual(ok('/dev\n/dev/null\n/dev/stderr\n/dev/stdin\n/dev/stdout\n'))
+    expect(await sb.sh('find /dev -type f')).toEqual(ok(''))
+    expect(await sb.sh('find /dev -type c -name std*')).toEqual(ok('/dev/stderr\n/dev/stdin\n/dev/stdout\n'))
+    expect(await sb.sh('ls /')).toEqual(ok('home\nproject\n'))
+    expect(await sb.sh('find / -name null')).toEqual(ok(''))
+    expect(await sb.sh('grep -r x /dev')).toEqual(failed(''))
+    expect(await sb.sh('rm /dev/null')).toEqual(failed("rm: cannot remove '/dev/null': Permission denied\n"))
+    expect(await sb.sh('rm -rf /dev')).toEqual(
+      failed(
+        ['null', 'stderr', 'stdin', 'stdout'].map((name) => `rm: cannot remove '/dev/${name}': Permission denied\n`).join(''),
+      ),
+    )
+    expect(await sb.sh('mv /dev/stdin x')).toEqual(failed("mv: cannot move '/dev/stdin' to 'x': Permission denied\n"))
+    expect(await sb.sh('mkdir /dev')).toEqual(failed("mkdir: cannot create directory '/dev': File exists\n"))
+    expect(await sb.sh('touch /dev/note')).toEqual(ok(''))
+    expect(await sb.sh('ls /')).toEqual(ok('dev\nhome\nproject\n'))
+    expect(await sb.sh('ls /dev')).toEqual(ok('note\nnull\nstderr\nstdin\nstdout\n'))
+  })
+
+  it('lets cd enter /dev through the shell', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', colors: false })
+    expect(await shell.run('cd /dev; pwd; ls')).toEqual({ output: '/dev\nnull  stderr  stdin  stdout', exitCode: 0 })
+  })
+
+  const DEVICES_ONLY = 'home  project\nnull  stderr  stdin  stdout\n4\n/dev\n[]'
+  it.each<[string, FileTree, string]>([
+    ['the four device names as files', { dev: { null: 'x', stderr: 'x', stdin: 'x', stdout: 'x' } }, DEVICES_ONLY],
+    [
+      'the four device names as directories',
+      { dev: { null: { x: 'y' }, stderr: {}, stdin: { deep: { z: 'w' } }, stdout: { x: 'y' } } },
+      DEVICES_ONLY,
+    ],
+    [
+      'device names mixed with other names',
+      { dev: { null: '', stdin: { x: 'y' }, 'my.conf': 'c', sub: { a: 'b' } } },
+      'dev  home  project\nmy.conf  null  stderr  stdin  stdout  sub\n4\n/dev\n/dev/my.conf\n/dev/sub\n/dev/sub/a\n[]',
+    ],
+    [
+      'keys that hold a slash',
+      { 'dev/null': 'x', 'dev/stdout/deep/z': 'w', 'dev/keep': 'k' },
+      'dev  home  project\nkeep  null  stderr  stdin  stdout\n4\n/dev\n/dev/keep\n[]',
+    ],
+  ])('ignores a seeded entry at a device path and keeps the device: %s [F-11]', async (_name, extra, output) => {
+    const shell = createShellBackend({ files: { ...demoTree(), ...extra }, cwd: '/project', colors: false })
+    expect(
+      await shell.run('ls /; ls /dev; find /dev -type c | wc -l; find /dev ! -type c; echo "[$(cat /dev/null)]"'),
+    ).toEqual({ output, exitCode: 0 })
+  })
+})
+
+describe('standard stream paths as operands [SB-6]', () => {
+  it('tee /dev/stderr, cat /dev/stdin and sort -o /dev/stdout use the streams', async () => {
+    expect(await sb.sh('echo hi | tee /dev/stderr')).toEqual({ stdout: 'hi\n', stderr: 'hi\n', exitCode: 0 })
+    expect(await sb.sh('echo hi | tee -a /dev/stdout')).toEqual(ok('hi\nhi\n'))
+    expect(await sb.sh('echo hi | cat /dev/stdin')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | cat /dev/fd/0')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | grep h /dev/stdin')).toEqual(ok('hi\n'))
+    expect(await sb.sh('echo hi | wc -l /dev/stdin')).toEqual(ok('1 /dev/stdin\n'))
+    expect(await sb.sh('sort -o /dev/stdout nums.txt')).toEqual(ok('10\n10\n2\n9\n'))
+    expect(await sb.sh('uniq nums.txt /dev/stderr')).toEqual({ stdout: '', stderr: NUMS, exitCode: 0 })
+  })
+
+  it('reads /dev/stdin like - through the shell', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project' })
+    expect(await shell.run('echo hi | cat /dev/stdin; echo hi | tee /dev/stderr | wc -l')).toEqual({
+      output: 'hi\nhi\n1',
+      exitCode: 0,
+    })
+  })
+})
+
+describe('physical path resolution [SB-18]', () => {
+  it('fails on .. or . after a missing or regular-file component, and mkdir -p creates each component', async () => {
+    expect(await sb.sh('cat nofile/../README.md')).toEqual(failed('cat: nofile/../README.md: No such file or directory\n'))
+    expect(await sb.sh('cat README.md/.')).toEqual(failed('cat: README.md/.: Not a directory\n'))
+    expect(await sb.sh('ls nofile/..')).toEqual(failed("ls: cannot access 'nofile/..': No such file or directory\n"))
+    expect(await sb.sh('rm nofile/../README.md')).toEqual(
+      failed("rm: cannot remove 'nofile/../README.md': No such file or directory\n"),
+    )
+    expect(await sb.sh('touch nofile/../t')).toEqual(failed("touch: cannot touch 'nofile/../t': No such file or directory\n"))
+    expect(await sb.sh('mkdir nofile/../y')).toEqual(
+      failed("mkdir: cannot create directory 'nofile/../y': No such file or directory\n"),
+    )
+    expect(await sb.sh('cat src/./index.ts')).toEqual(ok(INDEX))
+    expect(await sb.sh('mkdir -p nofile/../z src/../q/../r')).toEqual(ok(''))
+    expect(sb.fs.list('/project')).toEqual([
+      'README.md',
+      'access.log',
+      'nofile',
+      'nums.txt',
+      'q',
+      'r',
+      'regions.csv',
+      'src',
+      'z',
+    ])
+    expect(await sb.sh('mkdir -p README.md/x')).toEqual(failed("mkdir: cannot create directory 'README.md': Not a directory\n"))
+    expect(await sb.sh('mkdir -p README.md')).toEqual(failed("mkdir: cannot create directory 'README.md': File exists\n"))
+  })
+})
+
+describe('verbose modes [SB-26]', () => {
+  it('mkdir -pv, rm -rv and cp -rv report every created, removed or copied entry', async () => {
+    const created = (...names: string[]): string => names.map((name) => `mkdir: created directory '${name}'\n`).join('')
+    expect(await sb.sh('mkdir -pv a/b/c')).toEqual(ok(created('a', 'a/b', 'a/b/c')))
+    expect(await sb.sh('mkdir -pv a/b/d/')).toEqual(ok(created('a/b/d/')))
+    sb.fs.write('/project/a/b/f', '')
+    expect(await sb.sh('rm -rv a')).toEqual(
+      ok(
+        "removed directory 'a/b/c'\nremoved directory 'a/b/d'\nremoved 'a/b/f'\nremoved directory 'a/b'\nremoved directory 'a'\n",
+      ),
+    )
+    expect(await sb.sh('cp -rv src lib')).toEqual(
+      ok("'src' -> 'lib'\n'src/config.ts' -> 'lib/config.ts'\n'src/index.ts' -> 'lib/index.ts'\n"),
+    )
+    expect(await sb.sh('cp -rv src/. lib')).toEqual(
+      ok("'src/./config.ts' -> 'lib/./config.ts'\n'src/./index.ts' -> 'lib/./index.ts'\n"),
+    )
+    expect(await sb.sh('cp -v README.md lib')).toEqual(ok("'README.md' -> 'lib/README.md'\n"))
+  })
+})
+
+describe('cp -n in a directory merge [SB-27]', () => {
+  it('keeps every existing file of the tree and reports only what it copied', async () => {
+    sb.fs.mkdir('/project/dest/src', true)
+    sb.fs.write('/project/dest/src/index.ts', 'old\n')
+    expect(await sb.sh('cp -rnv src dest')).toEqual(ok("'src/config.ts' -> 'dest/src/config.ts'\n"))
+    expect(sb.fs.read('/project/dest/src/index.ts')).toBe('old\n')
+    expect(sb.fs.read('/project/dest/src/config.ts')).toBe(CONFIG)
+  })
+})
+
+describe('wc widths [SB-28]', () => {
+  it('wc keeps column width after an unreadable first operand', async () => {
+    expect(await sb.sh('wc nope.txt regions.csv nums.txt')).toEqual(
+      failed(
+        'wc: nope.txt: No such file or directory\n',
+        1,
+        ' 4  4 56 regions.csv\n 4  4 10 nums.txt\n 8  8 66 total\n',
+      ),
+    )
+  })
+})
+
+describe('option order [SB-29]', () => {
+  it('the last of -q/-v and -a/-A wins', async () => {
+    expect(await sb.sh('head -v -q -n 1 nums.txt regions.csv')).toEqual(ok('10\nname,region\n'))
+    expect(await sb.sh('head -q -v -n 1 nums.txt')).toEqual(ok('==> nums.txt <==\n10\n'))
+    expect(await sb.sh('tail -v --quiet -n 1 nums.txt')).toEqual(ok('10\n'))
+    sb.fs.write('/project/src/.env', 'X=1\n')
+    expect(await sb.sh('ls -aA src')).toEqual(ok('.env\nconfig.ts\nindex.ts\n'))
+    expect(await sb.sh('ls -Aa src')).toEqual(ok('.\n..\n.env\nconfig.ts\nindex.ts\n'))
+  })
+})
+
+describe('head and tail counts [SB-30]', () => {
+  it('head/tail accept 1k and the obsolete -5c', async () => {
+    expect(await sb.sh('head -n 1k nums.txt')).toEqual(ok(NUMS))
+    expect(await sb.sh('head -c 1kB regions.csv')).toEqual(ok(REGIONS))
+    expect(await sb.sh('tail -c 1KiB nums.txt')).toEqual(ok(NUMS))
+    expect(await sb.sh('head -5c regions.csv')).toEqual(ok('name,'))
+    expect(await sb.sh('head -1l nums.txt')).toEqual(ok('10\n'))
+    expect(await sb.sh('head -1vc nums.txt')).toEqual(ok('==> nums.txt <==\n1'))
+    expect(await sb.sh('tail -3c nums.txt')).toEqual(ok('10\n'))
+    expect(await sb.sh('tail +3c nums.txt')).toEqual(ok('\n9\n2\n10\n'))
+    expect(await sb.sh('head -n 1x nums.txt')).toEqual(failed("head: invalid number of lines: '1x'\n"))
+  })
+})
+
+describe('sort keys [SB-31]', () => {
+  it('sort rejects zero character offsets and end fields', async () => {
+    expect(await sb.sh('sort -k1.0 nums.txt')).toEqual(
+      failed("sort: character offset is zero: invalid field specification '1.0'\n", 2),
+    )
+    expect(await sb.sh('sort -k 1,0 nums.txt')).toEqual(
+      failed("sort: field number is zero: invalid field specification '1,0'\n", 2),
+    )
+    expect(await sb.sh('sort -k1,1.0 nums.txt')).toEqual(ok('10\n10\n2\n9\n'))
+  })
+})
+
+describe('GNU wording [SB-46]', () => {
+  it('names targets, overwrites and same files the way coreutils does', async () => {
+    expect(await sb.sh('cp README.md nums.txt regions.csv')).toEqual(failed("cp: target 'regions.csv': Not a directory\n"))
+    expect(await sb.sh('mv README.md nums.txt regions.csv')).toEqual(failed("mv: target 'regions.csv': Not a directory\n"))
+    sb.fs.mkdir('/project/x')
+    sb.fs.mkdir('/project/y/x', true)
+    sb.fs.write('/project/y/x/f', '')
+    expect(await sb.sh('mv x y')).toEqual(failed("mv: cannot overwrite 'y/x': Directory not empty\n"))
+    sb.fs.mkdir('/project/src/sub')
+    expect(await sb.sh('cp -r src/sub src')).toEqual(failed("cp: 'src/sub' and 'src/sub' are the same file\n"))
+    sb.fs.mkdir('/project/dest/src/index.ts', true)
+    expect(await sb.sh('cp -r src dest')).toEqual(
+      failed("cp: cannot overwrite directory 'dest/src/index.ts' with non-directory 'src/index.ts'\n"),
+    )
+    expect(await sb.sh('uniq src')).toEqual(failed("uniq: error reading 'src': Is a directory\n"))
+  })
+
+  it('reports unmatched parentheses and a trailing backslash like grep', async () => {
+    expect(await sb.sh("grep -E '(' nums.txt")).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
+    expect(await sb.sh("grep '\\(' nums.txt")).toEqual(failed('grep: Unmatched ( or \\(\n', 2))
+    expect(await sb.sh("grep '\\)' nums.txt")).toEqual(failed('grep: Unmatched ) or \\)\n', 2))
+    expect(await sb.sh("grep 'a\\' nums.txt")).toEqual(failed('grep: Trailing backslash\n', 2))
+    expect(await sb.sh("grep -E ')' nums.txt")).toEqual(failed(''))
+  })
+
+  it('colours file names, line numbers and separators with --color=always', async () => {
+    const tint = (code: string, text: string): string => `\x1b[${code}m\x1b[K${text}\x1b[m\x1b[K`
+    const name = tint('35', 'nums.txt')
+    const colon = tint('36', ':')
+    expect(await sb.sh('grep --color=always -n -H -A0 10 nums.txt')).toEqual(
+      ok(
+        `${name}${colon}${tint('32', '1')}${colon}${tint('01;31', '10')}\n${tint('36', '--')}\n` +
+          `${name}${colon}${tint('32', '4')}${colon}${tint('01;31', '10')}\n`,
+      ),
+    )
+    expect(await sb.sh('grep --color=always -c 10 nums.txt README.md')).toEqual(
+      ok(`${name}${colon}2\n${tint('35', 'README.md')}${colon}0\n`),
+    )
+    expect(await sb.sh('grep --color=always -l 10 nums.txt')).toEqual(ok(`${name}\n`))
+  })
+})
+
+describe('stdin as an operand [SB-17]', () => {
+  it('stdin is consumed once across repeated - operands', async () => {
+    expect(await sb.sh('cat - -', { stdin: NUMS })).toEqual(ok(NUMS))
+    expect(await sb.sh('cat - /dev/stdin', { stdin: NUMS })).toEqual(ok(NUMS))
+    expect(await sb.sh('wc -l - -', { stdin: NUMS })).toEqual(ok('      4 -\n      0 -\n      4 total\n'))
+    expect(await sb.sh('grep -c 1 - -', { stdin: NUMS })).toEqual(ok('(standard input):2\n(standard input):0\n'))
+    expect(await sb.sh('head -n 1 - -', { stdin: NUMS })).toEqual(
+      ok('==> standard input <==\n10\n\n==> standard input <==\n'),
+    )
+    expect(await sb.sh('sort - -', { stdin: NUMS })).toEqual(ok('10\n10\n2\n9\n'))
+  })
+})
+
+describe('env runs a command [SB-7]', () => {
+  it('env A=1 cmd runs cmd with the extra variable and leaves the shell environment unchanged', async () => {
+    const shell = createShellBackend({
+      files: demoTree(),
+      cwd: '/project',
+      env: { HOME: '/home/reader' },
+      commands: { greet: (ctx) => `${ctx.env.GREETING ?? '-'} ${ctx.env.HOME ?? '-'} ${ctx.argv.slice(1).join(' ')}\n` },
+    })
+    expect(await shell.run('env GREETING=hi greet a -l; echo "[$GREETING]"')).toEqual({
+      output: 'hi /home/reader a -l\n[]',
+      exitCode: 0,
+    })
+    expect(await shell.run('env -i GREETING=yo greet; env -u HOME greet; echo hi | env A=1 cat')).toEqual({
+      output: 'yo - \n- - \nhi',
+      exitCode: 0,
+    })
+    expect(await shell.run('env A=1 nope; echo $?')).toEqual({
+      output: "env: 'nope': No such file or directory\n127",
+      exitCode: 0,
+    })
+    expect(await shell.run('env A=1 false')).toEqual({ output: '', exitCode: 1 })
+  })
+
+  it('reports the command as not found when the context has no exec', async () => {
+    expect(await sb.sh('env A=1 echo hi')).toEqual(failed("env: 'echo': No such file or directory\n", 127))
+  })
+})
+
+describe('tail -f without a readable file [SB-32]', () => {
+  it("tail -f on a missing file exits 1 with 'no files remaining'", async () => {
+    const signal = new AbortController().signal
+    expect(await sb.sh('tail -f nope.txt', { signal })).toEqual(
+      failed("tail: cannot open 'nope.txt' for reading: No such file or directory\ntail: no files remaining\n"),
+    )
+    expect(await sb.sh('tail -f src', { signal })).toEqual(
+      failed(
+        "tail: error reading 'src': Is a directory\ntail: src: cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n",
+      ),
+    )
+  })
+
+  it('keeps waiting with -F, and with -f while one file is readable', async () => {
+    for (const line of ['tail -F nope.txt', 'tail -f -n 1 nope.txt nums.txt']) {
+      const controller = new AbortController()
+      let settled = false
+      const pending = sb.sh(line, { signal: controller.signal }).then((outcome) => {
+        settled = true
+        return outcome
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(settled).toBe(false)
+      controller.abort()
+      expect((await pending).exitCode).toBe(130)
+    }
+  })
+})
+
+describe('review round 1', () => {
+  it('cp -r dir/. / merges into the root without malformed paths [R-1]', async () => {
+    expect(await sb.sh('cp -r src/. /')).toEqual(ok(''))
+    expect(await sb.sh('cat /index.ts')).toEqual(ok(INDEX))
+    expect(sb.fs.list('/')).toEqual(['config.ts', 'home', 'index.ts', 'project'])
+    expect(sb.fs.entries().filter((path) => path.startsWith('//'))).toEqual([])
+    sb.fs.mkdir('/project/src/sub')
+    sb.fs.write('/project/src/sub/y.md', 'why\n')
+    expect(await sb.sh('cp -rv src/sub/. /')).toEqual(ok("'src/sub/./y.md' -> '/./y.md'\n"))
+    expect(sb.fs.read('/y.md')).toBe('why\n')
+  })
+
+  it('touch -c stays silent on a name it cannot resolve and reports a non-directory parent [R-3]', async () => {
+    expect(await sb.sh("touch -c ''")).toEqual(ok(''))
+    expect(await sb.sh("touch -c '' nums.txt")).toEqual(ok(''))
+    expect(await sb.sh('touch -c nofile/../x nodir/x nodir/')).toEqual(ok(''))
+    const unset = (name: string): string => `touch: setting times of '${name}': Not a directory\n`
+    expect(await sb.sh('touch -c nums.txt/x nums.txt/. nums.txt/')).toEqual(
+      failed(unset('nums.txt/x') + unset('nums.txt/.') + unset('nums.txt/')),
+    )
+    expect(sb.fs.list('/project')).toEqual(['README.md', 'access.log', 'nums.txt', 'regions.csv', 'src'])
+  })
+
+  it('cp reads /dev/stdin, writes /dev/stdout and /dev/stderr, and never lists devices it does not copy [R-4]', async () => {
+    expect(await sb.sh('echo hi | cp /dev/stdin s.txt | cat s.txt')).toEqual(ok('hi\n'))
+    expect(await sb.sh('cp nums.txt /dev/stdout')).toEqual(ok(NUMS))
+    expect(await sb.sh('cp -v nums.txt /dev/stderr')).toEqual({
+      stdout: "'nums.txt' -> '/dev/stderr'\n",
+      stderr: NUMS,
+      exitCode: 0,
+    })
+    expect(await sb.sh('cp -rv /dev devcopy')).toEqual(ok("'/dev' -> 'devcopy'\n"))
+    expect(sb.fs.list('/project/devcopy')).toEqual([])
+  })
+
+  it('rm -r /dev removes the reader’s entries and refuses only the devices [R-5]', async () => {
+    const refused = ['null', 'stderr', 'stdin', 'stdout']
+      .map((name) => `rm: cannot remove '/dev/${name}': Permission denied\n`)
+      .join('')
+    sb.fs.write('/dev/mine', 'x')
+    sb.fs.mkdir('/dev/sub')
+    expect(await sb.sh('rm -rfv /dev')).toEqual(failed(refused, 1, "removed '/dev/mine'\nremoved directory '/dev/sub'\n"))
+    expect([sb.fs.list('/dev'), sb.fs.list('/')]).toEqual([['null', 'stderr', 'stdin', 'stdout'], ['home', 'project']])
+    sb.fs.write('/dev/again', 'x')
+    expect(await sb.sh('rm -rf --no-preserve-root /')).toEqual(failed(refused))
+    expect([sb.fs.list('/dev'), sb.fs.list('/')]).toEqual([['null', 'stderr', 'stdin', 'stdout'], []])
+  })
+
+  it('treats devices as character devices, not empty regular files [R-6]', async () => {
+    expect(await sb.sh('touch /dev/null/x')).toEqual(failed("touch: cannot touch '/dev/null/x': Not a directory\n"))
+    expect(await sb.sh('mkdir /dev/null/x')).toEqual(failed("mkdir: cannot create directory '/dev/null/x': Not a directory\n"))
+    expect(await sb.sh('ls -l /dev')).toEqual(
+      ok('crw-rw-rw- 0 null\ncrw-rw-rw- 0 stderr\ncrw-rw-rw- 0 stdin\ncrw-rw-rw- 0 stdout\n'),
+    )
+    expect(await sb.sh('find /dev -empty')).toEqual(ok(''))
+  })
+
+  it('cp -r dir/. dir names the same file [R-9]', async () => {
+    expect(await sb.sh('cp -r src/. src')).toEqual(failed("cp: 'src/.' and 'src/.' are the same file\n"))
+  })
+
+  it('grep -P takes one pattern and \\K in every top-level alternative [R-10]', async () => {
+    const single = failed('grep: the -P option only supports a single pattern\n', 2)
+    expect(await sb.sh("grep -oP 'c|a\\Kb'", { stdin: 'abc\n' })).toEqual(ok('b\nc\n'))
+    expect(await sb.sh("grep -oP 'x\\Ka|c'", { stdin: 'xac\n' })).toEqual(ok('a\nc\n'))
+    expect(await sb.sh("grep -oP '(a\\Kb)'", { stdin: 'abc\n' })).toEqual(
+      failed('grep: \\K inside a group is not supported\n', 2),
+    )
+    expect(await sb.sh("grep -P -e '(?i)a' -e b", { stdin: 'A\nb\n' })).toEqual(single)
+    expect(await sb.sh("grep -P -e '(a)\\1' -e '(b)\\1'", { stdin: 'aa\n' })).toEqual(single)
+    expect(await sb.sh('grep -P -e a', { stdin: 'ab\n' })).toEqual(ok('ab\n'))
+  })
+
+  it('env refuses the shell-state builtins with 127 [R-11]', async () => {
+    const shell = createShellBackend({ files: demoTree(), cwd: '/project', env: { HOME: '/home/reader' } })
+    const missing = (name: string): string => `env: '${name}': No such file or directory\n127\n`
+    expect(await shell.run('env cd /; echo $?; env export Z=1; echo $?; env unset HOME; echo $?; pwd; echo "$Z$HOME"')).toEqual({
+      output: `${missing('cd')}${missing('export')}${missing('unset')}/project\n/home/reader`,
+      exitCode: 0,
+    })
+  })
+
+  it('printf reads C99 hex floats and stacked length modifiers [R-12]', async () => {
+    expect(await sb.sh("printf '%f %f %f %f %f %g\\n' 0x1p3 0x1.8 0x.8 -0x1P-2 0xA 0x1p10")).toEqual(
+      ok('8.000000 1.500000 0.500000 -0.250000 10.000000 1024\n'),
+    )
+    expect(await sb.sh("printf '%lhd|%llLd|%hhd\\n' 7 8 9")).toEqual(ok('7|8|9\n'))
+    const partial = (arg: string): string => `printf: '${arg}': value not completely converted\n`
+    expect(await sb.sh("printf '%f|%f\\n' 0x1p 0x")).toEqual(failed(partial('0x1p') + partial('0x'), 1, '1.000000|0.000000\n'))
+  })
+
+  describe('time on large non-ASCII input [R-13]', () => {
+    const CYRILLIC = 'Съешь же ещё этих мягких французских булок, да выпей чаю.'
+    const ASCII = 'The quick brown fox jumps over the lazy dog, then twice more.'
+    const input = (line: string, count: number): string =>
+      Array.from({ length: count }, (_, index) => `${index % 7 === 0 ? line.toUpperCase() : line}\n`).join('')
+    const excess = (line: string, baseline: string, stdin: string, factor: number, slack: number): Promise<number> =>
+      timingExcess(
+        () => sb.sh(line, { stdin }),
+        () => sb.sh(baseline, { stdin }),
+        factor,
+        slack,
+      )
+
+    it(
+      'keeps uniq -i within a few times plain uniq',
+      { retry: 2, timeout: HEAVY_TIMEOUT },
+      async () => {
+        for (const line of [ASCII, CYRILLIC]) {
+          expect(await excess('uniq -i', 'uniq', input(line, 40_000), 8, 50)).toBeLessThan(1)
+        }
+      },
+    )
+
+    it(
+      'keeps cat -A near cat -E on ASCII and bounded on Cyrillic',
+      { retry: 2, timeout: HEAVY_TIMEOUT },
+      async () => {
+        expect(await excess('cat -A', 'cat -E', input(ASCII, 80_000), 6, 100)).toBeLessThan(1)
+        expect(await excess('cat -A', 'cat -E', input(CYRILLIC, 80_000), 40, 100)).toBeLessThan(1)
+      },
+    )
+  })
+})
+
+describe('review round 2', () => {
+  it('env runs a page command named like a shell-only builtin [N-2]', async () => {
+    const ran: string[][] = []
+    const run = async (customCommands?: readonly string[]): Promise<CommandResult> => {
+      const context: CommandContext = {
+        ...sb.context(['env', 'help']),
+        commands: ['env', 'help'],
+        exec: async (argv) => {
+          ran.push(argv)
+          return 3
+        },
+        ...(customCommands ? { customCommands } : {}),
+      }
+      return asResult(await (builtins.env as ShellCommand)(context))
+    }
+    expect(await run()).toEqual({ stdout: '', stderr: "env: 'help': No such file or directory\n", exitCode: 127 })
+    expect(await run([])).toEqual({ stdout: '', stderr: "env: 'help': No such file or directory\n", exitCode: 127 })
+    expect(ran).toEqual([])
+    expect(await run(['help'])).toEqual({ stdout: '', stderr: '', exitCode: 3 })
+    expect(ran).toEqual([['help']])
+  })
+
+  it('uniq -i matches every form of sigma wherever it falls [N-3]', async () => {
+    expect(await sb.sh('uniq -i', { stdin: 'ΣΑΣ\nσασ\nσας\nΣΑΣ x\nσας x\n' })).toEqual(ok('ΣΑΣ\nΣΑΣ x\n'))
+  })
+
+  it('cat -v keeps a tab raw after a lone high surrogate [N-4]', async () => {
+    sb.fs.write('/project/lone.txt', 'a\uD800\tb\uD800\x01😀\n')
+    expect(await sb.sh('cat -v lone.txt')).toEqual(ok('aM-oM-?M-=\tbM-oM-?M-=^AM-pM-^_M-^XM-^@\n'))
+  })
+
+  it('names both paths of a clash while merging into / [R-1 leftover]', async () => {
+    sb.fs.mkdir('/index.ts')
+    expect(await sb.sh('cp -r src/. /')).toEqual(
+      failed("cp: cannot overwrite directory '/./index.ts' with non-directory 'src/./index.ts'\n"),
+    )
+  })
+
+  it('cp reads /dev/fd/0 like /dev/stdin [R-4 leftover]', async () => {
+    expect(await sb.sh('echo hi | cp /dev/fd/0 f.txt | cat f.txt')).toEqual(ok('hi\n'))
+  })
+
+  it('cp -r and mv under a device say Not a directory [R-6 leftover]', async () => {
+    expect(await sb.sh('cp -r src /dev/null/x')).toEqual(
+      failed("cp: cannot create directory '/dev/null/x': Not a directory\n"),
+    )
+    expect(await sb.sh('mv src /dev/null/x')).toEqual(failed("mv: cannot move 'src' to '/dev/null/x': Not a directory\n"))
+    expect(sb.fs.list('/project/src')).toEqual(['config.ts', 'index.ts'])
+  })
+
+  it('grep -oP keeps only the text after the last \\K of an alternative [R-10 leftover]', async () => {
+    expect(await sb.sh("grep -oP 'a\\Kb\\Kc|x\\Ky'", { stdin: 'abc xy\n' })).toEqual(ok('c\ny\n'))
+  })
+})
+
+describe('review round 3', () => {
+  it('cp and mv refuse /dev/stdin/ and /dev/fd/0/ with a trailing slash [B-1]', async () => {
+    const stat = (command: string, name: string): string => `${command}: cannot stat '${name}': Not a directory\n`
+    expect(await sb.sh('echo hi | cp /dev/stdin/ f.txt')).toEqual(failed(stat('cp', '/dev/stdin/')))
+    expect(await sb.sh('echo hi | cp /dev/fd/0/ f.txt')).toEqual(failed(stat('cp', '/dev/fd/0/')))
+    expect(await sb.sh('echo hi | cp -r /dev/stdin/ g.txt')).toEqual(failed(stat('cp', '/dev/stdin/')))
+    expect(await sb.sh('echo hi | mv /dev/stdin/ m.txt')).toEqual(failed(stat('mv', '/dev/stdin/')))
+    expect(await sb.sh('mv /dev/fd/0 m.txt')).toEqual(failed("mv: cannot stat '/dev/fd/0': No such file or directory\n"))
+    expect(['f.txt', 'g.txt', 'm.txt'].map((name) => sb.fs.exists(`/project/${name}`))).toEqual([false, false, false])
   })
 })
 

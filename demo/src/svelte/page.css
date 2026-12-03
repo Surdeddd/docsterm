@@ -1,0 +1,46 @@
+.svelte-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: clamp(2rem, 6vw, 4rem) var(--gutter);
+}
+
+.svelte-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(2.2rem, 6vw, 4rem);
+  line-height: 1;
+}
+
+.svelte-controls {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.svelte-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.svelte-page .terminal-frame {
+  margin: 0;
+}
+
+.svelte-page .terminal-slot.small {
+  height: 9rem;
+}
+
+.svelte-gone {
+  margin: 0;
+  padding: 1rem 0.9rem;
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+}

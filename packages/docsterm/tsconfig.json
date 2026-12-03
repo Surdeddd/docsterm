@@ -4,11 +4,16 @@
     "noEmit": true,
     "rootDir": ".",
     "jsx": "react-jsx",
+    "experimentalDecorators": true,
     "module": "nodenext",
     "moduleResolution": "nodenext"
   },
   "include": [
     "src",
     "test"
+  ],
+  "exclude": [
+    "src/solid-v1",
+    "test/solid-v1"
   ]
 }

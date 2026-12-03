@@ -13,6 +13,7 @@ import {
   type InteractiveRun,
   type Locale,
   type PageContext,
+  type PieceBoundary,
   type RunReport,
   type SuggestInput,
 } from './types.js'
@@ -36,7 +37,7 @@ export interface SessionControllerOptions {
   messages: Messages
   locale?: Locale
   io: SessionIO
-  pageContext: PageContext
+  pageContext: PageContext | (() => PageContext)
   lineHistory?: () => readonly string[]
   onExecuted?(command: string): void
   onEvent?(event: DocsTerminalEvent): void
@@ -79,6 +80,8 @@ const FIRST_WIDE_CODE_POINT = 0x1100
 const BUILTINS = new Set(['clear', 'help', 'history', 'explain'])
 const KEY_MISSING_ERRORS = new Set(['KeyMissingError', 'ProviderKeyMissingError'])
 const ERASE_LINE = '\x1b[K'
+const FAINT = '\x1b[2m'
+const NORMAL_INTENSITY = '\x1b[22m'
 const ESCAPES = new RegExp(ANSI_SOURCE, 'g')
 const SCREEN_SWITCH = /^(?:\x1b\[|\x9b)\?([\d;]*)([hl])$/
 const ALTERNATE_SCREEN_MODES = new Set([47, 1047, 1049])
@@ -94,6 +97,7 @@ const YES: Record<Locale, readonly string[]> = {
 
 const AI_ERROR_MESSAGES: Readonly<Record<string, keyof Messages>> = {
   'key-missing': 'keyMissing',
+  unauthorized: 'aiKeyRejected',
   refused: 'aiRefused',
   truncated: 'aiTruncated',
   empty: 'aiEmpty',
@@ -359,7 +363,7 @@ export class SessionController {
     this.opts.locale = locale
   }
 
-  setPageContext(context: PageContext): void {
+  setPageContext(context: PageContext | (() => PageContext)): void {
     this.opts.pageContext = context
   }
 
@@ -423,17 +427,25 @@ export class SessionController {
     this.prompt()
   }
 
-  async submit(line: string, source: InputSource = 'typed'): Promise<void> {
+  async submit(line: string, source: InputSource = 'typed', piece?: PieceBoundary): Promise<void> {
     if (this.disposed || this.busyFlag) return
     this.lineState = 'start'
     if (this.pendingSuggestion !== null) return this.confirm(line)
-    if (this.pendingSource !== null) return this.collect(`${this.pendingSource}\n${line}`, this.pendingOrigin)
+    if (this.pendingSource !== null) {
+      const joined = `${this.pendingSource}\n${line}`
+      if (piece === undefined) return this.collect(joined, this.pendingOrigin)
+      return this.proceed(joined, piece === 'close', this.pendingOrigin)
+    }
     const trimmed = line.trim()
+    if (piece === 'open' && trimmed !== '') return this.proceed(line, false, source)
     if (trimmed === '') return this.prompt()
     const { ai } = this.opts
-    if (ai && source === 'typed' && trimmed.startsWith('#')) return this.suggest(ai, trimmed.slice(1).trim())
+    if (ai && source === 'typed' && piece === undefined && trimmed.startsWith('#')) {
+      return this.suggest(ai, trimmed.slice(1).trim())
+    }
     if (BUILTINS.has(trimmed) && (trimmed !== 'explain' || source === 'typed')) return this.builtin(trimmed, source)
-    return this.collect(trimmed, source)
+    if (piece === 'close') return this.proceed(trimmed, true, source)
+    return this.first(line, source)
   }
 
   private async builtin(word: string, origin: CommandSource): Promise<void> {
@@ -463,9 +475,29 @@ export class SessionController {
     return lines
   }
 
-  private async collect(source: string, origin: CommandSource): Promise<void> {
+  private collect(source: string, origin: CommandSource): Promise<void> {
+    return this.judge(source, (complete) => this.proceed(source, complete, origin))
+  }
+
+  private first(line: string, origin: CommandSource): Promise<void> {
+    const text = line.trimStart()
+    const trimmed = text.trimEnd()
+    return this.judge(text, (complete) => {
+      if (!complete || text === trimmed) return this.proceed(text, complete, origin)
+      return this.judge(trimmed, (plain) => this.proceed(plain ? trimmed : text, true, origin))
+    })
+  }
+
+  private judge(source: string, then: (complete: boolean) => Promise<void>): Promise<void> {
     const verdict = this.verdict(source)
-    if (typeof verdict === 'boolean') return this.proceed(source, verdict, origin)
+    return typeof verdict === 'boolean' ? then(verdict) : this.awaitVerdict(source, verdict, then)
+  }
+
+  private async awaitVerdict(
+    source: string,
+    verdict: Promise<boolean>,
+    then: (complete: boolean) => Promise<void>,
+  ): Promise<void> {
     const task = this.begin()
     this.checking = source
     let complete: boolean
@@ -476,11 +508,7 @@ export class SessionController {
     }
     if (!task.current()) return
     this.checking = null
-    if (!complete) {
-      this.abort = null
-      this.setBusy(false)
-    }
-    return this.proceed(source, complete, origin)
+    return then(complete)
   }
 
   private verdict(source: string): boolean | Promise<boolean> {
@@ -495,6 +523,8 @@ export class SessionController {
 
   private async proceed(source: string, complete: boolean, origin: CommandSource): Promise<void> {
     if (!complete) {
+      this.abort = null
+      this.setBusy(false)
       this.pendingSource = source
       this.pendingOrigin = origin
       this.prompt()
@@ -754,6 +784,7 @@ export class SessionController {
     } catch (error) {
       if (!task.current()) return
       const text = this.failed(error)
+      if (answer !== '') this.faint(messages.aiPartialAnswer)
       this.prose(text)
       this.result(1, text)
     } finally {
@@ -761,12 +792,19 @@ export class SessionController {
     }
   }
 
+  private faint(text: string): void {
+    this.endLine()
+    this.emit(FAINT)
+    this.prose(text)
+    this.emit(NORMAL_INTENSITY)
+  }
+
   private aiInput(signal: AbortSignal): Omit<SuggestInput, 'request'> {
     const { backend, pageContext, locale } = this.opts
     return {
       backendId: backend.id,
       backendDescription: this.describe(),
-      context: pageContext,
+      context: typeof pageContext === 'function' ? pageContext() : pageContext,
       history: this.history.slice(-HISTORY_FOR_AI),
       locale,
       signal,

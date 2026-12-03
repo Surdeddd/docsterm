@@ -8,6 +8,7 @@ export interface OptionSpec {
   values?: string
   numeric?: string
   long?: Readonly<Record<string, string | LongOption>>
+  ordered?: boolean
 }
 
 export interface ParsedOptions {
@@ -67,6 +68,7 @@ export function parseOptions(argv: readonly string[], spec: OptionSpec): ParsedO
     index += 1
     if (ended || token === '-' || !token.startsWith('-')) {
       parsed.operands.push(token)
+      ended ||= spec.ordered === true
       continue
     }
     if (token === '--') {

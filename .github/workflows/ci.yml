@@ -31,7 +31,7 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
+      - run: pnpm ${{ matrix.node == '24' && 'coverage' || 'test' }}
       - run: pnpm test:scripts
       - run: node scripts/sync-readme.mjs --check
 

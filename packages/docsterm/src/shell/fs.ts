@@ -1,6 +1,6 @@
 export type FileTree = { [name: string]: string | FileTree }
 
-export type FsErrorCode = 'ENOENT' | 'ENOTDIR' | 'EISDIR' | 'EEXIST' | 'ENOTEMPTY' | 'EINVAL'
+export type FsErrorCode = 'ENOENT' | 'ENOTDIR' | 'EISDIR' | 'EEXIST' | 'ENOTEMPTY' | 'EINVAL' | 'EACCES'
 
 const DESCRIPTIONS: Record<FsErrorCode, string> = {
   ENOENT: 'No such file or directory',
@@ -9,6 +9,7 @@ const DESCRIPTIONS: Record<FsErrorCode, string> = {
   EEXIST: 'File exists',
   ENOTEMPTY: 'Directory not empty',
   EINVAL: 'Invalid argument',
+  EACCES: 'Permission denied',
 }
 
 export class FsError extends Error {
@@ -23,7 +24,8 @@ export class FsError extends Error {
   }
 }
 
-export const DEV_NULL = '/dev/null'
+const DEV = '/dev'
+const DEVICES: readonly string[] = ['null', 'stderr', 'stdin', 'stdout']
 
 export function normalizePath(path: string): string {
   const absolute = path.startsWith('/') ? path : `/${path}`
@@ -64,8 +66,10 @@ export class ShellFileSystem {
   private seed(base: string, tree: FileTree): void {
     for (const [name, value] of Object.entries(tree)) {
       const path = normalizePath(`${base}/${name}`)
+      if (this.isDevice(path.split('/').slice(0, 3).join('/'))) continue
       if (typeof value === 'string') {
         this.mkdir(dirnameOf(path), true)
+        if (this.isDir(path)) throw new FsError('EEXIST', path)
         this.files.set(path, value)
       } else {
         this.mkdir(path, true)
@@ -79,49 +83,76 @@ export class ShellFileSystem {
     return normalizePath(`${cwd}/${path}`)
   }
 
+  resolvePhysical(cwd: string, path: string): string {
+    if (path === '') throw new FsError('ENOENT', path)
+    let current = path.startsWith('/') ? '/' : normalizePath(cwd)
+    for (const segment of path.split('/')) {
+      if (segment === '') continue
+      if (segment !== '.' && segment !== '..') {
+        current = current === '/' ? `/${segment}` : `${current}/${segment}`
+        continue
+      }
+      if (!this.isDir(current)) throw new FsError(this.blocked(current) ? 'ENOTDIR' : 'ENOENT', path)
+      if (segment === '..') current = dirnameOf(current)
+    }
+    return current
+  }
+
+  private blocked(path: string): boolean {
+    let ancestor = path
+    while (ancestor !== '/' && !this.exists(ancestor)) ancestor = dirnameOf(ancestor)
+    return this.isFile(ancestor)
+  }
+
   exists(path: string): boolean {
     const target = normalizePath(path)
-    return target === DEV_NULL || this.files.has(target) || this.dirs.has(target)
+    return target === DEV || this.isDevice(target) || this.files.has(target) || this.dirs.has(target)
   }
 
   isDir(path: string): boolean {
-    return this.dirs.has(normalizePath(path))
+    const target = normalizePath(path)
+    return target === DEV || this.dirs.has(target)
   }
 
   isFile(path: string): boolean {
     const target = normalizePath(path)
-    return target === DEV_NULL || this.files.has(target)
+    return this.isDevice(target) || this.files.has(target)
+  }
+
+  isDevice(path: string): boolean {
+    const target = normalizePath(path)
+    return dirnameOf(target) === DEV && DEVICES.includes(basenameOf(target))
   }
 
   read(path: string): string | null {
     const target = normalizePath(path)
-    if (target === DEV_NULL) return ''
+    if (this.isDevice(target)) return ''
     return this.files.get(target) ?? null
   }
 
   private assertWritable(target: string): void {
-    if (this.dirs.has(target)) throw new FsError('EISDIR', target)
+    if (this.isDir(target)) throw new FsError('EISDIR', target)
     const parent = dirnameOf(target)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', target)
-    if (!this.dirs.has(parent)) {
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', target)
+    if (!this.isDir(parent)) {
       let ancestor = dirnameOf(parent)
-      while (ancestor !== '/' && !this.dirs.has(ancestor) && !this.files.has(ancestor)) {
+      while (ancestor !== '/' && !this.isDir(ancestor) && !this.isFile(ancestor)) {
         ancestor = dirnameOf(ancestor)
       }
-      throw new FsError(this.files.has(ancestor) ? 'ENOTDIR' : 'ENOENT', target)
+      throw new FsError(this.isFile(ancestor) ? 'ENOTDIR' : 'ENOENT', target)
     }
   }
 
   write(path: string, content: string): void {
     const target = normalizePath(path)
-    if (target === DEV_NULL) return
+    if (this.isDevice(target)) return
     this.assertWritable(target)
     this.files.set(target, content)
   }
 
   append(path: string, content: string): void {
     const target = normalizePath(path)
-    if (target === DEV_NULL) return
+    if (this.isDevice(target)) return
     this.assertWritable(target)
     this.files.set(target, (this.files.get(target) ?? '') + content)
   }
@@ -132,14 +163,14 @@ export class ShellFileSystem {
       if (!recursive) throw new FsError('EEXIST', target)
       return
     }
-    if (this.files.has(target) || target === DEV_NULL) throw new FsError('EEXIST', target)
-    if (this.dirs.has(target)) {
+    if (this.files.has(target) || this.isDevice(target)) throw new FsError('EEXIST', target)
+    if (this.isDir(target)) {
       if (recursive) return
       throw new FsError('EEXIST', target)
     }
     const parent = dirnameOf(target)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', target)
-    if (!this.dirs.has(parent)) {
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', target)
+    if (!this.isDir(parent)) {
       if (!recursive) throw new FsError('ENOENT', target)
       this.mkdir(parent, true)
     }
@@ -149,6 +180,11 @@ export class ShellFileSystem {
   remove(path: string, recursive = false): void {
     const target = normalizePath(path)
     if (target === '/') throw new FsError('EINVAL', target)
+    if (target === DEV && recursive) {
+      for (const candidate of this.files.keys()) if (isWithin(candidate, DEV)) this.files.delete(candidate)
+      for (const candidate of this.dirs) if (isWithin(candidate, DEV)) this.dirs.delete(candidate)
+    }
+    if (target === DEV || this.isDevice(target)) throw new FsError('EACCES', target)
     if (this.files.delete(target)) return
     if (!this.dirs.has(target)) throw new FsError('ENOENT', target)
     const children = this.list(target) ?? []
@@ -163,7 +199,10 @@ export class ShellFileSystem {
     const source = normalizePath(from)
     const destination = normalizePath(to)
     if (source === '/' || destination === '/') throw new FsError('EINVAL', source)
-    if (!this.exists(source) || source === DEV_NULL) throw new FsError('ENOENT', source)
+    for (const end of [source, destination]) {
+      if (end === DEV || this.isDevice(end)) throw new FsError('EACCES', end)
+    }
+    if (!this.exists(source)) throw new FsError('ENOENT', source)
     if (source === destination) return
     if (this.dirs.has(source)) {
       if (isWithin(destination, source)) throw new FsError('EINVAL', destination)
@@ -190,41 +229,43 @@ export class ShellFileSystem {
     this.files.set(destination, content)
   }
 
-  copy(from: string, to: string, recursive = false): void {
+  copy(from: string, to: string, recursive = false, noClobber = false): void {
     const source = normalizePath(from)
     const destination = normalizePath(to)
     if (!this.exists(source)) throw new FsError('ENOENT', source)
-    if (!this.dirs.has(source)) {
-      this.write(destination, this.read(source) ?? '')
+    if (!this.isDir(source)) {
+      if (!(noClobber && this.exists(destination))) this.write(destination, this.read(source) ?? '')
       return
     }
     if (!recursive) throw new FsError('EISDIR', source)
     if (isWithin(destination, source)) throw new FsError('EINVAL', destination)
-    if (this.files.has(destination)) throw new FsError('ENOTDIR', destination)
-    if (!this.dirs.has(destination)) this.assertParentDirectory(destination)
-    const target = (path: string): string => destination + path.slice(source.length)
+    if (this.isFile(destination)) throw new FsError('ENOTDIR', destination)
+    if (!this.isDir(destination)) this.assertParentDirectory(destination)
+    const target = (path: string): string => normalizePath(destination + path.slice(source.length))
     const copiedDirs = Array.from(this.dirs).filter((path) => path !== source && isWithin(path, source))
     const copiedFiles = Array.from(this.files).filter(([path]) => isWithin(path, source))
     const fileClash = copiedDirs.find((path) => this.files.has(target(path)))
     if (fileClash) throw new FsError('ENOTDIR', target(fileClash))
     const dirClash = copiedFiles.find(([path]) => this.dirs.has(target(path)))
     if (dirClash) throw new FsError('EISDIR', target(dirClash[0]))
-    this.dirs.add(destination)
+    if (!this.isDir(destination)) this.dirs.add(destination)
     for (const path of copiedDirs) this.dirs.add(target(path))
-    for (const [path, content] of copiedFiles) this.files.set(target(path), content)
+    for (const [path, content] of copiedFiles) {
+      if (!(noClobber && this.files.has(target(path)))) this.files.set(target(path), content)
+    }
   }
 
   private assertParentDirectory(path: string): void {
     const parent = dirnameOf(path)
-    if (this.files.has(parent)) throw new FsError('ENOTDIR', path)
-    if (!this.dirs.has(parent)) throw new FsError('ENOENT', path)
+    if (this.isFile(parent)) throw new FsError('ENOTDIR', path)
+    if (!this.isDir(parent)) throw new FsError('ENOENT', path)
   }
 
   list(path: string): string[] | null {
     const target = normalizePath(path)
-    if (!this.dirs.has(target)) return null
+    if (!this.isDir(target)) return null
     const prefix = target === '/' ? '/' : `${target}/`
-    const names = new Set<string>()
+    const names = new Set<string>(target === DEV ? DEVICES : [])
     for (const candidate of [...this.files.keys(), ...this.dirs]) {
       if (candidate === target || !candidate.startsWith(prefix)) continue
       const rest = candidate.slice(prefix.length)

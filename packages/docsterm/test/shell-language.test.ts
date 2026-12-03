@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createShellBackend, type ShellBackendOptions, type ShellCommand } from '../src/shell/index.js'
 import { isInteractiveRun, type Backend, type Locale, type RunContext } from '../src/types.js'
+import { excess } from './timing.js'
 
 const demoTree = () => ({
   project: {
@@ -135,6 +136,16 @@ const golden: Array<[string, Step[]]> = [
       ['echo oops >&2 2>/dev/null', 'oops\n'],
       ['echo oops 2>/dev/null >&2', ''],
       ['echo oops >/dev/stderr | upper', 'oops\n'],
+      ['echo hi 1>&-; echo $?', 'echo: write error: Bad file descriptor\n1\n'],
+      ['echo hi >&-', 'echo: write error: Bad file descriptor\n', 1],
+      ['true >&-; echo $?', '0\n'],
+      ['echo hi 2>&-', 'hi\n'],
+      ['mixed 2>&-', 'a\nb\nout\n'],
+      ['echo hi > /dev/fd/1', 'hi\n'],
+      ['echo oops > /dev/fd/2 | upper', 'oops\n'],
+      ['echo oops 2>/dev/null >/dev/fd/2', ''],
+      ['echo hi | upper < /dev/stdin; echo hi | upper </dev/fd/0', 'HI\nHI\n'],
+      ['echo hi > /dev/fd/5', 'docsterm: /dev/fd/5: No such file or directory\n', 1],
     ],
   ],
   [
@@ -206,6 +217,24 @@ const golden: Array<[string, Step[]]> = [
       ['F=dir/file.tar.gz; echo ${F%.*} ${F%%.*} ${F#*/} ${F##*.} ${#F}', 'dir/file.tar dir/file file.tar.gz gz 15\n'],
       ['echo ${MISSING:?is required}', 'docsterm: MISSING: is required\n', 1],
       ['echo ${PROJECT/o/0}', 'docsterm: unsupported syntax: parameter expansion ${PROJECT/o/0}\n', 2],
+      ['echo ${1:=x}; echo after', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['X=${1=x}', 'docsterm: $1: cannot assign in this way\n', 1],
+      ['echo ${?:=x} ${0:=x}', '1 docsterm\n'],
+    ],
+  ],
+  [
+    'double-quoted operand words keep quotes, backslashes and tildes literal',
+    [
+      [
+        `printf '[%s]\\n' "\${UNSET:-'x'}" "\${UNSET:-a\\b}" "\${UNSET:-~/x}" "\${PROJECT:+'x'}"`,
+        "['x']\n[a\\b]\n[~/x]\n['x']\n",
+      ],
+      ['echo "${UNSET:=~}"; echo "$UNSET"', '~\n~\n'],
+      ['cd src; echo "${NONE:-~+}"', '~+\n'],
+      [`echo "\${NONE:-it's}"`, "it's\n"],
+      ['echo "${NONE:-a\\}b}" "${NONE:-"a  b"}" "${NONE:-\\$HOME}" "${NONE:-\\"q\\"}"', 'a}b a  b $HOME "q"\n'],
+      [`echo \${NONE:-'x'} \${NONE:-~/x}`, 'x /home/reader/x\n'],
+      [`X=hello; echo "\${X#'he'}" "\${X#"he"}"`, 'llo llo\n'],
     ],
   ],
   [
@@ -316,6 +345,8 @@ const golden: Array<[string, Step[]]> = [
       ['echo "${V#}" "${V#*}" "[${V##*}]" "${V%*}" "[${V%%*}]" ${V#"*"} ${V#a*?} "[${V%%?X*}]"', 'aXbXc aXbXc [] aXbXc [] aXbXc bXc []\n'],
       ['V=abcabc; echo ${V#*b*c} "[${V##*b*c}]" ${V%a*c} "[${V%%a*c}]" ${V%b*} ${V#b*}', 'abc [] abc [] abca abcabc\n'],
       ['V=привет; echo ${V#п?} ${V%%е*} ${V%[[:alpha:]]}', 'ивет прив приве\n'],
+      ['X="[z-a]x"; echo "${X#[z-a]}" "${X#[z-a]*}" "${X%[z-a]}" "${X#\\[z-a]}"', '[z-a]x [z-a]x [z-a]x x\n'],
+      ['echo "${X#[!z-a]}"; X=bx; echo "${X#[!z-a]}" "${X#[a-cz-x]}" "${X#[x[:alpha:]-z]}" "${X#[!z-a[:alpha:]]}"', 'z-a]x\nx x bx bx\n'],
     ],
   ],
   [
@@ -362,6 +393,7 @@ const golden: Array<[string, Step[]]> = [
       ['echo hi > $HOME/y.txt; cat ~/y.txt', 'hi\n'],
       ['echo ~ ~/a "~" ~reader', '/home/reader /home/reader/a ~ ~reader\n'],
       ['cd src; echo ~+ ~-', '/project/src /project\n'],
+      ["HOME=; printf '[%s]\\n' ~ ~/x", '[/x]\n'],
     ],
   ],
   [
@@ -416,6 +448,8 @@ const golden: Array<[string, Step[]]> = [
       ['echo a; ; echo b', "docsterm: syntax error near unexpected token ';'\n", 2],
       ['echo >', "docsterm: syntax error near unexpected token 'newline'\n", 2],
       ['echo "open', "docsterm: syntax error: unexpected end of file while looking for matching '\"'\n", 2],
+      ['echo ${', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
+      ['echo hi; echo "${#', "docsterm: syntax error: unexpected end of file while looking for matching '}'\n", 2],
       ['echo $?', '2\n'],
     ],
   ],
@@ -483,7 +517,7 @@ const golden: Array<[string, Step[]]> = [
   [
     'the working directory falls back when it is removed',
     [
-      ['cd src; rm -r /project/src', ''],
+      ['cd src; rm -r /project/src', 'docsterm: the working directory no longer exists; now in /project\n'],
       ['pwd; echo $PWD', '/project\n/project\n'],
     ],
   ],
@@ -520,28 +554,152 @@ describe('shell language golden table', () => {
   })
 })
 
-describe('pattern matching stays safe', () => {
-  it('matches many stars in linear time', async () => {
-    const shell = createDemoShell()
-    const name = 'a'.repeat(64)
-    await runLine(shell, `touch ${name}`)
-    const started = Date.now()
-    const result = await runLine(shell, 'echo *a*a*a*a*a*a*a*a*a*a*b; V=' + name + '; echo ${V%a*a*a*a*a*a*a*a*b}')
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(result.screen).toBe(`*a*a*a*a*a*a*a*a*a*a*b\n${name}\n`)
+describe('a removed working directory', () => {
+  const MOVED = 'docsterm: the working directory no longer exists; now in /project\n'
+  const rows: Array<[string, Step[]]> = [
+    [
+      'rm -r of the directory itself, after the command output',
+      [
+        ['mkdir d; cd d; echo before; rm -r ../d; echo after', `before\n${MOVED}after\n`],
+        ['pwd; echo $PWD', '/project\n/project\n'],
+      ],
+    ],
+    [
+      'rm -r of an ancestor',
+      [
+        ['mkdir -p a/b; cd a/b; rm -r /project/a', MOVED],
+        ['pwd', '/project\n'],
+      ],
+    ],
+    [
+      'mv of the directory itself',
+      [
+        ['mkdir d; cd d; mv ../d ../e', MOVED],
+        ['pwd; ls -d e', '/project\ne\n'],
+      ],
+    ],
+    [
+      'removal inside a pipeline',
+      [['mkdir p; cd p; rm -r ../p | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'relative operands and redirects land in the directory the shell moved to',
+      [['mkdir q; cd q; rm -r ../q; touch x; echo y > f; ls f x; cat f', `${MOVED}f  x\ny\n`]],
+    ],
+    [
+      'a page command that moves to an existing directory',
+      [['goto /project/src; pwd; echo $PWD', '/project/src\n/project/src\n']],
+    ],
+    [
+      'a redirect on the command does not hide the notice [P-1]',
+      [
+        ['mkdir d; cd d; rm -r ../d 2>/dev/null; pwd', `${MOVED}/project\n`],
+        ['mkdir e; cd e; rm -r ../e 2>/project/err.txt; echo "[$(cat /project/err.txt)]"', `${MOVED}[]\n`],
+      ],
+    ],
+    [
+      'one notice after the output for a removal inside $( ) [P-2]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b', `a b\n${MOVED}`]],
+    ],
+    [
+      'one notice for a removal inside backquotes [P-2]',
+      [['mkdir d; cd d; echo `rm -r ../d`', `\n${MOVED}`]],
+    ],
+    [
+      'one notice and an empty value for an assigned substitution [P-2]',
+      [['mkdir d; cd d; x=$(rm -r ../d); echo "[$x]"', `${MOVED}[]\n`]],
+    ],
+    [
+      'a substitution moves its own copy of the shell silently [P-2]',
+      [['mkdir d; cd d; echo $(rm -r ../d; touch y); ls y', `\n${MOVED}y\n`]],
+    ],
+    [
+      'the notice follows the output of the command that removed the directory [P-4]',
+      [
+        ['mkdir d; cd d; rm -rv ../d', `removed directory '../d'\n${MOVED}`],
+        ['mkdir e; cd e; wipe', `wiped\n${MOVED}`],
+      ],
+    ],
+    [
+      'a pipe with 2>&1 does not carry the notice [P-4]',
+      [['mkdir d; cd d; echo a $(rm -r ../d) b 2>&1 | cat', `a b\n${MOVED}`]],
+    ],
+    [
+      'the notice of a pipeline member does not go through its 2>&1 into the pipe [P-4]',
+      [['mkdir d; cd d; rm -rv ../d 2>&1 | cat -A', `removed directory '../d'$\n${MOVED}`]],
+    ],
+    [
+      'a redirect on a pipeline member does not hide the notice [P-1]',
+      [['mkdir d; cd d; rm -r ../d 2>/dev/null | cat; pwd', `${MOVED}/project\n`]],
+    ],
+    [
+      'later pipeline members keep the removed path and the notice follows the pipeline [P-4]',
+      [['mkdir d; cd d; rm -r ../d | pwd | cat', `/project/d\n${MOVED}`]],
+    ],
+    [
+      'a page command that moves to a missing path [P-3]',
+      [['goto /nope; pwd', 'docsterm: the working directory no longer exists; now in /\n/\n']],
+    ],
+    [
+      'a page command that moves to a file [P-3]',
+      [['goto /project/README.md; pwd', `${MOVED}/project\n`]],
+    ],
+  ]
+
+  it.each(rows)('%s', async (_name, steps) => {
+    const shell = createDemoShell({
+      commands: {
+        ...pageCommands,
+        goto: (ctx) => {
+          ctx.setCwd(ctx.argv[1] ?? '/')
+          return ''
+        },
+        wipe: (ctx) => {
+          ctx.fs.remove(ctx.cwd, true)
+          return 'wiped\n'
+        },
+      },
+    })
+    for (const [line, screen, exitCode = 0] of steps) {
+      const result = await runLine(shell, line)
+      expect({ line, screen: result.screen, exitCode: result.exitCode }).toEqual({ line, screen, exitCode })
+    }
   })
 
-  it('removes affixes from a 200 KB value in linear time', async () => {
-    const tree = demoTree()
-    const big = `${'x'.repeat(200_000)}y${'z'.repeat(10)}`
-    const shell = createDemoShell({ files: { project: { ...tree.project, 'big.txt': big } } })
-    const started = Date.now()
-    const result = await runLine(
-      shell,
-      'V=$(cat big.txt); echo "${V%%y*}" | wc -c; echo "${V#*y}"; echo "${V##*x}"; echo "${V%x*}" | wc -c; echo "[${V%%*x*x*x*q}]" | wc -c; echo "${V##*x*x*x*y}"',
+  it('says so in the run locale', async () => {
+    const shell = createDemoShell()
+    expect((await runLine(shell, 'cd src; rm -r ../src', 'ru')).screen).toBe(
+      'docsterm: рабочего каталога больше нет; теперь в /project\n',
     )
-    expect(Date.now() - started).toBeLessThan(3000)
-    expect(result.screen).toBe('200001\nzzzzzzzzzz\nyzzzzzzzzzz\n200000\n200014\nzzzzzzzzzz\n')
+  })
+})
+
+describe('pattern matching stays safe', () => {
+  const TIMING = { retry: 2, timeout: HEAVY_TIMEOUT }
+  const linearIn = (run: (size: number) => Promise<Screen>, size: number): Promise<number> =>
+    excess(() => run(size), () => run(size / 8), 16, 20)
+  const withFiles = (entries: Record<string, string>): Backend =>
+    createDemoShell({ files: { project: { ...demoTree().project, ...entries } } })
+
+  it('matches many stars in linear time', TIMING, async () => {
+    const shells = new Map([250, 2_000].map((size) => [size, withFiles({ ['a'.repeat(size)]: '' })]))
+    const run = (size: number): Promise<Screen> =>
+      runLine(shells.get(size) as Backend, `echo *a*a*a*a*a*a*a*a*a*a*b; V=${'a'.repeat(size)}; echo \${V%a*a*a*a*a*a*a*a*b}`)
+    expect(await linearIn(run, 2_000)).toBeLessThan(1)
+    expect((await run(2_000)).screen).toBe(`*a*a*a*a*a*a*a*a*a*a*b\n${'a'.repeat(2_000)}\n`)
+  })
+
+  it('removes affixes from a 200 KB value in linear time', TIMING, async () => {
+    const shells = new Map(
+      [1_000, 8_000, 200_000].map((size) => [size, withFiles({ 'big.txt': `${'x'.repeat(size)}y${'z'.repeat(10)}` })]),
+    )
+    const run = (size: number): Promise<Screen> =>
+      runLine(
+        shells.get(size) as Backend,
+        'V=$(cat big.txt); echo "${V%%y*}" | wc -c; echo "${V#*y}"; echo "${V##*x}"; echo "${V%x*}" | wc -c; echo "[${V%%*x*x*x*q}]" | wc -c; echo "${V##*x*x*x*y}"',
+      )
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(200_000)).screen).toBe('200001\nzzzzzzzzzz\nyzzzzzzzzzz\n200000\n200014\nzzzzzzzzzz\n')
   })
 
   it('expands and globs lists larger than the engine argument limit', async () => {
@@ -562,6 +720,42 @@ describe('pattern matching stays safe', () => {
     expect((await runLine(createDemoShell(), nested)).exitCode).toBe(1)
     expect((await runLine(createDemoShell(), 'echo {a,{b,{c,d}}}x {a{b,c}} {x{a,b}')).screen).toBe('ax bx cx dx {ab} {ac} {xa {xb\n')
   }, HEAVY_TIMEOUT)
+
+  it('leaves deep comma-less brace nesting alone in linear time', TIMING, async () => {
+    const shell = createDemoShell()
+    const word = (size: number): string => `${'{'.repeat(size)}a${'}'.repeat(size)}`
+    const run = (size: number): Promise<Screen> => runLine(shell, `echo ${word(size)} {1..3}`)
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(20_000)).screen).toBe(`${word(20_000)} 1 2 3\n`)
+  })
+
+  it('treats unmatched brackets as text in linear time', TIMING, async () => {
+    const shell = createDemoShell()
+    const run = (size: number): Promise<Screen> =>
+      runLine(shell, `echo ${'['.repeat(size)} [R]*; X=a; echo \${X#${'['.repeat(size / 2)}}`)
+    expect(await linearIn(run, 8_000)).toBeLessThan(1)
+    expect((await run(20_000)).screen).toBe(`${'['.repeat(20_000)} README.md\na\n`)
+  })
+
+  it.each([
+    ['reversed ranges before one closing bracket', (size: number) => `${'[z-a'.repeat(size)}]`, 4_000],
+    ['class openers before one closing bracket', (size: number) => `${'[[:'.repeat(size)}]`, 4_000],
+    ['brackets around classes with no closing bracket of their own', (size: number) => '[[:alpha:]'.repeat(size), 4_000],
+  ])('compiles %s in linear time', TIMING, async (_shape, pattern, size) => {
+    const shell = createDemoShell()
+    const run = (count: number): Promise<Screen> => runLine(shell, `echo ${pattern(count)}; X=a; echo \${X#${pattern(count)}}`)
+    expect(await linearIn(run, size)).toBeLessThan(1)
+    expect((await run(size * 4)).screen).toBe(`${pattern(size * 4)}\na\n`)
+  })
+
+  it('trims the trailing newlines of a substitution in linear time', TIMING, async () => {
+    const shells = new Map(
+      [3_000, 24_000, 100_000].map((size) => [size, withFiles({ 'blank.txt': `${'\n'.repeat(size)}x\n\n` })]),
+    )
+    const run = (size: number): Promise<Screen> => runLine(shells.get(size) as Backend, 'X=$(cat blank.txt); echo ${#X}')
+    expect(await linearIn(run, 24_000)).toBeLessThan(1)
+    expect((await run(100_000)).screen).toBe('100001\n')
+  })
 
   it('treats a reversed bracket range as text', async () => {
     const result = await runLine(createDemoShell(), 'echo [z-a]* [!R]*.csv [[:upper:]]*')
@@ -692,9 +886,11 @@ describe('localized shell diagnostics', () => {
     )
   })
 
-  it('refuses a piped pager in the run locale', async () => {
-    const screen = 'less: интерактивные команды нельзя использовать в конвейере\n'
-    expect(await runLine(createDemoShell(), 'less README.md | wc -l', 'ru')).toEqual({
+  it('refuses a piped interactive program in the run locale', async () => {
+    const screen = 'prog: интерактивные команды нельзя использовать в конвейере\n'
+    const prog: ShellCommand = () => ({ onKey: () => {}, done: Promise.resolve({ output: '', exitCode: 0 }) })
+    const shell = createDemoShell({ commands: { ...pageCommands, prog } })
+    expect(await runLine(shell, 'prog | wc -l', 'ru')).toEqual({
       screen,
       writes: [screen],
       output: '',

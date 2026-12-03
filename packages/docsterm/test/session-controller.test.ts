@@ -971,6 +971,76 @@ describe('continuation', () => {
   })
 })
 
+describe('the first line as typed', () => {
+  type Check = (source: string) => boolean
+  const quotesBalanced: Check = (source) => (source.match(/"/g)?.length ?? 0) % 2 === 0
+  const noBackslash: Check = (source) => !source.endsWith('\\')
+  const flavours: Array<[string, (check: Check) => (source: string) => boolean | Promise<boolean>]> = [
+    ['a synchronous', (check) => check],
+    ['an asynchronous', (check) => async (source) => check(source)],
+  ]
+
+  for (const [flavour, wrap] of flavours) {
+    describe(`with ${flavour} completeness check`, () => {
+      it('keeps the spaces of an open quote in the first line', async () => {
+        backend.isComplete = wrap(quotesBalanced)
+        const session = start()
+        await session.submit('  echo "two  spaces   ')
+        await session.submit('end"')
+        expect(backend.commands).toEqual(['echo "two  spaces   \nend"'])
+      })
+
+      it('drops the spaces around a complete line', async () => {
+        backend.isComplete = wrap(quotesBalanced)
+        await start().submit('  echo hi  ')
+        expect(backend.commands).toEqual(['echo hi'])
+      })
+
+      it('keeps a trailing space that completes an escape', async () => {
+        backend.isComplete = wrap(noBackslash)
+        const session = start()
+        await session.submit('echo a \\ ')
+        expect(backend.commands).toEqual(['echo a \\ '])
+        expect(session.isContinuing).toBe(false)
+      })
+    })
+  }
+})
+
+describe('pieces', () => {
+  it('collects the lines of an open piece and runs it on close without asking isComplete', async () => {
+    const isComplete = vi.fn(() => true)
+    backend.isComplete = isComplete
+    const session = start()
+    await session.submit('fetch(u)', 'api', 'open')
+    expect(session.isContinuing).toBe(true)
+    await session.submit('', 'api', 'open')
+    await session.submit('  .then(show)', 'api', 'close')
+    expect(backend.commands).toEqual(['fetch(u)\n\n  .then(show)'])
+    expect(isComplete).not.toHaveBeenCalled()
+  })
+
+  it('runs a closing line on its own even when the backend calls it incomplete', async () => {
+    backend.isComplete = () => false
+    await start().submit('x = (', 'api', 'close')
+    expect(backend.commands).toEqual(['x = ('])
+  })
+
+  it('applies the widget builtins to a closing line', async () => {
+    await start().submit('clear', 'api', 'close')
+    expect(screen.clears).toBe(1)
+    expect(backend.commands).toEqual([])
+  })
+
+  it('sends a closing # line to the backend, not to the AI', async () => {
+    const session = start()
+    await session.submit('# list files', 'paste', 'close')
+    await session.submit('# list files', 'typed', 'close')
+    expect(backend.commands).toEqual(['# list files', '# list files'])
+    expect(ai.suggestCalls).toEqual([])
+  })
+})
+
 describe('confirmation', () => {
   it('shows the question as the prompt instead of writing it separately', async () => {
     const session = start()

@@ -28,8 +28,6 @@ const context = (overrides: Partial<RunContext> = {}): RunContext & { written: s
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-const PIPED = 'less: interactive commands cannot be piped\n'
-
 describe('completion helpers', () => {
   it('finds the word under the cursor', () => {
     expect(currentWord('cat READ', 8)).toEqual({ word: 'READ', from: 4 })
@@ -174,20 +172,25 @@ describe('shell interactive commands', () => {
     expect(check.written).toEqual(['and\n'])
   })
 
-  it('refuses a pager in the middle of a pipeline before drawing anything', async () => {
+  it('copies like cat when its output goes into a pipe, as GNU less does', async () => {
     const shell = createShellBackend({ files })
-    const ctx = context()
-    const result = await shell.run('less README.md | wc -l', ctx)
-    expect(result).toEqual({ output: '', exitCode: 1 })
-    expect(ctx.written).toEqual([PIPED])
+    const lines = async (line: string): Promise<{ result: unknown; written: string[] }> => {
+      const ctx = context()
+      return { result: await shell.run(line, ctx), written: ctx.written }
+    }
+    const ok = (written: string[]) => ({ result: { output: '', exitCode: 0 }, written })
+    expect(await lines('less README.md | head -2')).toEqual(ok(['line 1\nline 2\n']))
+    expect(await lines('cat regions.csv | less | cat')).toEqual(ok(['name,region\nalpha,eu\nbeta,us\n']))
+    expect(await lines('more regions.csv | wc -l')).toEqual(ok(['3\n']))
+    expect(await lines('less nope.txt | wc -l')).toEqual(ok(['less: nope.txt: No such file or directory\n', '0\n']))
   })
 
-  it('refuses a pager whose output is captured by a substitution', async () => {
+  it('copies like cat when its output is captured by a substitution', async () => {
     const shell = createShellBackend({ files })
     const ctx = context()
-    const result = await shell.run('echo $(less README.md)', ctx)
-    expect(isInteractiveRun(result)).toBe(false)
-    expect(ctx.written.join('')).toBe(`${PIPED}\n`)
+    const result = await shell.run('echo "[$(less regions.csv)]"', ctx)
+    expect(result).toEqual({ output: '', exitCode: 0 })
+    expect(ctx.written).toEqual(['[name,region\nalpha,eu\nbeta,us]\n'])
   })
 
   it('copies files through like less on a non-terminal when stdout is redirected to a file', async () => {
@@ -228,7 +231,7 @@ describe('shell interactive commands', () => {
     const ctx = context()
     const outcome = await shell.run('true | less', ctx)
     if (!isInteractiveRun(outcome)) throw new Error('expected the pager for an empty pipe')
-    expect(ctx.written.join('')).toContain(' stdin 1/1 (100%)')
+    expect(ctx.written.join('')).toContain(' stdin 0/0 (100%)')
     outcome.onKey('q')
     await expect(outcome.done).resolves.toEqual({ output: '', exitCode: 0 })
     const redirected = context()
@@ -613,6 +616,129 @@ describe('shell run lifecycle', () => {
       expect(ctx.written).toEqual([])
     },
   )
+
+  it.each([
+    ['X=$(stopper)', 'echo "[$X]"', '[old]\n'],
+    ['A=$(stopper) X=late', 'echo "[$A][$X]"', '[][old]\n'],
+    ['echo ${Y:=$(stopper)}', 'echo "[${Y-unset}]"', '[unset]\n'],
+    ['echo hi > f.txt$(stopper)', 'cat f.txt', 'keep\n'],
+    ['X=$(echo $(stopper))', 'echo "[$X]"', '[old]\n'],
+  ])('leaves variables and files alone once the run was stopped while expanding %j', async (line, check, expected) => {
+    const aborter = new AbortController()
+    const shell = createShellBackend({
+      files: { 'f.txt': 'keep\n' },
+      commands: {
+        stopper: () => {
+          aborter.abort()
+          return 'value\n'
+        },
+      },
+    })
+    await shell.run('X=old', context())
+    const ctx = context({ signal: aborter.signal })
+    expect(await shell.run(line, ctx)).toEqual({ output: '', exitCode: 130 })
+    await flush()
+    const after = context()
+    await shell.run(`echo $?; ${check}`, after)
+    expect([ctx.written, after.written]).toEqual([[], ['130\n', expected]])
+  })
+
+  it('keeps a newer assignment when a substitution stopped with Ctrl+C finishes later', async () => {
+    let release = () => {}
+    const shell = createShellBackend({
+      commands: {
+        slow: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ stdout: 'late\n' })
+          }),
+      },
+    })
+    await shell.run('X=old', context())
+    const aborter = new AbortController()
+    const abandoned = shell.run('X=$(slow)', context({ signal: aborter.signal }))
+    await flush()
+    aborter.abort()
+    await expect(abandoned).resolves.toEqual({ output: '', exitCode: 130 })
+    await shell.run('X=new', context())
+    release()
+    await flush()
+    const check = context()
+    await shell.run('echo "[$X]"', check)
+    expect(check.written).toEqual(['[new]\n'])
+  })
+
+  it('a command cancelled with Ctrl+C cannot change the directory or environment afterwards', async () => {
+    let finish = () => {}
+    const shell = createShellBackend({
+      files: { p: { sub: {} } },
+      cwd: '/p',
+      env: { GONE: 'here' },
+      commands: {
+        checkout: (ctx) =>
+          new Promise((resolve) => {
+            finish = () => {
+              ctx.setCwd('/p/sub')
+              ctx.env.LATE = 'yes'
+              delete ctx.env.GONE
+              resolve({})
+            }
+          }),
+      },
+    })
+    const aborter = new AbortController()
+    const pending = shell.run('checkout', context({ signal: aborter.signal }))
+    await flush()
+    aborter.abort()
+    await expect(pending).resolves.toEqual({ output: '', exitCode: 130 })
+    finish()
+    await flush()
+    const check = context()
+    await shell.run('pwd; echo "[${LATE-unset}][$GONE]"', check)
+    expect([shell.prompt, check.written]).toEqual(['/p $ ', ['/p\n', '[unset][here]\n']])
+  })
+
+  it('hands commands a plain environment that they can clone and post to a worker', async () => {
+    const shell = createShellBackend({
+      env: { A: '1' },
+      commands: {
+        clone: async (ctx) => {
+          const copy = structuredClone(ctx.env)
+          const { port1, port2 } = new MessageChannel()
+          const posted = new Promise<Record<string, string>>((resolve) => {
+            port2.onmessage = (event) => resolve(event.data as Record<string, string>)
+          })
+          port1.postMessage(ctx.env)
+          const received = await posted
+          port1.close()
+          port2.close()
+          return `${copy.A} ${received.A}\n`
+        },
+      },
+    })
+    const ctx = context()
+    expect(await shell.run('clone', ctx)).toEqual({ output: '', exitCode: 0 })
+    expect(ctx.written).toEqual(['1 1\n'])
+  })
+
+  it('commits what a command writes to its environment when it finishes', async () => {
+    const shell = createShellBackend({
+      files: { src: {} },
+      env: { GONE: 'here', KEEP: 'same' },
+      commands: {
+        edit: async (ctx) => {
+          ctx.env.ADDED = 'new'
+          delete ctx.env.GONE
+          ctx.setCwd('/src')
+          return { exitCode: await ctx.exec?.(['show']) }
+        },
+        show: (ctx) => `[${ctx.env.ADDED ?? 'unset'}][${ctx.env.GONE ?? 'unset'}]\n`,
+        nested: async (ctx) => ({ exitCode: await ctx.exec?.(['export', 'INNER=1']) }),
+      },
+    })
+    const ctx = context()
+    await shell.run('edit; nested; echo "[$ADDED][${GONE-unset}][$KEEP][$INNER][$PWD][$OLDPWD]"', ctx)
+    expect(ctx.written).toEqual(['[new][unset]\n', '[new][unset][same][1][/src][/]\n'])
+  })
 
   it('ignores cancel and Ctrl+C once the line has finished', async () => {
     const shell = createShellBackend({ files })

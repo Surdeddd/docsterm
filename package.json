@@ -5,12 +5,12 @@
   "type": "module",
   "packageManager": "pnpm@11.22.0",
   "engines": {
-    "node": "^22.22.2 || ^24.15.0 || >=26"
+    "node": "^22.22.3 || ^24.15.0 || >=26"
   },
   "scripts": {
     "build": "pnpm --filter docsterm run build",
     "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint packages/docsterm/src packages/docsterm/test demo/src e2e scripts examples",
+    "lint": "oxlint packages/docsterm/src packages/docsterm/test demo/src e2e scripts examples tools",
     "test": "vitest run",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "coverage": "vitest run --coverage",

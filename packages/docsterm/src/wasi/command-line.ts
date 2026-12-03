@@ -26,6 +26,8 @@ const ESCAPABLE_IN_DOUBLE_QUOTES = new Set(['$', '`', '"', '\\'])
 const startsExpansion = (char: string, next: string | undefined) =>
   char === '$' && next !== undefined && EXPANSION.test(next)
 
+const startsDollarQuote = (char: string, next: string | undefined) => char === '$' && (next === "'" || next === '"')
+
 const continuationAt = (chars: readonly string[], index: number): number => {
   if (chars[index] !== '\\') return 0
   if (chars[index + 1] === '\n') return 1
@@ -92,7 +94,7 @@ function scan(line: string): Scan {
       word += next ?? char
       if (next !== undefined) index += 1
     } else if (char === '"' || char === "'") quote = char
-    else if (OPERATORS.has(char) || startsExpansion(char, next)) fail(char)
+    else if (OPERATORS.has(char) || startsExpansion(char, next) || startsDollarQuote(char, next)) fail(char)
     else word += char
   }
 

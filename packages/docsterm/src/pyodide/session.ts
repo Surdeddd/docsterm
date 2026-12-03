@@ -1,5 +1,6 @@
 import type { BackendRunResult, RunContext } from '../types.js'
 import type { WorkerLike } from '../worker-like.js'
+import { looksComplete } from './looks-complete.js'
 import { PYODIDE_WORKER_SOURCE } from './worker-source.js'
 
 export type PyodideWorker = WorkerLike
@@ -13,12 +14,21 @@ export interface SessionSettings {
   indexURL: string
   packages: readonly string[]
   isolated: boolean
+  initTimeoutMs: number | null
   createWorker(source: string): PyodideWorker
   onOutput(text: string): void
+  limitNote(): string
   onStuck(session: WorkerSession): void
+  onFatal(session: WorkerSession, reason: string, status: number | null): void
 }
 
 export class WorkerBlockedError extends Error {}
+
+export class BootTimeoutError extends Error {
+  constructor(readonly milliseconds: number) {
+    super(`the Python runtime did not start within ${milliseconds} ms`)
+  }
+}
 
 class SessionClosedError extends Error {}
 
@@ -28,10 +38,23 @@ type WorkerReply =
   | { type: 'output'; id: number | null; text: string }
   | { type: 'done'; id: number; exitCode: number }
   | { type: 'checked'; id: number; complete: boolean }
+  | { type: 'pieces'; id: number; pieces: string[] }
+  | { type: 'fatal'; status: number | null; reason: string }
+  | { type: 'truncated'; id: number | null }
+  | { type: 'interrupted'; id: number }
 
 interface RunSlot {
   write(text: string): void
+  note(): void
+  interrupted(): void
   finish(exitCode: number): void
+}
+
+export interface RunRequest {
+  inputMessage: string
+  pipIgnored: string
+  outputLimit: number
+  limitNote: string
 }
 
 const SIGINT = 2
@@ -39,6 +62,7 @@ const SIGINT_REPEAT_MS = 50
 const INTERRUPT_GRACE_MS = 500
 const ISOLATED_INTERRUPT_GRACE_MS = 3000
 const CHECK_TIMEOUT_MS = 1000
+const SPLIT_TIMEOUT_MS = 1000
 
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)))
 
@@ -66,6 +90,18 @@ const parseReply = (data: unknown): WorkerReply | null => {
       return isId(reply.id) && typeof reply.complete === 'boolean'
         ? { type: 'checked', id: reply.id, complete: reply.complete }
         : null
+    case 'pieces':
+      return isId(reply.id) && Array.isArray(reply.pieces) && reply.pieces.every((piece) => typeof piece === 'string')
+        ? { type: 'pieces', id: reply.id, pieces: reply.pieces as string[] }
+        : null
+    case 'fatal':
+      return typeof reply.reason === 'string' && (reply.status === null || isId(reply.status))
+        ? { type: 'fatal', status: reply.status, reason: reply.reason }
+        : null
+    case 'truncated':
+      return reply.id === null || isId(reply.id) ? { type: 'truncated', id: reply.id } : null
+    case 'interrupted':
+      return isId(reply.id) ? { type: 'interrupted', id: reply.id } : null
     default:
       return null
   }
@@ -89,7 +125,10 @@ export class WorkerSession {
   private readonly buffer: Uint8Array | null
   private readonly runs = new Map<number, RunSlot>()
   private readonly checks = new Map<number, (complete: boolean | null) => void>()
+  private readonly splits = new Map<number, (pieces: string[] | null) => void>()
   private worker: PyodideWorker | null = null
+  private bootTimer: ReturnType<typeof setTimeout> | undefined
+  private hostLineOpen = false
   private closed = false
   private counter = 0
   private resolveBoot: (info: RuntimeInfo) => void = () => undefined
@@ -97,7 +136,7 @@ export class WorkerSession {
 
   constructor(settings: SessionSettings) {
     this.settings = settings
-    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(1)) : null
+    this.buffer = settings.isolated ? new Uint8Array(new SharedArrayBuffer(3)) : null
     this.ready = new Promise<RuntimeInfo>((resolve, reject) => {
       this.resolveBoot = resolve
       this.rejectBoot = reject
@@ -110,12 +149,14 @@ export class WorkerSession {
     return !this.closed
   }
 
-  run(code: string, inputMessage: string, context?: RunContext): Promise<BackendRunResult> {
+  run(code: string, request: RunRequest, context?: RunContext): Promise<BackendRunResult> {
     return new Promise((resolve) => {
       const id = (this.counter += 1)
       const signal = context?.signal
       let output = ''
+      let lineOpen = false
       let aborted = false
+      let stopping = false
       let timer: ReturnType<typeof setTimeout> | undefined
       let repeat: ReturnType<typeof setInterval> | undefined
       const onAbort = () => {
@@ -123,6 +164,7 @@ export class WorkerSession {
         aborted = true
         this.post({ type: 'interrupt', id })
         if (this.buffer) {
+          this.buffer[2] = 1
           this.signalInterrupt()
           repeat = setInterval(() => this.signalInterrupt(), SIGINT_REPEAT_MS)
         }
@@ -131,18 +173,27 @@ export class WorkerSession {
           this.buffer ? ISOLATED_INTERRUPT_GRACE_MS : INTERRUPT_GRACE_MS,
         )
       }
+      const write = (text: string) => {
+        if (aborted) {
+          if (stopping) this.settings.onOutput(text)
+          return
+        }
+        if (context) context.write(text)
+        else output += text
+        lineOpen = !text.endsWith('\n')
+      }
       this.runs.set(id, {
-        write: (text) => {
-          if (aborted) return
-          if (context) context.write(text)
-          else output += text
+        write,
+        note: () => write(`${lineOpen ? '\n' : ''}${request.limitNote}\n`),
+        interrupted: () => {
+          stopping = true
         },
         finish: (exitCode) => {
           this.runs.delete(id)
           clearTimeout(timer)
           clearInterval(repeat)
           signal?.removeEventListener('abort', onAbort)
-          resolve({ output: context ? '' : output.replace(/\n$/, ''), exitCode: aborted ? 130 : exitCode })
+          resolve({ output: context ? '' : output.replace(/\n$/, ''), exitCode })
         },
       })
       if (this.closed) {
@@ -150,8 +201,15 @@ export class WorkerSession {
         return
       }
       signal?.addEventListener('abort', onAbort)
-      if (this.buffer) this.buffer[0] = 0
-      this.post({ type: 'run', id, code, inputMessage })
+      this.buffer?.fill(0)
+      this.post({
+        type: 'run',
+        id,
+        code,
+        inputMessage: request.inputMessage,
+        pipIgnored: request.pipIgnored,
+        outputLimit: request.outputLimit,
+      })
     })
   }
 
@@ -165,9 +223,26 @@ export class WorkerSession {
         this.checks.delete(id)
         resolve(complete)
       }
-      if (this.runs.size === 0) timer = setTimeout(() => settle(true), CHECK_TIMEOUT_MS)
+      if (this.runs.size === 0) timer = setTimeout(() => settle(looksComplete(source)), CHECK_TIMEOUT_MS)
       this.checks.set(id, settle)
       this.post({ type: 'check', id, source })
+    })
+  }
+
+  split(text: string): Promise<string[] | null> {
+    if (this.closed) return Promise.resolve(null)
+    return new Promise((resolve, reject) => {
+      const id = (this.counter += 1)
+      const timer = setTimeout(() => {
+        this.splits.delete(id)
+        reject(new Error('the Python worker did not answer'))
+      }, SPLIT_TIMEOUT_MS)
+      this.splits.set(id, (pieces) => {
+        clearTimeout(timer)
+        this.splits.delete(id)
+        resolve(pieces)
+      })
+      this.post({ type: 'split', id, text })
     })
   }
 
@@ -178,6 +253,8 @@ export class WorkerSession {
     this.worker = null
     for (const slot of this.runs.values()) slot.finish(exitCode)
     for (const settle of this.checks.values()) settle(null)
+    for (const settle of this.splits.values()) settle(null)
+    clearTimeout(this.bootTimer)
     this.rejectBoot(new SessionClosedError('session closed'))
     worker?.terminate()
   }
@@ -197,6 +274,13 @@ export class WorkerSession {
       if (reply) this.receive(reply)
     }
     worker.onerror = (event) => this.workerError(event)
+    const deadline = this.settings.initTimeoutMs
+    if (deadline !== null) {
+      this.bootTimer = setTimeout(() => {
+        this.rejectBoot(new BootTimeoutError(deadline))
+        this.close(1)
+      }, deadline)
+    }
     worker.postMessage({
       type: 'boot',
       indexURL: this.settings.indexURL,
@@ -208,6 +292,7 @@ export class WorkerSession {
   private receive(reply: WorkerReply): void {
     if (this.closed) return
     if (reply.type === 'ready') {
+      clearTimeout(this.bootTimer)
       this.info = { pyodide: reply.version, python: reply.python }
       this.resolveBoot(this.info)
     } else if (reply.type === 'boot-error') {
@@ -216,12 +301,32 @@ export class WorkerSession {
     } else if (reply.type === 'output') {
       const slot = reply.id === null ? undefined : this.runs.get(reply.id)
       if (slot) slot.write(reply.text)
-      else this.settings.onOutput(reply.text)
+      else {
+        this.settings.onOutput(reply.text)
+        this.hostLineOpen = !reply.text.endsWith('\n')
+      }
     } else if (reply.type === 'done') {
       this.runs.get(reply.id)?.finish(reply.exitCode)
     } else if (reply.type === 'checked') {
       this.checks.get(reply.id)?.(reply.complete)
+    } else if (reply.type === 'pieces') {
+      this.splits.get(reply.id)?.(reply.pieces)
+    } else if (reply.type === 'fatal') {
+      this.settings.onFatal(this, reply.reason, reply.status)
+    } else if (reply.type === 'truncated' && reply.id !== null) {
+      this.runs.get(reply.id)?.note()
+    } else if (reply.type === 'truncated') {
+      this.settings.onOutput(`${this.hostLineOpen ? '\n' : ''}${this.settings.limitNote()}\n`)
+      this.hostLineOpen = false
+    } else if (reply.type === 'interrupted') {
+      this.runs.get(reply.id)?.interrupted()
     }
+  }
+
+  fail(text: string, exitCode: number): void {
+    if (this.closed) return
+    if (text !== '') this.report(text)
+    this.close(exitCode)
   }
 
   private workerError(event: unknown): void {
@@ -242,7 +347,7 @@ export class WorkerSession {
   }
 
   private signalInterrupt(): void {
-    if (this.buffer) this.buffer[0] = SIGINT
+    if (this.buffer && this.buffer[1] === 0) this.buffer[0] = SIGINT
   }
 
   private post(message: unknown): void {
