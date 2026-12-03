@@ -77,4 +77,17 @@ describe('DocsTerminal solid-v1 component on the server', () => {
     )
     expect(handle?.element).toBeNull()
   })
+
+  it('rejects a run made inside the ref callback with an AbortError once the render ends', async () => {
+    let waiting: Promise<unknown> | undefined
+    renderToString(() =>
+      createComponent(DocsTerminal, {
+        backend: trackedBackend(),
+        ref: (value) => {
+          waiting = value.run('ls')
+        },
+      }),
+    )
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+  })
 })

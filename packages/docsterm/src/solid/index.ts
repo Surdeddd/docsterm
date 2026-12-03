@@ -10,7 +10,7 @@ import {
   type Component,
   type Ref,
 } from 'solid-js'
-import { dynamic, type JSX } from '@solidjs/web'
+import { dynamic, isServer, type JSX } from '@solidjs/web'
 import {
   createTerminalBinding,
   OPTION_NAMES,
@@ -80,7 +80,7 @@ export const DocsTerminal: Component<DocsTerminalProps> = (props) => {
       binding.update(options, callbacks)
     },
   )
-  onCleanup(() => binding.detach())
+  if (!isServer) onCleanup(() => binding.detach())
   onSettled(() => {
     binding.attach(element as HTMLElement)
   })
