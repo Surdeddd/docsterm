@@ -248,7 +248,7 @@ const en: PageStrings = {
   elementNumber: '07',
   elementTitle: 'Any framework: one HTML tag',
   elementLead:
-    'Vue, Svelte, Astro, VitePress or a plain HTML page: call defineDocsTerminal() once and write the tag. The terminal below is exactly that - a <docs-terminal backend="javascript"> element with no framework around it. It sends DOM events and has the same run, insert, focus and clear methods.',
+    'Lit, Qwik, Astro, a plain HTML page, or a framework older than the ready components support: call defineDocsTerminal() once and write the tag. The terminal below is exactly that - a <docs-terminal backend="javascript"> element with no framework around it. It sends DOM events and has the same run, insert, focus and clear methods.',
   elementTry: 'try: [1, 2, 3].map(n => n * n) · typeof document · new Date().getFullYear()',
   terminalLabelElement: 'javascript - <docs-terminal> web component',
   mountFailed: 'This terminal could not start: {reason}',
@@ -424,7 +424,7 @@ const ru: PageStrings = {
   elementNumber: '07',
   elementTitle: 'Любой фреймворк: один HTML-тег',
   elementLead:
-    'Vue, Svelte, Astro, VitePress или обычная HTML-страница: один раз вызываешь defineDocsTerminal() и пишешь тег. Терминал ниже - ровно это: элемент <docs-terminal backend="javascript"> без всякого фреймворка вокруг. Он шлёт DOM-события и умеет те же run, insert, focus и clear.',
+    'Lit, Qwik, Astro, обычная HTML-страница или фреймворк старше тех версий, что поддерживают готовые компоненты: один раз вызываешь defineDocsTerminal() и пишешь тег. Терминал ниже - ровно это: элемент <docs-terminal backend="javascript"> без всякого фреймворка вокруг. Он шлёт DOM-события и умеет те же run, insert, focus и clear.',
   elementTry: 'попробуй: [1, 2, 3].map(n => n * n) · typeof document · new Date().getFullYear()',
   terminalLabelElement: 'javascript - веб-компонент <docs-terminal>',
   mountFailed: 'Терминал не запустился: {reason}',

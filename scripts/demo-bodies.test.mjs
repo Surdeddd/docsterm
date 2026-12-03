@@ -9,10 +9,10 @@ const exported = Object.keys(manifest.exports)
   .filter((key) => key !== './package.json')
   .map((key) => (key === '.' ? manifest.name : `${manifest.name}/${key.slice(2)}`))
 
-const expected = [...new Set([...exported, 'docsterm/angular'])].sort()
+const expected = [...exported].sort()
 
 for (const locale of ['en', 'ru']) {
-  test(`demo bodies: ${locale} describes every export of the package and the Angular entry that is still to come`, () => {
+  test(`demo bodies: ${locale} describes every export of the package`, () => {
     const bodies = getPageStrings(locale).packageBodies
     assert.deepEqual(Object.keys(bodies).sort(), expected)
     assert.deepEqual(
