@@ -2166,7 +2166,7 @@ describe('websocket reference server: flow control and abuse limits', () => {
     const marker = join(dir, 'started')
     const shell = join(dir, 'sh')
     writeFileSync(shell, `#!/bin/sh\n[ -e '${marker}' ] && exit 1\n: > '${marker}'\nexec /bin/sh "$@"\n`, { mode: 0o755 })
-    const once = await startServer({ LOCAL_SHELL: shell, READY_WAIT_MS: '1000' })
+    const once = await startServer({ LOCAL_SHELL: shell, READY_WAIT_MS: '1000', CANCEL_GRACE_MS: '6000' })
     try {
       const client = await connectReady(once.url)
       const first = client.start(1, "(trap '' INT; printf started; sleep 1); exit 3")
@@ -2189,7 +2189,7 @@ describe('websocket reference server: flow control and abuse limits', () => {
   }, 30_000)
 
   it('answers the queued command when the shell exits while the server waits for its prompt marker', async () => {
-    const exiting = await startServer({ READY_WAIT_MS: '1000' })
+    const exiting = await startServer({ READY_WAIT_MS: '1000', CANCEL_GRACE_MS: '6000' })
     try {
       const client = await connectReady(exiting.url)
       const setup = 'stty() { if [ -e armed ]; then case "$*" in *-icanon*) exit 9;; esac; fi; command stty "$@"; }'
@@ -2223,7 +2223,7 @@ describe('websocket reference server: flow control and abuse limits', () => {
   }, 30_000)
 
   it('gives the notice for rate-limited input to the queued command it was meant for', async () => {
-    const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000' })
+    const rated = await startServer({ MESSAGE_BURST: '12', MESSAGES_PER_SECOND: '1', READY_WAIT_MS: '1000', CANCEL_GRACE_MS: '6000' })
     try {
       const client = await connectReady(rated.url)
       const first = client.start(1, "(trap '' INT; printf started; sleep 1.5)", {}, 20_000)
