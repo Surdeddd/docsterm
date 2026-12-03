@@ -919,7 +919,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 
 ## Angular
 
-`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`) и тип `DocsTerminalHandle`. Поддерживаемые версии: Angular 18.0 и новее (18, 19, 20, 21 и 22). Модуль собирает компилятор Angular 21 в частичном режиме (partial), а линкует его ваша сборка. 2026-12-03 упакованный пакет запускали вне этого репозитория из приложения с ahead-of-time-сборкой и строгими шаблонами на Angular 18.0.0, 18.2.14, 19.0.0, 19.2.25, 20.0.0, 20.3.36, 21.0.0 и 22.3.2, каждый раз с zone.js и без него (в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`): монтирование, смена входа, хэндл, уничтожение и серверный рендеринг. Тесты этого репозитория, демо и приложение с ahead-of-time-сборкой работают на Angular 22 с RxJS 7; модульные тесты запускаются ещё раз на RxJS 6.6.7, втором RxJS, который принимает каждый поддерживаемый Angular. Peer-зависимость `@angular/core` необязательна, с диапазоном `*`, так что npm ставит docsterm рядом с любым Angular; ниже 18.0 ничего не обещано (Angular 17.3.12 с zone.js в сокращённом прогоне собрался, слинковался и смонтировал терминал, более старые версии не пробовали). Установка — как в [рецепте](./embedding.ru.md#angular).
+`docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`) и тип `DocsTerminalHandle`. Поддерживаемые версии: Angular 18.0 и новее (18, 19, 20, 21 и 22). Модуль собирает компилятор Angular 21 в частичном режиме (partial), а линкует его ваша сборка. 2026-12-03 упакованный пакет запускали вне этого репозитория из приложения с ahead-of-time-сборкой и строгими шаблонами на Angular 18.0.0, 18.2.14, 19.0.0, 19.2.25, 20.0.0, 20.3.36, 21.0.0 и 22.3.2, каждый раз с zone.js и без него (в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`; в Angular 18 компонент с `imports` или `schemas` нужно объявлять с `standalone: true`, как в примерах, а в Angular 19 это стало значением по умолчанию): монтирование, смена входа, хэндл, уничтожение и серверный рендеринг. Тесты этого репозитория, демо и приложение с ahead-of-time-сборкой работают на Angular 22 с RxJS 7; модульные тесты запускаются ещё раз на RxJS 6.6.7, втором RxJS, который принимает каждый поддерживаемый Angular. Peer-зависимость `@angular/core` необязательна, с диапазоном `*`, так что npm ставит docsterm рядом с любым Angular; ниже 18.0 ничего не обещано (Angular 17.3.12 с zone.js в сокращённом прогоне собрался, слинковался и смонтировал терминал, более старые версии не пробовали). Установка — как в [рецепте](./embedding.ru.md#angular).
 
 ```ts
 import { Component, viewChild } from '@angular/core'
@@ -929,6 +929,7 @@ import { createShellBackend } from 'docsterm/shell'
 
 @Component({
   selector: 'app-tutorial',
+  standalone: true,
   imports: [DocsTerminalComponent],
   template: `
     <button type="button" (click)="terminal().run('ls -la')">list files</button>

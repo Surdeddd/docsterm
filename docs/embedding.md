@@ -618,6 +618,7 @@ import { createShellBackend } from 'docsterm/shell'
 
 @Component({
   selector: 'app-shell',
+  standalone: true,
   imports: [DocsTerminalComponent],
   template: `
     <button type="button" (click)="listFiles()">list files</button>
@@ -648,7 +649,7 @@ export class ShellComponent {
 - **Notifications.** `(terminalReady)` receives the `DocsTerminal` once the first prompt is shown, `(terminalError)` receives mount failures (without a listener they go to `console.error`), `(terminalEvent)` receives every [event](./reference.md#control-api). The names carry the prefix on purpose: `error` is also a DOM event name, and `(event)="log($event)"` reads badly. There is no `onEvent` input; `(terminalEvent)` replaces it.
 - **Live inputs.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` and `screenReaderMode` update the running terminal. `theme` and `pageContext` objects are compared by value, so an inline object is fine, and one changed in place is sent when the parent view is next checked (after an event, a signal change or `markForCheck()`, as for any change made in place); `welcome` is read only at mount.
 - **Host element.** The terminal mounts inside `<docsterm-terminal>` itself, so `id`, `class`, `style`, `title`, `role`, `aria-*` and `data-*` go where you write them. The element is `display: block` unless your CSS says otherwise; give it a height. An `aria-label` attribute or `[aria-label]` binding labels the terminal itself, not the host element, unless `ariaLabel` is set (as in the React component); `[attr.aria-label]` is not read, it only sets the attribute of the host element.
-- **Zone and zoneless.** The terminal is created and called outside the Angular zone, so keystrokes, resizes and command output start no change detection; the three outputs are emitted inside it, so a template listener refreshes the view with `provideZoneChangeDetection()` (with zone.js) and with `provideZonelessChangeDetection()` alike. Angular 21 and later run without zone.js by default; Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`.
+- **Zone and zoneless.** The terminal is created and called outside the Angular zone, so keystrokes, resizes and command output start no change detection; the three outputs are emitted inside it, so a template listener refreshes the view with `provideZoneChangeDetection()` (with zone.js) and with `provideZonelessChangeDetection()` alike. Angular 21 and later run without zone.js by default; Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`. On Angular 18 a component that uses `imports` or `schemas` must be declared with `standalone: true`, as the examples here do; Angular 19 made it the default.
 - **Server-side rendering.** With Angular's SSR (`ng add @angular/ssr`) the server renders the empty `<docsterm-terminal>` element with its attributes and nothing else: the component touches no DOM there and mounts the terminal after the first render in the browser. No `isPlatformBrowser` check is needed in your code.
 - **Linking.** The entry is compiled in Angular's partial mode, and your build (the Angular CLI, or any bundler with Angular's linker) links it like any other library. A script that imports `docsterm/angular` in plain Node, without a build, must load `@angular/compiler` first (`import '@angular/compiler'`); an application never needs to.
 
@@ -663,6 +664,7 @@ defineDocsTerminal()
 
 @Component({
   selector: 'app-shell',
+  standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: '<docs-terminal [backend]="backend" theme="auto" style="height: 320px"></docs-terminal>',
 })

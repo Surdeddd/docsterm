@@ -919,7 +919,7 @@ Calls made before the terminal exists, for example from a parent's layout effect
 
 ## Angular
 
-`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`) and the type `DocsTerminalHandle`. Supported versions: Angular 18.0 and newer (18, 19, 20, 21 and 22). The entry is compiled in Angular's partial mode by Angular 21's compiler, and your build links it. On 2026-12-03 the packed package was used, outside this repository, from an application compiled ahead of time with strict templates on Angular 18.0.0, 18.2.14, 19.0.0, 19.2.25, 20.0.0, 20.3.36, 21.0.0 and 22.3.2, each with and without zone.js (Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`): mount, an input change, the handle, destroy and a server render. The tests of this repository, the demo and the ahead-of-time test application run on Angular 22 with RxJS 7; the unit tests run again on RxJS 6.6.7, the other RxJS that every supported Angular accepts. The peer dependency `@angular/core` is optional with the range `*`, so npm installs docsterm next to any Angular; nothing below 18.0 is promised (Angular 17.3.12 compiled, linked and mounted the terminal with zone.js in a smaller run, and older versions were not tried). Install the package as the [recipe](./embedding.md#angular) shows.
+`docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`) and the type `DocsTerminalHandle`. Supported versions: Angular 18.0 and newer (18, 19, 20, 21 and 22). The entry is compiled in Angular's partial mode by Angular 21's compiler, and your build links it. On 2026-12-03 the packed package was used, outside this repository, from an application compiled ahead of time with strict templates on Angular 18.0.0, 18.2.14, 19.0.0, 19.2.25, 20.0.0, 20.3.36, 21.0.0 and 22.3.2, each with and without zone.js (Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`; on Angular 18 a component that uses `imports` or `schemas` must be declared with `standalone: true`, as the examples show, and Angular 19 made it the default): mount, an input change, the handle, destroy and a server render. The tests of this repository, the demo and the ahead-of-time test application run on Angular 22 with RxJS 7; the unit tests run again on RxJS 6.6.7, the other RxJS that every supported Angular accepts. The peer dependency `@angular/core` is optional with the range `*`, so npm installs docsterm next to any Angular; nothing below 18.0 is promised (Angular 17.3.12 compiled, linked and mounted the terminal with zone.js in a smaller run, and older versions were not tried). Install the package as the [recipe](./embedding.md#angular) shows.
 
 ```ts
 import { Component, viewChild } from '@angular/core'
@@ -929,6 +929,7 @@ import { createShellBackend } from 'docsterm/shell'
 
 @Component({
   selector: 'app-tutorial',
+  standalone: true,
   imports: [DocsTerminalComponent],
   template: `
     <button type="button" (click)="terminal().run('ls -la')">list files</button>
