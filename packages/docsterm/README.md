@@ -29,7 +29,7 @@ npm install docsterm @xterm/xterm
 
 `docsterm` depends on `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-unicode11` and `acorn`. Add `@xterm/xterm` to your own dependencies as well, because your app imports its stylesheet: the widget does not inject `@xterm/xterm/css/xterm.css` for you.
 
-One package, eleven entry points. Import only what you use; an optional peer is needed only for the entry that uses it.
+One package, seventeen entry points. Import only what you use; an optional peer is needed only for the entry that uses it.
 
 | Import | What it is | Also install |
 | --- | --- | --- |
@@ -43,7 +43,13 @@ One package, eleven entry points. Import only what you use; an optional peer is 
 | `docsterm/anthropic` | AI provider on the Anthropic SDK, bring-your-own-key | `@anthropic-ai/sdk` (>= 0.50.1) |
 | `docsterm/openai` | AI provider for any OpenAI-compatible endpoint, plain `fetch` | — |
 | `docsterm/react` | The `<DocsTerminal>` React component | `react` (>= 18) |
-| `docsterm/element` | The `<docs-terminal>` custom element for any framework or plain HTML | — |
+| `docsterm/vue` | The `<DocsTerminal>` Vue component, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#vue) | `vue` (>= 3.3) |
+| `docsterm/svelte` | The `DocsTerminal` Svelte component and the `docsTerminal` action, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#svelte) | `svelte` (>= 4) |
+| `docsterm/solid` | The `<DocsTerminal>` component for Solid 2, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#solid) | `solid-js` and `@solidjs/web` (>= 2) |
+| `docsterm/solid-v1` | The same component for Solid 1 and SolidStart, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#solid-1-and-solidstart) | `solid-js` (>= 1.8.2, < 2) |
+| `docsterm/preact` | The `<DocsTerminal>` Preact component, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#preact) | `preact` (>= 10.7.2) |
+| `docsterm/angular` | The standalone `DocsTerminalComponent` for Angular, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#angular) | `@angular/core` (>= 18) |
+| `docsterm/element` | The `<docs-terminal>` custom element for frameworks without a component and plain HTML, [guide](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md#the-docs-terminal-element) | — |
 
 Every entry imports cleanly in Node without a DOM (server-side builds of Docusaurus, Next.js, VitePress and Astro), and the package has `"sideEffects": false`. Types resolve under the `bundler`, `nodenext` and `node10` module resolutions; the React types need TypeScript 4.4 or newer.
 
@@ -82,7 +88,7 @@ export function PythonTutorial() {
 }
 ```
 
-Any other framework, or plain HTML, uses the custom element:
+A framework without a component of its own (the table above has one for Vue, Svelte, Solid, Preact and Angular), or plain HTML, uses the custom element:
 
 ```html
 <docs-terminal backend="shell" theme="auto" style="height: 280px"></docs-terminal>
@@ -95,7 +101,7 @@ import { defineDocsTerminal } from 'docsterm/element'
 defineDocsTerminal()
 ```
 
-Recipes for Docusaurus, Next.js, Vue/VitePress, Astro/Starlight, plain HTML with an import map and Vite: [docs/embedding.md](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md).
+Guides for each component and recipes for Docusaurus, Next.js, Nuxt, VitePress, SvelteKit, Astro/Starlight, Lit, Qwik, plain HTML with an import map and Vite: [docs/embedding.md](https://github.com/Surdeddd/docsterm/blob/main/docs/embedding.md).
 
 ## What runs where
 
