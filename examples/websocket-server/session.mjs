@@ -23,6 +23,8 @@ const EXIT_UNAVAILABLE = 125
 const EXIT_INTERRUPTED = 130
 const INTERRUPT = '\u0003'
 const SIGNAL_KEY = /[\u0003\u001a\u001c]/
+const ID_FIELD = /"id"\s*:\s*(\d{1,15})/
+const ID_PREFIX_BYTES = 128
 const HOLD_MS = 150
 const RELEASE_RETRY_MS = 1000
 const INIT_FALLBACK_MS = 3000
@@ -36,6 +38,11 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const isId = (value) => Number.isSafeInteger(value) && value >= 0
 const isDimension = (value) => Number.isInteger(value) && value >= 1 && value <= SIZE_LIMIT
+
+const idOf = (text) => {
+  const match = ID_FIELD.exec(text)
+  return match ? Number(match[1]) : null
+}
 
 const encodedLength = (text) => Buffer.byteLength(JSON.stringify(text)) - 2
 
@@ -56,6 +63,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let sandbox = null
   let scanner = null
   let release = ''
+  let releaseWaits = null
   let shell = 'down'
   let home = ''
   let pwd = ''
@@ -70,6 +78,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   let idleTimer
   let authTimer
   let promptTimer
+  let releaseTimer
   let readyTimer
   let resizeTimer
   let resizePending = false
@@ -83,11 +92,13 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const messageBucket = createTokenBucket({ capacity: config.messageBurst, perSecond: config.messagesPerSecond })
   const idleOutputBucket = createTokenBucket({ capacity: IDLE_OUTPUT_BYTES, perSecond: IDLE_OUTPUT_BYTES })
   const limitedLog = createLogLimiter(log, { perWindow: 1, windowMs: 10_000 })
+  const holdLimit = config.stdinBurstBytes + config.maxStdinLength
 
   const currentPrompt = () => promptFor(pwd || home, home)
 
   const clearRunTimers = (run) => {
     clearTimeout(run.timeout)
+    clearTimeout(run.again)
     clearTimeout(run.escalation)
     clearTimeout(run.reset)
     clearTimeout(run.holdTimer)
@@ -103,10 +114,15 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   const writeKeys = (run, data) => {
     const at = data.search(SIGNAL_KEY)
     if (at === -1) {
-      sandbox.write(data)
+      if (sandbox.writeInput(data)) return
+      limitedLog('unread-input-dropped', { id: run.id })
+      overflowed(run)
       return
     }
-    sandbox.write(data.slice(0, at + 1))
+    if (!sandbox.writeInput(data.slice(0, at + 1))) {
+      limitedLog('unread-input-dropped', { id: run.id })
+      overflowed(run)
+    }
     run.held = data.slice(at + 1)
     holdKeys(run)
   }
@@ -161,8 +177,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const dropInput = (id) => {
-    if (queued && (id === undefined || queued.id === id)) queued.overflow = true
-    else if (active && (id === undefined || active.id === id)) overflowed(active)
+    if (queued && queued.id === id) queued.overflow = true
+    else if (active && active.id === id) overflowed(active)
   }
 
   const answer = (request, key, params, code) => {
@@ -187,14 +203,15 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     interrupt('limit')
   }
 
+  const exitCodeOf = (run, code) =>
+    run.reason === 'cancel' ? EXIT_INTERRUPTED : run.reason === 'timeout' ? EXIT_TIMED_OUT : code
+
   const finish = (code) => {
     const run = active
     if (!run) return
     active = null
     clearRunTimers(run)
-    const exitCode =
-      run.reason === 'cancel' ? EXIT_INTERRUPTED : run.reason === 'timeout' ? EXIT_TIMED_OUT : code
-    send({ type: 'exit', id: run.id, code: exitCode, prompt: currentPrompt() })
+    send({ type: 'exit', id: run.id, code: exitCodeOf(run, code), prompt: currentPrompt() })
     armIdle()
     startQueued()
   }
@@ -219,6 +236,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       startTimer: undefined,
       reason: null,
       timeout: undefined,
+      again: undefined,
       escalation: undefined,
       reset: undefined,
     }
@@ -263,32 +281,40 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     startRun(request)
   }
 
+  const writeRelease = () => {
+    if (releaseWaits?.()) return
+    releaseWaits = sandbox.write(release)
+  }
+
+  const stopPromptWait = () => {
+    clearTimeout(promptTimer)
+    clearInterval(releaseTimer)
+  }
+
   const enterPromptWait = () => {
     shell = 'prompt-wait'
-    clearTimeout(promptTimer)
-    const since = Date.now()
-    const retry = () => {
-      promptTimer = setTimeout(() => {
-        if (shell !== 'prompt-wait') return
-        if (Date.now() - since < config.boundaryTimeoutMs) {
-          sandbox.write(release)
-          retry()
-          return
-        }
-        log('boundary-lost')
-        if (lostBoundary) abandonSession()
-        else void replaceLost()
-      }, RELEASE_RETRY_MS)
-    }
-    retry()
+    stopPromptWait()
+    releaseTimer = setInterval(() => {
+      if (shell === 'prompt-wait') writeRelease()
+    }, Math.min(RELEASE_RETRY_MS, Math.floor(config.boundaryTimeoutMs / 2)))
+    promptTimer = setTimeout(() => {
+      clearInterval(releaseTimer)
+      if (shell !== 'prompt-wait') return
+      log('boundary-lost')
+      if (lostBoundary) abandonSession()
+      else void replaceLost()
+    }, config.boundaryTimeoutMs)
+  }
+
+  const answerQueued = (key) => {
+    if (!queued) return
+    const request = queued
+    queued = null
+    answer(request, key, {}, EXIT_UNAVAILABLE)
   }
 
   const abandonSession = () => {
-    if (queued) {
-      const request = queued
-      queued = null
-      answer(request, 'restartFailed', {}, EXIT_UNAVAILABLE)
-    }
+    answerQueued('restartFailed')
     close(1011, 'sandbox unavailable')
   }
 
@@ -299,7 +325,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     try {
       await boot()
     } catch {
-      if (!disposed) close(1011, 'sandbox unavailable')
+      if (!disposed) abandonSession()
     }
   }
 
@@ -311,8 +337,14 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (reason === 'timeout') notice(run, 'timedOut', { seconds: formatSeconds(config.commandTimeoutMs, run.locale) })
     if (shell !== 'running' && shell !== 'recovering') return
     if (shell === 'running') {
-      sandbox.write(INTERRUPT)
+      sandbox.interrupt(INTERRUPT)
       holdKeys(run)
+      run.again = setTimeout(() => {
+        if (active !== run || shell !== 'running') return
+        log('interrupt-again', { id: run.id })
+        sandbox.interrupt(INTERRUPT)
+        holdKeys(run)
+      }, Math.floor(config.cancelGraceMs / 2))
     }
     run.escalation = setTimeout(async () => {
       if (active !== run || !sandbox) return
@@ -327,7 +359,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
 
   const onPrompt = (event) => {
     if (shell === 'prompt-wait') {
-      clearTimeout(promptTimer)
+      stopPromptWait()
       shell = 'prompt'
       startQueued()
     } else if (shell === 'running' && active && (active.started || active.reason)) {
@@ -341,7 +373,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
   }
 
   const onBoundary = (event) => {
-    sandbox.write(release)
+    writeRelease()
     if (shell === 'starting') {
       if (event.seq !== 0) return
       pwd = event.pwd
@@ -386,7 +418,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     scanner = null
     shell = 'down'
     idlePaused = false
-    clearTimeout(promptTimer)
+    stopPromptWait()
     if (!current) return Promise.resolve()
     const destroying = current.destroy().catch(() => undefined)
     destroyings.add(destroying)
@@ -413,16 +445,20 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     }
     log('shell-exit', { code })
     teardown()
+    answerQueued('sandboxEnded')
     close(1011, 'sandbox ended')
   }
 
   const create = async () => {
-    const made = createSandbox(config, size).then(
+    const made = createSandbox(config, size, holdLimit).then(
       async (box) => {
         if (disposed) await box.destroy().catch(() => undefined)
         return box
       },
-      () => null,
+      (error) => {
+        log('sandbox-failed', { reason: error?.message ?? String(error) })
+        return null
+      },
     )
     creation = made
     const box = await made
@@ -444,6 +480,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       sandbox = box
       scanner = createBoundaryScanner(nonce)
       release = releaseLine(nonce)
+      releaseWaits = null
       home = box.home
       pwd = box.home
       shell = 'starting'
@@ -495,9 +532,9 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (active === run) {
         notice(run, 'restartFailed')
         active = null
-        send({ type: 'exit', id: run.id, code, prompt: currentPrompt() })
+        send({ type: 'exit', id: run.id, code: exitCodeOf(run, code), prompt: currentPrompt() })
       }
-      close(1011, 'sandbox unavailable')
+      abandonSession()
       return
     }
     if (disposed || active !== run) return
@@ -524,11 +561,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       if (disposed) return
       log('sandbox-unavailable')
       clearTimeout(readyTimer)
-      if (queued) {
-        const request = queued
-        queued = null
-        answer(request, 'startFailed', {}, EXIT_UNAVAILABLE)
-      }
+      answerQueued('startFailed')
       close(1011, 'sandbox unavailable')
       return
     }
@@ -615,12 +648,8 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     flushResize()
     if (!active.reason) armTimeout(active)
     if (!active.holding) writeKeys(active, data)
-    else if (active.held.length + data.length <= config.maxStdinLength) active.held += data
-    else if (active.started) {
-      active.held += data
-      clearTimeout(active.holdTimer)
-      releaseKeys(active)
-    } else overflowed(active)
+    else if (active.held.length + data.length <= (active.started ? holdLimit : config.maxStdinLength)) active.held += data
+    else overflowed(active)
   }
 
   const onResize = ({ columns, rows }) => {
@@ -653,7 +682,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (disposed) return
     if (!messageBucket.take()) {
       limitedLog('messages-dropped')
-      dropInput(undefined)
+      if (!isBinary && data.length <= config.maxMessageBytes) dropInput(idOf(data.toString('utf8', 0, ID_PREFIX_BYTES)))
       return
     }
     if (isBinary || data.length > config.maxMessageBytes) {
@@ -684,7 +713,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     disposed = true
     clearTimeout(idleTimer)
     clearTimeout(authTimer)
-    clearTimeout(promptTimer)
+    stopPromptWait()
     clearTimeout(readyTimer)
     clearTimeout(resizeTimer)
     clearTimeout(lifeTimer)

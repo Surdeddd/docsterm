@@ -1101,6 +1101,36 @@ describe('createWebSocketBackend protocol v2', () => {
     expect(prompts).toEqual(['reader@sandbox:/work/app$ ', 'reader@sandbox:/work/app$ '])
   })
 
+  it('redraws the idle prompt when the late exit of a run given up with a double Ctrl+C changes it', async () => {
+    const { socket, backend } = setup()
+    const prompts: string[] = []
+    const ready = backend.init({ write: () => undefined, promptChanged: () => prompts.push(session.promptText) })
+    socket().open()
+    socket().emit({ type: 'ready', protocol: 2, features: ['pty', 'prompt'], prompt: 'sandbox:~$ ' })
+    await ready
+    const session: SessionController = new SessionController({
+      backend,
+      messages: getMessages('en'),
+      locale: 'en',
+      pageContext: { title: 'Orbit docs', url: 'https://docs.test', description: '', headings: [] },
+      io: {
+        write: () => undefined,
+        print: () => undefined,
+        printPrompt: () => prompts.push(session.promptText),
+        clearScreen: () => undefined,
+        setBusy: () => undefined,
+        size: () => ({ columns: 100, rows: 30 }),
+      },
+    })
+    const sleeping = session.submit('cd /tmp && sleep 100')
+    await flush()
+    session.handleInteractiveKey('\x03')
+    session.handleInteractiveKey('\x03')
+    await sleeping
+    socket().emit({ type: 'exit', id: 1, code: 130, prompt: 'sandbox:/tmp$ ' })
+    expect(prompts).toEqual(['sandbox:~$ ', 'sandbox:/tmp$ '])
+  })
+
   it('sends the token as the first message of every connection', async () => {
     const { socket, backend, host } = setup({ token: 's3cret' })
     const init = backend.init(host)

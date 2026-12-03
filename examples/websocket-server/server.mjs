@@ -1,10 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { loadConfig, originAllowed } from './config.mjs'
 import { clientKey, createLogLimiter, createTokenBucket } from './limits.mjs'
 import {
   checkDockerImage,
+  checkPty,
   dockerSecurityWarnings,
   ensureSpawnHelper,
   sweepDockerSandboxes,
@@ -21,7 +23,61 @@ const DOCKER_SWEEP_MS = 5 * 60 * 1000
 const BUCKET_CLEANUP_MS = 60_000
 const PARENT_POLL_MS = 1000
 
+const SERVER_DIR = fileURLToPath(new URL('.', import.meta.url))
+const callSites = new WeakMap()
+
 const clean = (value) => String(value).replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
+
+const headerOf = (error) => {
+  try {
+    return Error.prototype.toString.call(error)
+  } catch {
+    return 'Error'
+  }
+}
+
+Error.prepareStackTrace = (error, sites) => {
+  if (error !== null && typeof error === 'object') callSites.set(error, sites)
+  return `${headerOf(error)}${sites.map((site) => `\n    at ${site}`).join('')}`
+}
+
+const placeOf = (file) => {
+  if (typeof file !== 'string' || file === '') return 'unknown'
+  let path = file
+  if (file.startsWith('file://')) {
+    try {
+      path = fileURLToPath(file)
+    } catch {
+      path = file
+    }
+  }
+  return path.startsWith(SERVER_DIR) ? path.slice(SERVER_DIR.length) : path
+}
+
+const frameOf = (site) => {
+  const name = site.getFunctionName() ?? '<anonymous>'
+  const type = site.isToplevel() || site.isConstructor() ? null : site.getTypeName()
+  return {
+    function: (type ? `${type}.${name}` : name).replace(/\s+/g, '_'),
+    at: `${placeOf(site.getFileName())}:${site.getLineNumber() ?? 0}`,
+  }
+}
+
+const framesOf = (error) => {
+  if (error === null || typeof error !== 'object') return []
+  try {
+    void error.stack
+  } catch {
+    return []
+  }
+  return (callSites.get(error) ?? []).flatMap((site) => {
+    try {
+      return [frameOf(site)]
+    } catch {
+      return []
+    }
+  })
+}
 
 let outputClosed = false
 
@@ -40,6 +96,12 @@ try {
   config = loadConfig(process.env)
 } catch (error) {
   process.stderr.write(`docsterm-server: ${error.message}\n`)
+  process.exit(1)
+}
+
+const ptyProblem = checkPty()
+if (ptyProblem) {
+  process.stderr.write(`docsterm-server: ${ptyProblem}\n`)
   process.exit(1)
 }
 
@@ -246,6 +308,7 @@ const shutdown = async (signal, code = 0) => {
 
 const crash = (error) => {
   log('crash', { error: error?.name ?? typeof error, code: error?.code ?? 'none' })
+  for (const frame of framesOf(error)) log('crash-frame', frame)
   void shutdown('crash', 1)
 }
 
