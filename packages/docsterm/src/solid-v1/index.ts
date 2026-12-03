@@ -11,7 +11,7 @@ import {
   type Ref,
 } from 'solid-js'
 import { unwrap } from 'solid-js/store'
-import { Dynamic } from 'solid-js/web'
+import { Dynamic, isServer } from 'solid-js/web'
 import {
   createTerminalBinding,
   OPTION_NAMES,
@@ -84,7 +84,7 @@ export const DocsTerminal: Component<DocsTerminalProps> = (props) => {
     untrack(() => binding.update(options, callbacks))
   })
   onMount(() => binding.attach(element as HTMLElement))
-  onCleanup(() => binding.detach())
+  if (!isServer) onCleanup(() => binding.detach())
   const [, host] = splitProps(props as Record<string, unknown>, NOT_FOR_HOST)
   return createComponent(
     Dynamic,
