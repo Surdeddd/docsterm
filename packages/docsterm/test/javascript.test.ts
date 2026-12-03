@@ -92,8 +92,9 @@ function session(locale?: RunContext['locale']) {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const until = async (condition: () => boolean): Promise<void> => {
-  for (let turn = 0; !condition(); turn += 1) {
-    if (turn === 10_000) throw new Error('condition was not met in time')
+  const deadline = Date.now() + 10_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('condition was not met in time')
     await new Promise((resolve) => setImmediate(resolve))
   }
 }
