@@ -834,7 +834,9 @@ export default defineNuxtModule({
 
 ## Astro и Starlight
 
-Компонент Astro `src/components/Terminal.astro`. Astro собирает `<script>` и выполняет его один раз на страницу, сколько бы терминалов на ней ни было.
+Компонент Astro `src/components/Terminal.astro`. Astro собирает `<script>` и выполняет его один раз на страницу, сколько бы терминалов на ней ни было. 2026-12-03 оба примера ниже запускали из упакованного пакета в сайте на Starlight (Astro 7.4.14, `@astrojs/starlight` 0.43.2), собранном для продакшена и открытом в Chromium: терминалы монтируются, `run()` завершается с кодом 0, переключатель темы доходит до них без перемонтирования, кнопка запуска выполняет свою команду, а консоль остаётся пустой.
+
+Сайт, где уже гидрируются острова Preact, Svelte, Vue или Solid, может вместо элемента взять в острове компонент этого фреймворка: [Preact в Astro](#серверный-рендеринг-и-astro), [Svelte](#svelte), [Vue](#vue) или [Solid](#solid).
 
 ```astro
 ---
@@ -845,7 +847,7 @@ interface Props {
 const { backend = 'shell', height = '300px' } = Astro.props
 ---
 
-<docs-terminal backend={backend} style={`height: ${height}`}></docs-terminal>
+<docs-terminal class="not-content" backend={backend} style={`height: ${height}`}></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -873,7 +875,7 @@ import Terminal from '../../components/Terminal.astro'
 Для бэкенда со своими файлами или командами задайте свойство из скрипта:
 
 ```astro
-<docs-terminal id="orbit-terminal" theme="auto" style="height: 320px"></docs-terminal>
+<docs-terminal id="orbit-terminal" class="not-content" theme="auto" style="height: 320px"></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -891,6 +893,9 @@ import Terminal from '../../components/Terminal.astro'
 ```
 
 С клиентским роутером Astro выполняйте этот код в обработчике `astro:page-load` и вызывайте очистку кнопок запуска перед сменой страницы.
+
+- **`class="not-content"` — способ Starlight отказаться от своих стилей содержимого.** Без него Starlight даёт верхний отступ каждому элементу содержимого страницы, который идёт после соседнего, а строки терминала именно соседние элементы: каждая строка оказывается на 32 пикселя ниже предыдущей вместо 16, и терминал выглядит растянутым. Сайт без Starlight может обойтись без класса.
+- **Острова.** Компоненты Vue, Svelte и Solid запускали в островах 2026-12-03 в том же Astro 7.4.14, из упакованного пакета и в боевой сборке: Vue 3.5.46 с `@astrojs/vue` 7.1.6, Svelte 5.60.0 с `@astrojs/svelte` 9.1.6, Solid 2.0.4 с `@astrojs/solid-js` 8.0.0 (`docsterm/solid`) и Solid 1.9.20 с `@astrojs/solid-js` 7.1.6 (`docsterm/solid-v1`). В серверном HTML лежит пустой хост-`<div>`, остров гидрируется на него, `run()` через хэндл выводит список файлов, а консоль остаётся пустой.
 
 ## Обычный HTML с import map
 

@@ -834,7 +834,9 @@ A page that awaits something in its `<script setup>` is an async parent inside N
 
 ## Astro and Starlight
 
-An Astro component, `src/components/Terminal.astro`. Astro bundles the `<script>` and runs it once per page, however many terminals the page has.
+An Astro component, `src/components/Terminal.astro`. Astro bundles the `<script>` and runs it once per page, however many terminals the page has. On 2026-12-03 both examples below were run from the packed package in a Starlight site (Astro 7.4.14, `@astrojs/starlight` 0.43.2), built for production and opened in Chromium: the terminals mount, `run()` resolves with exit code 0, the theme picker reaches them without a remount, a Run button runs its command, and the console stays empty.
+
+A site that already hydrates Preact, Svelte, Vue or Solid islands can use that framework's component in an island instead of the element: [Preact in Astro](#server-rendering-and-astro), [Svelte](#svelte), [Vue](#vue) or [Solid](#solid).
 
 ```astro
 ---
@@ -845,7 +847,7 @@ interface Props {
 const { backend = 'shell', height = '300px' } = Astro.props
 ---
 
-<docs-terminal backend={backend} style={`height: ${height}`}></docs-terminal>
+<docs-terminal class="not-content" backend={backend} style={`height: ${height}`}></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -873,7 +875,7 @@ import Terminal from '../../components/Terminal.astro'
 For a backend with your own files or commands, set the property from a script:
 
 ```astro
-<docs-terminal id="orbit-terminal" theme="auto" style="height: 320px"></docs-terminal>
+<docs-terminal id="orbit-terminal" class="not-content" theme="auto" style="height: 320px"></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -891,6 +893,9 @@ For a backend with your own files or commands, set the property from a script:
 ```
 
 With Astro's client-side router, run this code in an `astro:page-load` listener and call the Run buttons cleanup before the page changes.
+
+- **`class="not-content"` is Starlight's opt-out from its content styles.** Without it Starlight gives every element in the page content a top margin when it follows a sibling, and the rows of the terminal are siblings: each row sits 32 pixels below the previous one instead of 16, and the terminal looks double-spaced. A site without Starlight can leave the class out.
+- **Islands.** The Vue, Svelte and Solid components were run in islands on 2026-12-03 in the same Astro 7.4.14, from the packed package and in a production build: Vue 3.5.46 with `@astrojs/vue` 7.1.6, Svelte 5.60.0 with `@astrojs/svelte` 9.1.6, Solid 2.0.4 with `@astrojs/solid-js` 8.0.0 (`docsterm/solid`) and Solid 1.9.20 with `@astrojs/solid-js` 7.1.6 (`docsterm/solid-v1`). The server HTML holds the empty host `<div>`, the island hydrates onto it, `run()` through the handle lists a file, and the console stays empty.
 
 ## Plain HTML with an import map
 
