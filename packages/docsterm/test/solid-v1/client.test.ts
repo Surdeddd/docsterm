@@ -350,6 +350,25 @@ describe('DocsTerminal solid component', () => {
     expect(unhandled).toEqual([])
   })
 
+  it('hands a backend that a store holds over as the store proxy, and setState on it merges into that backend and remounts nothing', () => {
+    const mine: Backend = { ...backend, id: 'mine' }
+    const [state, setState] = createStore<{ backend: Backend; title: string }>({ backend: mine, title: 'a' })
+    mountTerminal({
+      get backend() {
+        return state.backend
+      },
+    })
+    expect(types.isProxy(instances[0]?.options.backend)).toBe(true)
+    expect(instances[0]?.options.backend?.id).toBe('mine')
+    setState('title', 'b')
+    setState('backend', mine)
+    expect(instances).toHaveLength(1)
+    setState('backend', otherBackend)
+    expect(instances).toHaveLength(1)
+    expect(instances[0]?.options.backend?.id).toBe('other')
+    expect(instances[0]?.calls).toEqual([])
+  })
+
   it('applies every live prop change through setOptions without remounting', () => {
     const [theme, setTheme] = createSignal<ThemePreference | undefined>('light')
     const [locale, setLocale] = createSignal<'en' | 'ru' | undefined>('en')
