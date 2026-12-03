@@ -687,7 +687,7 @@ export function ShellTutorial() {
 | `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal. A backend held in a store arrives as the store's proxy; in `docsterm/solid-v1` `setState('backend', next)` merges into the stored object and remounts nothing, so keep a backend that you replace in a signal. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value and may be a store; the terminal receives a plain copy. |
 | `welcome` | `string` | Read at mount. |
-| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. `docsterm/solid` also takes an array of such functions. |
 | `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (and `classList` in `docsterm/solid-v1`) | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
 
 | Notification | Called with | When |

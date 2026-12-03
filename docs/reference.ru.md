@@ -687,7 +687,7 @@ export function ShellTutorial() {
 | `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал. Бэкенд из стора приходит как прокси стора; в `docsterm/solid-v1` `setState('backend', next)` вливается в сохранённый объект и ничего не перемонтирует, поэтому бэкенд, который вы заменяете, храните в сигнале. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению и могут быть store; терминал получает простую копию. |
 | `welcome` | `string` | Читается при монтировании. |
-| `ref` | `(handle: DocsTerminalHandle) => void` | Получает хэндл, когда компонент создан. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Получает хэндл, когда компонент создан. `docsterm/solid` принимает также массив таких функций. |
 | `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (и `classList` в `docsterm/solid-v1`) | типы атрибутов Solid | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. |
 
 | Уведомление | Получает | Когда |
