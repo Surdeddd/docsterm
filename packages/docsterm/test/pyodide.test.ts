@@ -537,7 +537,7 @@ describe('pyodide backend REPL', () => {
       const ratio = await excess(
         async () => backend.split?.(text),
         async () => backend.split?.(valid),
-        10,
+        30,
         20,
       )
       expect(ratio, name).toBeLessThan(1)
