@@ -112,7 +112,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   }
 
   private lendHandle(): void {
-    const { ref } = this.props
+    const ref = Object.prototype.propertyIsEnumerable.call(this.props, 'ref') ? this.props.ref : undefined
     if (ref === this.lent) return
     this.release?.()
     this.lent = ref

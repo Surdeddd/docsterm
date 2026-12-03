@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRef, h, render, type FunctionComponent, type RefObject } from 'preact'
+import { createRef, h, render, type FunctionComponent, type RefObject, type VNode } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Backend, DocsTerminalOptions, RunReport } from '../src/types.js'
@@ -63,7 +63,8 @@ vi.mock('react/jsx-runtime', async () => await import('preact/jsx-runtime'))
 vi.mock('react/jsx-dev-runtime', async () => await import('preact/jsx-runtime'))
 
 import { DocsTerminal as ReactTerminal } from '../src/react/index.js'
-import { DocsTerminal as PreactTerminal, type DocsTerminalHandle } from '../src/preact/index.js'
+import { DocsTerminal as PreactTerminal, type DocsTerminalHandle, type DocsTerminalProps } from '../src/preact/index.js'
+import { defineRefCountTests } from './preact-ref-counts.js'
 
 const backend: Backend = {
   id: 'fake',
@@ -122,5 +123,17 @@ describe('docsterm/preact and docsterm/react in a project that aliases react to 
     expect(callsOf('react-terminal')).toEqual([['insert', 'pwd']])
     expect(callsOf('preact-terminal')).toEqual([['run', 'ls']])
     await expect(report).resolves.toEqual({ exitCode: 0, output: 'fake ls' })
+  })
+})
+
+describe('with preact/compat loaded', () => {
+  defineRefCountTests({
+    backend,
+    show: (vnode: VNode | null) =>
+      act(() => {
+        render(vnode, root)
+      }),
+    terminal: (props: DocsTerminalProps) => h(PreactTerminal, props),
+    clearsObjectRef: false,
   })
 })

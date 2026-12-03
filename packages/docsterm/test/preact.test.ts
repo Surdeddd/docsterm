@@ -86,6 +86,7 @@ vi.mock('../src/index', async (importOriginal) => {
 })
 
 import { DocsTerminal, type DocsTerminalHandle, type DocsTerminalProps } from '../src/preact/index.js'
+import { defineRefCountTests } from './preact-ref-counts.js'
 
 const resolveExport = <T>(module: unknown, name: string): T => {
   const loaded = module as Record<string, unknown> & { default?: Record<string, unknown> }
@@ -676,6 +677,10 @@ describe('DocsTerminal preact component', () => {
 })
 
 type FakeWidgetInstance = InstanceType<typeof FakeWidget>
+
+describe('DocsTerminal preact component, the ref bound once without preact/compat', () => {
+  defineRefCountTests({ backend, show, terminal, clearsObjectRef: !PREACT_10 })
+})
 
 describe('DocsTerminal preact component with the real widget', () => {
   beforeEach(() => {
