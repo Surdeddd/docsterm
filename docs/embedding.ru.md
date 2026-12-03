@@ -19,6 +19,8 @@ English version: [embedding.md](./embedding.md)
 - [Элемент `<docs-terminal>`](#элемент-docs-terminal)
 - [Vue и VitePress](#vue-и-vitepress)
 - [Astro и Starlight](#astro-и-starlight)
+- [Lit](#lit)
+- [Qwik](#qwik)
 - [Обычный HTML с import map](#обычный-html-с-import-map)
 - [Форма настроек AI](#форма-настроек-ai)
 - [Сборщики и тесты](#сборщики-и-тесты)
@@ -671,7 +673,7 @@ export class ShellComponent {
 
 ## Элемент `<docs-terminal>`
 
-`docsterm/element` регистрирует пользовательский элемент для Vue, Svelte, Astro, VitePress, Starlight, Hugo или обычного HTML. Он живёт в light DOM, поэтому `xterm.css` и шрифты страницы к нему применяются.
+`docsterm/element` регистрирует пользовательский элемент для страниц, у которых нет собственного компонента: фреймворков без готового компонента ([Astro и Starlight](#astro-и-starlight), [Lit](#lit), [Qwik](#qwik), любой генератор статических сайтов), старых версий фреймворков, у которых компонент есть (в разделе каждого сказано, какие версии поддерживает его компонент), и обычного HTML. Проекту на поддерживаемой версии [React](#react), [Vue](#vue), [Svelte](#svelte), [Solid](#solid), [Preact](#preact) или [Angular](#angular) лучше подойдёт соответствующий компонент. Элемент живёт в light DOM, поэтому `xterm.css` и шрифты страницы к нему применяются.
 
 ```ts
 import '@xterm/xterm/css/xterm.css'
@@ -836,7 +838,9 @@ export default defineNuxtModule({
 
 ## Astro и Starlight
 
-Компонент Astro `src/components/Terminal.astro`. Astro собирает `<script>` и выполняет его один раз на страницу, сколько бы терминалов на ней ни было.
+Компонент Astro `src/components/Terminal.astro`. Astro собирает `<script>` и выполняет его один раз на страницу, сколько бы терминалов на ней ни было. 2026-12-03 оба примера ниже запускали из упакованного пакета в сайте на Starlight (Astro 7.4.14, `@astrojs/starlight` 0.43.2), собранном для продакшена и открытом в Chromium: терминалы монтируются, `run()` завершается с кодом 0, переключатель темы доходит до них без перемонтирования, кнопка запуска выполняет свою команду, а консоль остаётся пустой.
+
+Сайт, где уже гидрируются острова Preact, Svelte, Vue или Solid, может вместо элемента взять в острове компонент этого фреймворка: [Preact в Astro](#серверный-рендеринг-и-astro), [Svelte](#svelte), [Vue](#vue) или [Solid](#solid).
 
 ```astro
 ---
@@ -847,7 +851,7 @@ interface Props {
 const { backend = 'shell', height = '300px' } = Astro.props
 ---
 
-<docs-terminal backend={backend} style={`height: ${height}`}></docs-terminal>
+<docs-terminal class="not-content" backend={backend} style={`height: ${height}`}></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -875,7 +879,7 @@ import Terminal from '../../components/Terminal.astro'
 Для бэкенда со своими файлами или командами задайте свойство из скрипта:
 
 ```astro
-<docs-terminal id="orbit-terminal" theme="auto" style="height: 320px"></docs-terminal>
+<docs-terminal id="orbit-terminal" class="not-content" theme="auto" style="height: 320px"></docs-terminal>
 
 <script>
   import '@xterm/xterm/css/xterm.css'
@@ -894,9 +898,182 @@ import Terminal from '../../components/Terminal.astro'
 
 С клиентским роутером Astro выполняйте этот код в обработчике `astro:page-load` и вызывайте очистку кнопок запуска перед сменой страницы.
 
+- **`class="not-content"` — способ Starlight отказаться от своих стилей содержимого.** Без него Starlight даёт верхний отступ каждому элементу содержимого страницы, который идёт после соседнего, а строки терминала именно соседние элементы: каждая строка оказывается на 32 пикселя ниже предыдущей вместо 16, и терминал выглядит растянутым. Сайт без Starlight может обойтись без класса.
+- **Острова.** Компоненты Vue, Svelte и Solid запускали в островах 2026-12-03 в том же Astro 7.4.14, из упакованного пакета и в боевой сборке: Vue 3.5.46 с `@astrojs/vue` 7.1.6, Svelte 5.60.0 с `@astrojs/svelte` 9.1.6, Solid 2.0.4 с `@astrojs/solid-js` 8.0.0 (`docsterm/solid`) и Solid 1.9.20 с `@astrojs/solid-js` 7.1.6 (`docsterm/solid-v1`). В серверном HTML лежит пустой хост-`<div>`, остров гидрируется на него, `run()` через хэндл выводит список файлов, а консоль остаётся пустой.
+
+## Lit
+
+Собственного компонента для Lit в docsterm нет: компонент Lit кладёт [элемент `<docs-terminal>`](#элемент-docs-terminal) в свой шаблон. 2026-12-03 пример ниже запускали из упакованного пакета с Lit 3.3.3 (тег `latest` в npm), Vite 8.4.1 и TypeScript 7.0.2, в боевой сборке, открытой в Chromium: терминал монтируется, `run()` завершается с кодом 0, смена `theme` доходит до работающего терминала без перемонтирования, удаление компонента освобождает терминал, а консоль остаётся пустой. Серверный рендеринг Lit (`@lit-labs/ssr`) не запускали.
+
+```sh
+npm install docsterm @xterm/xterm lit
+```
+
+```ts
+import '@xterm/xterm/css/xterm.css'
+import { LitElement, html } from 'lit'
+import { createRef, ref } from 'lit/directives/ref.js'
+import { defineDocsTerminal, type DocsTerminalElement, type DocsTerminalElementEventMap } from 'docsterm/element'
+import { createShellBackend } from 'docsterm/shell'
+
+defineDocsTerminal()
+
+export class ShellTutorial extends LitElement {
+  static override properties = { dark: { state: true }, status: { state: true } }
+
+  declare dark: boolean
+  declare status: string
+  readonly backend = createShellBackend({ cwd: '/project', files: { project: { 'README.md': '# orbit\n' } } })
+  readonly terminal = createRef<DocsTerminalElement>()
+
+  constructor() {
+    super()
+    this.dark = false
+    this.status = 'starting'
+  }
+
+  protected override createRenderRoot() {
+    return this
+  }
+
+  private async listFiles() {
+    const report = await this.terminal.value?.run('ls -la')
+    this.status = `ls exited with ${report?.exitCode}`
+  }
+
+  override render() {
+    return html`
+      <button type="button" @click=${() => void this.listFiles()}>list files</button>
+      <button type="button" @click=${() => (this.dark = !this.dark)}>switch theme</button>
+      <p>${this.status}</p>
+      <docs-terminal
+        ${ref(this.terminal)}
+        .backend=${this.backend}
+        theme=${this.dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        style="height: 320px"
+        @docsterm-ready=${() => (this.status = 'ready')}
+        @docsterm-error=${(event: DocsTerminalElementEventMap['docsterm-error']) => (this.status = event.detail.message)}
+      ></docs-terminal>
+    `
+  }
+}
+
+customElements.define('shell-tutorial', ShellTutorial)
+```
+
+Импортируйте модуль один раз на странице и пишите тег:
+
+```html
+<shell-tutorial></shell-tutorial>
+```
+
+- **Теневой корень и `xterm.css`.** Компонент Lit рисуется в теневой корень (shadow root), а таблица стилей, подключённая страницей, внутрь него не попадает. Элемент живёт в light DOM, поэтому его терминал лежит в том дереве, где стоит сам элемент, и `xterm.css` должна быть именно там. Если таблица стилей лежит не в том дереве, терминал всё равно работает (`run()`, тема и набор с клавиатуры работали), но выглядит сломанным: скрытое поле ввода xterm показывается как текстовая область, над первой строкой печатается ряд символов `$` из его измерительного элемента, а полоса прокрутки серая. Работают два способа:
+  - **Корень рендеринга в light DOM,** как в примере: `createRenderRoot()` возвращает сам компонент, шаблон рисуется в него, таблица стилей страницы применяется, а обычного `import '@xterm/xterm/css/xterm.css'` хватает, как в остальных рецептах. Цена — та, о которой предупреждает документация Lit: нет изоляции стилей и нет `<slot>`.
+  - **Таблица стилей внутри теневого корня.** Оставьте корень рендеринга Lit по умолчанию, удалите `createRenderRoot()` и обычный импорт таблицы стилей и отдайте компоненту текст таблицы стилей. В Vite его возвращает `?inline` (у других сборщиков свой способ импортировать файл как текст):
+
+    ```ts
+    import { LitElement, html, unsafeCSS } from 'lit'
+    import xtermCss from '@xterm/xterm/css/xterm.css?inline'
+
+    export class ShellTutorial extends LitElement {
+      static override styles = unsafeCSS(xtermCss)
+      static override properties = { dark: { state: true }, status: { state: true } }
+    ```
+
+    Остальной класс такой же, как выше. В этой сборке элемент, `run()`, тема и клавиатура вели себя так же, как в сборке с light DOM.
+- **Реактивные свойства без декораторов.** `static properties` вместе с полями `declare` и значениями по умолчанию в конструкторе не требует флагов компилятора. Обычное поле класса рядом с `static properties` (`dark = false`) затеняет аксессор Lit, когда компилятор выдаёт поля классов, а это умолчание TypeScript начиная с `target: ES2022`: свойство остаётся, но его изменение не замечается, и кнопка темы выше ничего не делала (проверено).
+- **Постоянный бэкенд.** Поле класса создаёт его один раз на экземпляр компонента. `.backend=${this.backend}` — привязка свойства, а другой объект перемонтирует терминал и стирает сеанс. Остальные свойства элемента, значения которых объекты (`ai`, `pageContext`, `onEvent`, объект `TerminalTheme` в `theme`), задаются так же, с точкой впереди; строки вроде `theme="auto"` и `locale` — обычные атрибуты и обновляют работающий терминал.
+- **События.** `@docsterm-ready` и `@docsterm-error` — обычные привязки событий на элементе. Lit не типизирует их по элементу, поэтому в примере обработчик ошибки типизирован через `DocsTerminalElementEventMap`. `docsterm-error` приходит для фаз `init`, `run` и `ai`; с бэкендом, у которого `init()` бросает ошибку, строка состояния показала её сообщение.
+- **Когда компонент уходит.** Удаление со страницы (`remove()`, роутер, покинувший маршрут, условный шаблон) отсоединяет элемент, и он освобождает терминал через микрозадачу: `terminal` становится `null`, DOM xterm удаляется, а ждущий или следующий `run()` отклоняется с `AbortError`. Компонент, возвращённый после этого, монтирует новый терминал с пустым экраном; перенесённый к другому родителю в пределах одной задачи сохраняет свой терминал.
+
+## Qwik
+
+Собственного компонента для Qwik в docsterm тоже нет. Компонент Qwik рисует на сервере пустой [элемент `<docs-terminal>`](#элемент-docs-terminal), а терминал запускается в браузере, когда страница загрузилась. 2026-12-03 пример ниже запускали из упакованного пакета с Qwik и Qwik City 1.20.4 (теги `latest` у `@builder.io/qwik` и `@builder.io/qwik-city`), Vite 7.3.7 (новейший из тех, что принимает Qwik 1.20.4, `>=5 <8`) и TypeScript 5.4.5 из стартового шаблона `npm create qwik@latest empty`, в боевой сборке с серверным рендерингом, открытой в Chromium: в серверном HTML лежит пустой хост и нет терминала, терминал монтируется после возобновления страницы, `run()` завершается с кодом 0, смена темы доходит до него без перемонтирования, уход со страницы через `<Link>` освобождает его, а консоль остаётся пустой. Qwik 2 в тот день был релиз-кандидатом (`@qwik.dev/core` 2.0.0-rc.5) и не запускался.
+
+```sh
+npm install docsterm @xterm/xterm
+```
+
+`src/components/shell-tutorial/shell-tutorial.tsx`:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { component$, useSignal, useVisibleTask$ } from '@builder.io/qwik'
+import { defineDocsTerminal, type DocsTerminalElement } from 'docsterm/element'
+import { createShellBackend } from 'docsterm/shell'
+
+export const ShellTutorial = component$(() => {
+  const terminal = useSignal<DocsTerminalElement>()
+  const dark = useSignal(false)
+  const status = useSignal('starting')
+
+  useVisibleTask$(
+    () => {
+      const element = terminal.value
+      if (!element) return
+      defineDocsTerminal()
+      element.addEventListener('docsterm-ready', () => (status.value = 'ready'))
+      element.addEventListener('docsterm-error', (event) => (status.value = event.detail.message))
+      element.backend = createShellBackend({ cwd: '/project', files: { project: { 'README.md': '# orbit\n' } } })
+    },
+    { strategy: 'document-ready' },
+  )
+
+  useVisibleTask$(
+    ({ track }) => {
+      const theme = track(() => (dark.value ? 'dark' : 'light'))
+      if (terminal.value) terminal.value.theme = theme
+    },
+    { strategy: 'document-ready' },
+  )
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick$={async () => {
+          const report = await terminal.value?.run('ls -la')
+          status.value = `ls exited with ${report?.exitCode}`
+        }}
+      >
+        list files
+      </button>
+      <button type="button" onClick$={() => (dark.value = !dark.value)}>
+        switch theme
+      </button>
+      <p>{status.value}</p>
+      <docs-terminal ref={terminal} aria-label="Project shell" style="height: 320px" />
+    </>
+  )
+})
+```
+
+`src/routes/index.tsx`:
+
+```tsx
+import { component$ } from '@builder.io/qwik'
+import { ShellTutorial } from '../components/shell-tutorial/shell-tutorial'
+
+export default component$(() => (
+  <>
+    <h1>Getting started</h1>
+    <ShellTutorial />
+  </>
+))
+```
+
+- **Какой хук монтирует.** `useVisibleTask$`: на сервере он не выполняется никогда, и именно в нём элемент определяется и получает бэкенд. `{ strategy: 'document-ready' }` запускает его, как только страница загрузилась. Стратегия по умолчанию ждёт, пока первый элемент компонента окажется в видимой области; до тех пор `<docs-terminal>` — неизвестный тег без `run()`, и вызов откуда-то ещё на странице падает с `TypeError: … .run is not a function` (проверено на компоненте с терминалом ниже границы экрана и кнопке над ним).
+- **Где можно определять элемент.** Импорт `docsterm/element` и `docsterm/shell` в начале файла безопасен при серверном рендеринге: любой вход импортируется в Node, а `defineDocsTerminal()` там ничего не делает. Но вызывайте её в видимой задаче. Тело компонента не выполняется заново в браузере, когда страница возобновляется, поэтому `defineDocsTerminal()` в теле там ничего не определила: элемент остался неизвестным, и терминал не смонтировался (проверено).
+- **Что нельзя сериализовать.** Qwik записывает состояние страницы в HTML: сигналы, хранилища и каждую переменную, которую захватывает замыкание `$`. У бэкенда есть функции и приватное состояние, которые записать нельзя. Все три способа держать его в компоненте не сработали: `useSignal(createShellBackend())` роняет серверный рендеринг с `Code(3): Only primitive and object literals can be serialized` (в боевой сборке — просто `Code(3)`); `const backend = createShellBackend()`, захваченный видимой задачей, тоже, с `Value cannot be serialized in _.init, because it's a function named "init"`; а `useSignal(noSerialize(backend))` рисуется на сервере, но приходит в браузер как `undefined`, и ничего не монтируется. Создавайте бэкенд внутри видимой задачи и отдавайте его свойству `backend` элемента, как в примере: в сигнале ничего не хранится.
+- **События.** Атрибуты `on…$` в Qwik не услышали `docsterm-ready`: сервер записал на элемент `on:docsterm-ready`, но загрузчик Qwik слушает событие `docstermReady`, которого элемент никогда не отправляет (`onDocsterm-ready$` и `on-docsterm-ready$` повели себя одинаково, а строка состояния осталась на `starting`). Добавляйте слушатели в видимой задаче, как в примере; `DocsTerminalElement` типизирует `addEventListener`, так что `event.detail` типизирован. Элемент уходит вместе с компонентом, а с ним и его слушатели.
+- **Типы.** `useSignal<DocsTerminalElement>()` вместе с `ref={terminal}` типизирован. Типы JSX в Qwik не знают атрибута `theme` у пользовательского элемента (`TS2322: … Property 'theme' does not exist on type '{} & HTMLAttributes<DocsTerminalElement>'`), поэтому вторая видимая задача отслеживает сигнал `dark` и задаёт свойство `theme`. Свойство, заданное до вызова `defineDocsTerminal()`, подхватывается, когда элемент обновляется.
+- **Серверный рендеринг.** Сервер отправляет `<docs-terminal aria-label="Project shell" style="height: 320px"></docs-terminal>` и ничего внутри; Qwik City встраивает `xterm.css` в `<head>`. Сигнал, прочитанный в теле компонента вне JSX, заново рисует компонент, а терминал внутри `<docs-terminal>` остаётся на месте (проверено).
+- **Когда компонент уходит.** Клиентская навигация через `<Link>` удаляет элемент, и он освобождает терминал: ждущий или следующий `run()` отклоняется с `AbortError`. Возвращение монтирует новый терминал с новым сеансом, потому что видимая задача создаёт бэкенд заново.
+
 ## Обычный HTML с import map
 
-Без сборки: import map сообщает браузеру, где лежат docsterm и его зависимости. Фиксируйте точные версии.
+Без сборки: import map сообщает браузеру, где лежат docsterm и его зависимости. Фиксируйте точные версии. 2026-12-03 эту страницу открывали в Chromium ровно как написано, один раз с упакованным пакетом вместо `docsterm@0.8.0` и один раз с опубликованным `docsterm@0.8.0` с jsDelivr: терминал монтируется, кнопка запуска выполняет `ls /project`, и в её выводе есть `notes.txt`, `run()` завершается с кодом 0, смена атрибута `theme` доходит до терминала без перемонтирования, удаление элемента освобождает его, а консоль остаётся пустой.
 
 ```html
 <!doctype html>
@@ -941,7 +1118,7 @@ import Terminal from '../../components/Terminal.astro'
 
 - Собственные модули docsterm импортируют друг друга по относительным путям, поэтому записи нужны только «голым» именам: всегда `@xterm/xterm`, `@xterm/addon-fit` и `@xterm/addon-unicode11`, а для бэкенда JavaScript ещё `acorn`. Встроенные бэкенды из атрибута `backend="…"` загружают свои модули относительно `dist/element/index.js` и записей не требуют.
 - Бэкенд Python загружает среду с jsDelivr по URL, ему запись тоже не нужна.
-- Для `docsterm/react` и `docsterm/anthropic` нужно сопоставить `react` и `@anthropic-ai/sdk` с их сборками в виде ES-модулей; для них лучше взять сборщик.
+- `docsterm/anthropic` и компоненты (`docsterm/react`, `docsterm/vue`, `docsterm/svelte`, `docsterm/solid`, `docsterm/solid-v1`, `docsterm/preact` и `docsterm/angular`) импортируют `@anthropic-ai/sdk` и свой фреймворк по «голому» имени (`react`, `vue`, `svelte`, `solid-js`, `preact`, `@angular/core`), так что каждому понадобились бы записи с их сборками в виде ES-модулей; для них лучше взять сборщик.
 
 ## Форма настроек AI
 

@@ -1023,7 +1023,7 @@ if (element) {
 - Events `docsterm-ready`, `docsterm-error` and `docsterm-event` are `CustomEvent`s with the [event](#control-api) as `detail`; they bubble and cross shadow roots. `docsterm-error` fires for every error phase, so check `detail.phase === 'init'` for start-up failures. `addEventListener` is typed for these events, and `document.querySelector('docs-terminal')` returns a `DocsTerminalElement`.
 - The element uses light DOM: load `@xterm/xterm/css/xterm.css` on the page and give the element a height. It is `display: block` unless your CSS sets a display.
 
-The full reference and the Vue, Astro/Starlight and plain-HTML recipes are in [docs/embedding.md](./embedding.md#the-docs-terminal-element).
+The full reference and the Astro/Starlight, Lit, Qwik and plain-HTML recipes are in [docs/embedding.md](./embedding.md#the-docs-terminal-element).
 
 ## Widget options
 

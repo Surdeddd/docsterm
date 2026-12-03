@@ -266,7 +266,7 @@ const en: PageStrings = {
   packagesTitle: 'One package, {count} {unit}',
   packagesUnit: { one: 'entry point', other: 'entry points' },
   packagesLead:
-    'Install docsterm once and import only what you use. The Anthropic SDK and React are optional peers, and Python loads from a CDN only when a reader starts it - skip an entry point and its dependency never lands in your bundle.',
+    'Install docsterm once and import only what you use. The Anthropic SDK and the framework packages (React, Vue, Svelte, Solid, Preact, Angular) are optional peers, and Python loads from a CDN only when a reader starts it - skip an entry point and its dependency never lands in your bundle.',
   packagesHref: 'https://github.com/Surdeddd/docsterm/blob/main/docs/reference.md',
   packageBodies: {
     docsterm: 'The widget: terminal UI, session logic, i18n, themes, page context, run buttons.',
@@ -282,10 +282,10 @@ const en: PageStrings = {
     'docsterm/vue': 'The Vue component: options as props, events and a handle through a template ref.',
     'docsterm/svelte': 'A Svelte action and a Svelte component around it.',
     'docsterm/solid': 'The Solid 2 component: options as props, callbacks and a ref handle.',
-    'docsterm/solid-v1': 'The same component for Solid 1.9 and SolidStart.',
+    'docsterm/solid-v1': 'The same component for Solid 1 (1.8.2 and later) and SolidStart.',
     'docsterm/preact': 'The Preact component for Preact 10 and 11, with the same surface as the React one.',
     'docsterm/angular': 'The standalone Angular component: options as inputs, notifications as outputs, the handle as public methods.',
-    'docsterm/element': 'A <docs-terminal> web component for Vue, Svelte, Astro and plain HTML.',
+    'docsterm/element': 'A <docs-terminal> web component for frameworks without a component of their own, and plain HTML.',
   },
   footerTagline: 'An embeddable AI terminal for documentation.',
   footerBy: 'built by',
@@ -442,7 +442,7 @@ const ru: PageStrings = {
   packagesTitle: 'Один пакет, {count} {unit}',
   packagesUnit: { one: 'вход', few: 'входа', many: 'входов', other: 'входа' },
   packagesLead:
-    'Ставится docsterm один раз, импортируется только то, что нужно. Anthropic SDK и React - опциональные peer-зависимости, а Python грузится с CDN, только когда читатель его запускает: не импортируешь вход - его зависимость не попадает в бандл.',
+    'Ставится docsterm один раз, импортируется только то, что нужно. Anthropic SDK и пакеты фреймворков (React, Vue, Svelte, Solid, Preact, Angular) - опциональные peer-зависимости, а Python грузится с CDN, только когда читатель его запускает: не импортируешь вход - его зависимость не попадает в бандл.',
   packagesHref: 'https://github.com/Surdeddd/docsterm/blob/main/docs/reference.ru.md',
   packageBodies: {
     docsterm: 'Виджет: интерфейс терминала, логика сессии, i18n, темы, контекст страницы, кнопки запуска.',
@@ -458,10 +458,10 @@ const ru: PageStrings = {
     'docsterm/vue': 'Компонент для Vue: опции как пропсы, события и хэндл через template ref.',
     'docsterm/svelte': 'Action для Svelte и Svelte-компонент поверх него.',
     'docsterm/solid': 'Компонент для Solid 2: опции как пропсы, колбэки и хэндл через ref.',
-    'docsterm/solid-v1': 'Тот же компонент для Solid 1.9 и SolidStart.',
+    'docsterm/solid-v1': 'Тот же компонент для Solid 1 (с 1.8.2) и SolidStart.',
     'docsterm/preact': 'Компонент для Preact 10 и 11 с той же поверхностью, что у React-компонента.',
     'docsterm/angular': 'Standalone-компонент для Angular: опции как входы, уведомления как выходы, хэндл в виде публичных методов.',
-    'docsterm/element': 'Веб-компонент <docs-terminal> для Vue, Svelte, Astro и обычного HTML.',
+    'docsterm/element': 'Веб-компонент <docs-terminal> для фреймворков без собственного компонента и обычного HTML.',
   },
   footerTagline: 'Встраиваемый AI-терминал для документации.',
   footerBy: 'сделал',

@@ -27,7 +27,7 @@ npm install docsterm @xterm/xterm
 
 `docsterm` зависит от `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-unicode11` и `acorn`. `@xterm/xterm` стоит добавить и в свои зависимости: ваше приложение импортирует его таблицу стилей, а сам виджет `@xterm/xterm/css/xterm.css` не подключает.
 
-Один пакет, одиннадцать входов. Импортируйте только нужное; необязательный peer-пакет нужен лишь тому входу, который им пользуется.
+Один пакет, семнадцать входов. Импортируйте только нужное; необязательный peer-пакет нужен лишь тому входу, который им пользуется.
 
 | Импорт | Что это | Что доустановить |
 | --- | --- | --- |
@@ -41,7 +41,13 @@ npm install docsterm @xterm/xterm
 | `docsterm/anthropic` | Провайдер AI на Anthropic SDK, ключ читателя | `@anthropic-ai/sdk` (>= 0.50.1) |
 | `docsterm/openai` | Провайдер AI для любого OpenAI-совместимого API, чистый `fetch` | — |
 | `docsterm/react` | React-компонент `<DocsTerminal>` | `react` (>= 18) |
-| `docsterm/element` | Пользовательский элемент `<docs-terminal>` для любого фреймворка и обычного HTML | — |
+| `docsterm/vue` | Компонент `<DocsTerminal>` для Vue, [руководство](docs/embedding.ru.md#vue) | `vue` (>= 3.3) |
+| `docsterm/svelte` | Компонент `DocsTerminal` для Svelte и действие `docsTerminal`, [руководство](docs/embedding.ru.md#svelte) | `svelte` (>= 4) |
+| `docsterm/solid` | Компонент `<DocsTerminal>` для Solid 2, [руководство](docs/embedding.ru.md#solid) | `solid-js` и `@solidjs/web` (>= 2) |
+| `docsterm/solid-v1` | Тот же компонент для Solid 1 и SolidStart, [руководство](docs/embedding.ru.md#solid-1-и-solidstart) | `solid-js` (>= 1.8.2, < 2) |
+| `docsterm/preact` | Компонент `<DocsTerminal>` для Preact, [руководство](docs/embedding.ru.md#preact) | `preact` (>= 10.7.2) |
+| `docsterm/angular` | Standalone-компонент `DocsTerminalComponent` для Angular, [руководство](docs/embedding.ru.md#angular) | `@angular/core` (>= 18) |
+| `docsterm/element` | Пользовательский элемент `<docs-terminal>` для фреймворков без компонента и обычного HTML, [руководство](docs/embedding.ru.md#элемент-docs-terminal) | — |
 
 Любой вход импортируется в Node без DOM (серверная сборка Docusaurus, Next.js, VitePress и Astro), у пакета `"sideEffects": false`. Типы находятся при разрешении модулей `bundler`, `nodenext` и `node10`; типам React нужен TypeScript 4.4 или новее.
 
@@ -80,7 +86,7 @@ export function PythonTutorial() {
 }
 ```
 
-В любом другом фреймворке и в обычном HTML — пользовательский элемент:
+Во фреймворке без собственного компонента (в таблице выше он есть для Vue, Svelte, Solid, Preact и Angular) и в обычном HTML — пользовательский элемент:
 
 ```html
 <docs-terminal backend="shell" theme="auto" style="height: 280px"></docs-terminal>
@@ -93,7 +99,7 @@ import { defineDocsTerminal } from 'docsterm/element'
 defineDocsTerminal()
 ```
 
-Рецепты для Docusaurus, Next.js, Vue/VitePress, Astro/Starlight, обычного HTML с import map и Vite: [docs/embedding.ru.md](./docs/embedding.ru.md).
+Руководства по каждому компоненту и рецепты для Docusaurus, Next.js, Nuxt, VitePress, SvelteKit, Astro/Starlight, Lit, Qwik, обычного HTML с import map и Vite: [docs/embedding.ru.md](./docs/embedding.ru.md).
 
 ## Что где выполняется
 
