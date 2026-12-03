@@ -427,7 +427,7 @@ export function ShellTutorial() {
 
 #### Server rendering and SolidStart
 
-Importing `docsterm/solid-v1` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration. The `ref` callback is called during the server render too, where there is no terminal: a `run()` made inside it is rejected with an `AbortError` when the render ends, so start commands from the browser, for example from an event handler or `onMount`. A backend that must not load on the server is imported from `onMount`, which does not run on the server:
+Importing `docsterm/solid-v1` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration. The `ref` callback is called during the server render too and receives the handle, but there is no terminal there: a `run()` made inside it never settles, so start commands from the browser, for example from an event handler or `onMount`. A backend that must not load on the server is imported from `onMount`, which does not run on the server:
 
 ```tsx
 import '@xterm/xterm/css/xterm.css'
@@ -499,7 +499,7 @@ export function ShellTutorial() {
 
 #### Server rendering in Solid 2
 
-Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration. `clientOnly` is not needed. The `ref` callback is called during the server render too, where there is no terminal: a `run()` made inside it never settles, so start commands from the browser, for example from an event handler or `onSettled`. A backend that must not load on the server is imported in the browser from `onSettled`, which does not run on the server:
+Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration. `clientOnly` is not needed. The `ref` callback is called during the server render too and receives the handle, but there is no terminal there: a `run()` made inside it never settles, so start commands from the browser, for example from an event handler or `onSettled`. A backend that must not load on the server is imported in the browser from `onSettled`, which does not run on the server:
 
 ```tsx
 import '@xterm/xterm/css/xterm.css'

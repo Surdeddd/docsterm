@@ -848,7 +848,7 @@ All three are read when they are called, so the newest function runs and replaci
 
 Calls made before the terminal exists, for example from the `ref` callback or while `backend` is `undefined`, wait for it in order.
 
-- Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration, and `clientOnly` is not needed. The `ref` callback is called during the server render too, where there is no terminal: a `run()` made inside it never settles in `docsterm/solid` and is rejected with an `AbortError` when the render ends in `docsterm/solid-v1`, so start commands from the browser (an event handler, `onMount` in `docsterm/solid-v1`, `onSettled` in `docsterm/solid`).
+- Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration, and `clientOnly` is not needed. The `ref` callback is called during the server render too and receives the handle, but there is no terminal there: a `run()` made inside it never settles, so start commands from the browser (an event handler, `onMount` in `docsterm/solid-v1`, `onSettled` in `docsterm/solid`).
 - Do not destructure `props` in a wrapper component, and keep the backend in the component body or at module level: the body runs once, and a new `backend` object remounts the terminal.
 
 ## Preact
