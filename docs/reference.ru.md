@@ -779,11 +779,143 @@ npm install docsterm @xterm/xterm
 
 ## Solid
 
-`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+`docsterm/solid` — компонент для Solid 2 (`solid-js` и `@solidjs/web` 2.x), а `docsterm/solid-v1` — тот же компонент для Solid 1 (1.8.2 и более поздние 1.x, SolidStart). Пропсы, уведомления, хэндл и атрибуты хоста одинаковы; поддерживаемые версии и прогоны за ними, ошибки неверной пары и рецепт для SolidStart — в [руководстве по встраиванию](./embedding.ru.md#solid).
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+Для Solid 1 ставьте только `solid-js` и импортируйте из `docsterm/solid-v1`.
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+| Проп | Тип | Примечания |
+| --- | --- | --- |
+| `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению и могут быть store; терминал получает простую копию. |
+| `welcome` | `string` | Читается при монтировании. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Получает хэндл, когда компонент создан. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (и `classList` в `docsterm/solid-v1`) | типы атрибутов Solid | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. |
+
+| Уведомление | Получает | Когда |
+| --- | --- | --- |
+| `onReady(terminal)` | `DocsTerminal` | Показано первое приглашение. |
+| `onError(error)` | причину | Монтирование не удалось; без него ошибка уходит в `console.error`. |
+| `onEvent(event)` | `DocsTerminalEvent`, см. [Управляющий API](#управляющий-api) | Каждое событие. |
+
+Все три читаются в момент вызова, поэтому запускается самая новая функция, а замена любой из них терминал не затрагивает.
+
+| Хэндл | Примечания |
+| --- | --- |
+| `run(text)` | Возвращает `Promise<RunReport>`; после уничтожения компонента отклоняется с `AbortError`. |
+| `insert(text)`, `focus()`, `clear()` | Делают то, что описывает [управляющий API](#управляющий-api); после уничтожения компонента игнорируются. |
+| `element` | Только для чтения: элемент терминала, а без него — хост-`div`, когда он уже на странице; до этого и после — `null`. |
+
+Вызовы до появления терминала, например из колбэка `ref` или пока `backend` равен `undefined`, ждут его по порядку.
+
+- Импорт `docsterm/solid` на сервере не трогает DOM, а рендер даёт только пустой хост-`<div>`; терминал монтируется в браузере после гидрации, `clientOnly` не нужен.
+- Не деструктурируйте `props` в обёртке и держите бэкенд в теле компонента или на уровне модуля: тело выполняется один раз, а новый объект `backend` перемонтирует терминал.
 
 ## Preact
 
-`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+`docsterm/preact` — компонент для Preact 10.7.2 и более поздних 10.x и для Preact 11 (поддерживаемые версии и прогоны за ними — в [руководстве по встраиванию](./embedding.ru.md#preact)) с теми же пропсами и хэндлом, что у [React-компонента](#react); рецепты, включая Astro, есть в руководстве.
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+| Проп | Тип | Примечания |
+| --- | --- | --- |
+| `backend` | `Backend` | Может быть `undefined`, например пока он грузится через `import()`: до его появления ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал. Новый объект перемонтирует терминал и стирает сеанс, поэтому создавайте его один раз: `useState(() => createXBackend())` или на уровне модуля. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. |
+| `welcome` | `string` | Читается при монтировании. |
+| `ref` | `Ref<DocsTerminalHandle>` | Ref-объект или функция, на обеих версиях; функция получает `null` при размонтировании, ref-объект получает `null` только на Preact 11. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Длину в `style` пишите строкой: Preact 10 добавляет `px` к числу, а Preact 11 нет. |
+
+| Уведомление | Получает | Когда |
+| --- | --- | --- |
+| `onReady(terminal)` | `DocsTerminal` | Показано первое приглашение. |
+| `onError(error)` | причину | Монтирование не удалось; без него ошибка уходит в `console.error`. |
+| `onEvent(event)` | `DocsTerminalEvent`, см. [Управляющий API](#управляющий-api) | Каждое событие. |
+
+Все три читаются в момент вызова, поэтому запускается самая новая функция, а встроенная стрелка терминал не затрагивает.
+
+| Хэндл | Примечания |
+| --- | --- |
+| `run(text)` | Возвращает `Promise<RunReport>`; после размонтирования отклоняется с `AbortError`. |
+| `insert(text)`, `focus()`, `clear()` | Делают то, что описывает [управляющий API](#управляющий-api); после размонтирования игнорируются. |
+| `element` | Только для чтения: элемент терминала, а без него — хост-`div`; после размонтирования `null`. |
+
+Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его по порядку.
+
+- Импорт `docsterm/preact` на сервере не трогает DOM, а `preact-render-to-string` рисует только пустой хост-`<div>`; терминал монтируется, когда компонент гидрируется.
+- Компонент — классовый, поэтому один и тот же код обслуживает Preact 10 и 11: значение `ref` — экземпляр компонента (Preact 10 привязывает его сам, Preact 11 передаёт `ref` как проп, и docsterm привязывает его сам). Он импортирует только `preact`: без `forwardRef`, без `preact/compat`, без alias.
 
 ## Angular
 

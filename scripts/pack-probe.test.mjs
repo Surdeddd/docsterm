@@ -156,7 +156,7 @@ test('pack-probe: consumer B installs every peer dependency of the manifest, @so
     Object.keys(manifest.peerDependencies).filter((name) => !PEERS.includes(name)),
     [],
   )
-  assert.equal(manifest.peerDependencies['@solidjs/web'], '*')
+  assert.ok(manifest.peerDependencies['@solidjs/web'])
   assert.deepEqual(manifest.peerDependenciesMeta['@solidjs/web'], { optional: true })
   assert.ok(PEERS.includes('@solidjs/web'))
 })

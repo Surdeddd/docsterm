@@ -363,11 +363,235 @@ Svelte 4 слушает события вместо колбэк-пропсов:
 
 ## Solid
 
-`docsterm/solid` экспортирует компонент для Solid: опции как пропсы, колбэк-пропсы для уведомлений и хэндл через ref.
+Выбирайте вход по мажорной версии `solid-js` в вашем проекте. Пропсы, уведомления, хэндл и атрибуты хоста у обоих одинаковые.
+
+| Ваш проект | Импорт | Что поставить рядом с docsterm |
+| --- | --- | --- |
+| Solid 1 (1.8.2 и более поздние 1.x), SolidStart | `docsterm/solid-v1` | `solid-js` |
+| Solid 2 | `docsterm/solid` | `solid-js` и `@solidjs/web` |
+
+Пакет объявляет `solid-js` и `@solidjs/web` необязательными peer-пакетами с диапазоном `*`, поэтому установка docsterm никогда не отказывает из-за вашего Solid; значение имеют заявления о поддержке ниже. Неверная пара ломается при импорте входа: в проекте на Solid 1 `docsterm/solid` останавливается с `Cannot find package '@solidjs/web'` (TypeScript: `Cannot find module '@solidjs/web'`), а в проекте на Solid 2 `docsterm/solid-v1` — с `Package subpath './store' is not defined by "exports"` в `package.json` пакета `solid-js` (TypeScript: `Module '"solid-js"' has no exported member 'JSX'`).
+
+### Solid 1 и SolidStart
+
+`docsterm/solid-v1` — компонент для Solid 1. Ставьте его вместе с Solid:
+
+```sh
+npm install docsterm @xterm/xterm solid-js
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid-v1'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+- **Поддерживаются Solid 1.8.2 и более поздние 1.x.** 2026-12-03 из упакованного пакета каждая из версий 1.8.2, 1.8.10, 1.8.23, 1.9.0 и 1.9.20 прошла: монтирование терминала, реактивный атрибут хоста, тему в store, изменённую на месте, хэндл, размонтирование и проверку типов файла с примером использования в режимах разрешения `nodenext`, `bundler` и `node10`. Ниже 1.8.2 компонент всё ещё работал (монтирование, смена опции, хэндл и размонтирование прошли на 1.0.7, 1.1.7, 1.2.6, 1.3.17, 1.4.0, 1.4.8, 1.5.0, 1.5.9, 1.6.0, 1.6.16, 1.7.0, 1.7.9, 1.7.12, 1.8.0 и 1.8.1), но TypeScript не везде мог проверить типы, и причины лежат в самих пакетах Solid: на 1.7.9, 1.7.12, 1.8.0 и 1.8.1 режим `nodenext` останавливается с `error TS2834` в `solid-js/types/render/hydration.d.ts` (относительный импорт без расширения файла); на 1.4.8 `nodenext` и `bundler` сообщают `error TS7016: Could not find a declaration file for module 'solid-js'`, а на 1.0.7, 1.1.7, 1.2.6 и 1.3.17 так же отвечают все три режима. Версии 1.5.0, 1.5.9, 1.6.0, 1.6.16 и 1.7.0 проверку типов прошли чисто.
+- **Тело компонента выполняется один раз.** Создавайте бэкенд в нём или на уровне модуля. Новый объект `backend` перемонтирует терминал и стирает сеанс. Сигнал, который равен `undefined`, пока не завершится динамический `import()`, годится как `backend={backend()}`: пока значения нет, ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал.
+- **Пропсы читаются при изменении.** Пишите `theme={dark() ? 'dark' : 'light'}` и не деструктурируйте `props` в обёртке. `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` обновляют работающий терминал; `welcome` читается при монтировании. `theme` и `pageContext` сравниваются по значению, поэтому подойдёт store: после `theme={state.theme}` вызов `setState('theme', 'background', '#ffffff')` доходит до терминала, а тот всегда получает простой объект из store и никогда — его прокси.
+- **В Solid 1 сигналы обновляются сразу.** Группировки по микрозадачам, как в Solid 2, нет, поэтому две записи подряд — это два обновления: меняя бэкенд и другую опцию вместе, оберните их в `batch()`, иначе терминал сначала перемонтируется, а другую опцию получит уже после.
+- **Условные классы — через `classList`.** `class` принимает строку, а условные — `classList={{ active: isActive() }}`; оба попадают на хост-`<div>`.
+- **Колбэки.** `onReady(terminal)`, `onError(error)` (без него неудачное монтирование уходит в `console.error`) и `onEvent(event)` читаются в момент вызова, поэтому запускается самая новая функция, а замена любой из них терминалу ничего не стоит.
+- **Ref-хэндл.** `ref={(handle) => …}` получает хэндл сразу, как только компонент создан. У `DocsTerminalHandle` есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — хост-`div`, когда он уже на странице; до этого и после — `null`). Вызовы до появления терминала ждут его по порядку; после уничтожения компонента `run()` отклоняется с `AbortError`.
+- **Атрибуты хоста.** `id`, `title`, `class`, `classList`, `style`, `role`, `aria-*` и `data-*` попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`.
+
+#### Серверный рендеринг и SolidStart
+
+Импорт `docsterm/solid-v1` на сервере не трогает DOM, а рендер даёт только пустой хост-`<div>`; терминал монтируется в браузере после гидрации. Бэкенд, который нельзя грузить на сервере, импортируйте из `onMount`: на сервере он не выполняется:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal, onMount } from 'solid-js'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/solid-v1'
+
+export default function Playground() {
+  const [backend, setBackend] = createSignal<Backend>()
+  onMount(async () => {
+    const { createJavaScriptBackend } = await import('docsterm/javascript')
+    setBackend(createJavaScriptBackend())
+  })
+  return <DocsTerminal backend={backend()} theme="auto" style={{ height: '320px' }} />
+}
+```
+
+- Проверено в SolidStart: проект из шаблона `solid-start-v2/basic` с `@solidjs/start` 2.2.4 (тег `latest` на тот момент), `solid-js` 1.9.20, Vite 8.1.4 и упакованным пакетом, с компонентом на маршруте. Маршрут запускали в боевой сборке и в dev-сервере, один раз с компонентом, импортированным напрямую, и один раз за `clientOnly` из `@solidjs/start`. В обоих случаях страница показала `ready`, `run()` через хэндл записал свой результат в терминал, а консоль браузера осталась без сообщений и без предупреждений.
+- При прямом импорте в серверном HTML лежит хост-элемент (`<div data-hk="…" id="terminal" style="height:300px"></div>`), страница гидрируется на него, а терминал монтируется, когда `import()` завершился. `clientOnly` не нужен; за ним сервер не рисует ничего, и терминал появляется после импорта.
+
+### Solid 2
+
+`docsterm/solid` — компонент для Solid 2. Ставьте его вместе с peer-пакетами:
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+- **Поддерживаются Solid 2.0.0 и новее (`solid-js` и `@solidjs/web` 2.x).** 2026-12-03 из упакованного пакета каждая из версий 2.0.0 и 2.0.4 прошла: монтирование терминала, реактивный атрибут хоста, хэндл, размонтирование и смену темы без перемонтирования. Для Solid 1 есть `docsterm/solid-v1`: `@solidjs/web` для него не существует, а `onSettled`, `omit`, `merge` и `deep`, которые использует этот компонент, в solid-js 1.9.20 отсутствуют.
+- **Тело компонента выполняется один раз.** Создавайте бэкенд в нём или на уровне модуля. Новый объект `backend` перемонтирует терминал и стирает сеанс. Сигнал, который равен `undefined`, пока не завершится динамический `import()`, годится как `backend={backend()}`: пока значения нет, ничего не монтируется, а значение, вернувшееся к `undefined`, уничтожает терминал.
+- **Пропсы читаются при изменении.** Пишите `theme={dark() ? 'dark' : 'light'}` и не деструктурируйте `props` в обёртке. `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` обновляют работающий терминал; `welcome` читается при монтировании. `theme` и `pageContext` сравниваются по значению, поэтому подойдёт store: после `theme={state.theme}` вызов `setState((draft) => { draft.theme.background = '#ffffff' })` доходит до терминала, а тот всегда получает простую копию и никогда — прокси store.
+- **Колбэки.** `onReady(terminal)`, `onError(error)` (без него неудачное монтирование уходит в `console.error`) и `onEvent(event)` читаются в момент вызова, поэтому запускается самая новая функция, а замена любой из них терминалу ничего не стоит.
+- **Ref-хэндл.** `ref={(handle) => …}` получает хэндл сразу, как только компонент создан. У `DocsTerminalHandle` есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — хост-`div`, когда он уже на странице; до этого и после — `null`). Вызовы до появления терминала, например из колбэка `ref` или пока `backend` равен `undefined`, ждут его по порядку; после уничтожения компонента `run()` отклоняется с `AbortError`.
+- **Атрибуты хоста.** `id`, `title`, `class`, `style`, `role`, `aria-*` и `data-*` попадают на хост-`<div>`; `class` принимает строку, объект и массив Solid, а `style` — строку или объект. `aria-label` подписывает сам терминал, если не задан `ariaLabel`.
+
+#### Серверный рендеринг в Solid 2
+
+Импорт `docsterm/solid` на сервере не трогает DOM, а рендер даёт только пустой хост-`<div>`; терминал монтируется в браузере после гидрации. `clientOnly` не нужен. Бэкенд, который нельзя грузить на сервере, импортируйте в браузере из `onSettled`: на сервере он не выполняется:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal, onSettled } from 'solid-js'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/solid'
+
+export default function Playground() {
+  const [backend, setBackend] = createSignal<Backend>()
+  onSettled(() => {
+    void import('docsterm/javascript').then((module) => setBackend(module.createJavaScriptBackend()))
+  })
+  return <DocsTerminal backend={backend()} theme="auto" style={{ height: '320px' }} />
+}
+```
+
+- Колбэк `onSettled` возвращает ничего или функцию очистки, поэтому `async` он быть не может; цепляйте `.then()`, как выше.
+- Эту страницу проверили в полнофункциональном шаблоне Solid 2 (`solidjs/templates/solid-v2/fullstack`, он использует `@solidjs/vite-plugin` с включённым серверным рендерингом) в боевой сборке и в dev-сервере. В серверном HTML лежит `<div id="terminal" style="height:300px" …></div>`, страница гидрируется на этот элемент, терминал монтируется, когда `import()` завершился, `run()` через хэндл и смена `theme` работают, а консоль браузера остаётся пустой.
+- SolidStart: `@solidjs/start` с тегом `latest` в npm (2.2.4) работает на Solid 1.9, поэтому проект на SolidStart использует `docsterm/solid-v1` ([выше](#solid-1-и-solidstart)). Этот вход берите в приложении на Solid 2, например в шаблоне выше.
 
 ## Preact
 
-`docsterm/preact` экспортирует компонент для Preact с теми же пропсами и хэндлом, что у React-компонента.
+`docsterm/preact` — компонент для Preact 10 и 11 с теми же пропсами и хэндлом, что у React-компонента. Ставьте его вместе с Preact:
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onError={(error) => console.error(error)}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+- **Поддерживаются Preact 10.7.2 и более поздние 10.x, а также Preact 11.0.0 и новее.** Пакет объявляет `preact` необязательным peer-пакетом с диапазоном `*`, поэтому установка docsterm никогда не отказывает из-за старого Preact; это предложение и есть заявление о поддержке. 2026-12-03 из упакованного пакета каждая из версий 10.7.2, 10.11.3, 10.19.7, 10.24.3, 10.29.8, 11.0.0 и 11.2.0 прошла: монтирование терминала, смену опции, хэндл, размонтирование и проверку типов файла с примером использования в режимах разрешения `nodenext`, `bundler` и `node10`. Ниже 10.7.2 компонент всё ещё работал (монтирование, смена опции, хэндл и размонтирование прошли на 10.0.5, 10.1.1, 10.4.8, 10.5.0, 10.5.15, 10.6.0, 10.6.6, 10.7.0 и 10.7.1), но режим `nodenext` в TypeScript не нашёл собственные типы Preact на 10.4.8, 10.5.0, 10.5.15, 10.6.0, 10.6.6, 10.7.0 и 10.7.1, а `bundler` — на 10.4.8, 10.5.15, 10.6.6 и 10.7.1 (10.0.5 и 10.1.1 находились): `error TS7016: Could not find a declaration file for module 'preact'`, и она появляется на `import ... from 'preact'` в вашем коде тоже.
+- **Один компонент для обеих версий и без `preact/compat`.** Это классовый компонент, и экземпляр класса может нести хэндл в обеих версиях: Preact 10 сам привязывает `ref` классового компонента к его экземпляру, а Preact 11 передаёт `ref` как проп, и docsterm привязывает к нему экземпляр сам. Поэтому он импортирует только `preact`: без `forwardRef`, без `preact/compat`, без alias. Если в проекте уже стоит alias `react` → `preact/compat`, `docsterm/preact` и `docsterm/react` работают рядом.
+- **Тип ref одинаков на обеих версиях.** `useRef<DocsTerminalHandle | null>(null)` и `createRef<DocsTerminalHandle>()` проходят проверку типов и с типами Preact 10, и с типами Preact 11. Во время работы значение — это экземпляр компонента; опирайтесь только на члены `DocsTerminalHandle`.
+- **Держите бэкенд стабильным.** `useState(() => createXBackend())` создаёт его один раз на компонент; подойдёт и уровень модуля. Новый объект `backend` перемонтирует терминал и стирает сеанс, поэтому бэкенд, созданный прямо в рендере, перезапускается при каждой перерисовке. `backend` может быть `undefined`, пока он грузится через `import()`: до его появления ничего не монтируется.
+- **Живые пропсы.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` обновляют работающий терминал; `welcome` читается при монтировании. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. `onReady`, `onError` и `onEvent` читаются в момент вызова: запускается самая новая функция, а встроенная стрелка терминалу ничего не стоит.
+- **Ref-хэндл.** У `DocsTerminalHandle` есть `run`, `insert`, `focus`, `clear` и только для чтения `element` (элемент терминала, а без него — хост-`div`). Вызовы до появления терминала, например из layout-эффекта родителя или пока `backend` равен `undefined`, ждут его; после размонтирования `run()` отклоняется с `AbortError`. Preact 11 ставит ref-объекту `null` при размонтировании; Preact 10 оставляет в нём размонтированный экземпляр, и его методы безопасны (`run()` отклоняется, `element` равен `null`). Колбэк-ref получает `null` на обеих. В Preact 11 `useRef` требует начальное значение, поэтому `useRef<DocsTerminalHandle | null>(null)`.
+- **Атрибуты хоста.** `id`, `title`, `role`, `class`, `className`, `style`, `aria-*` и `data-*` попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`.
+- **Значения style — строки.** Preact 10 добавляет `px` к числу в объекте style, а Preact 11 нет (это переехало в `preact/compat`), поэтому `style={{ height: 320 }}` — это 320 пикселей на 10 и ничего на 11. Пишите `style="height: 320px"` или `style={{ height: '320px' }}`: на обеих версиях это одно и то же.
+
+### Серверный рендеринг и Astro
+
+Импорт `docsterm/preact` на сервере не трогает DOM, а `preact-render-to-string` рисует только пустой хост-`<div>`; терминал монтируется в браузере, когда компонент гидрируется. Бэкенд, который нельзя грузить на сервере, импортируйте из `useEffect`: на сервере он не выполняется.
+
+В Astro добавьте `@astrojs/preact`, положите компонент в гидрируемый остров и грузите бэкенд внутри острова:
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useEffect, useState } from 'preact/hooks'
+import type { Backend } from 'docsterm'
+import { DocsTerminal } from 'docsterm/preact'
+
+export default function Shell() {
+  const [backend, setBackend] = useState<Backend | undefined>()
+  useEffect(() => {
+    void import('docsterm/shell').then((module) => setBackend(module.createShellBackend()))
+  }, [])
+  return <DocsTerminal backend={backend} theme="auto" style="height: 300px" />
+}
+```
+
+```astro
+---
+import Shell from '../components/Shell.tsx'
+---
+
+<h1>Getting started</h1>
+<Shell client:load />
+```
+
+- Проверено на Astro 7.4.14, `@astrojs/preact` 6.1.6 и Preact 11.2.0 в статической сборке: в собранной странице внутри острова лежит пустой хост `<div id="terminal" style="height: 300px">`, остров гидрируется на него, терминал монтируется, когда `import()` завершился, а `run()` через хэндл работает. Единственное сообщение в консоли — отсутствующий `favicon.ico` тестового сайта.
+- Любая другая сборка на Preact подчиняется тому же правилу: компонент гидрируется как обычный компонент Preact, а бэкенд грузится там, где есть DOM и воркеры.
 
 ## Angular
 

@@ -11,6 +11,7 @@
     "src"
   ],
   "exclude": [
-    "src/angular"
+    "src/angular",
+    "src/solid-v1"
   ]
 }

@@ -8,5 +8,6 @@ export default defineConfig({
     name: 'docsterm-browser',
     include: ['test/**/*.browser.test.{ts,tsx}'],
     passWithNoTests: true,
+    server: { deps: { inline: ['solid-js', '@solidjs/web'] } },
   },
 })

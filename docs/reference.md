@@ -779,11 +779,143 @@ An action cannot return a value to the template, which is why the handle comes t
 
 ## Solid
 
-`docsterm/solid` exports a Solid component with the options as props, callback props for the notifications, and a ref handle.
+`docsterm/solid` is the component for Solid 2 (`solid-js` and `@solidjs/web` 2.x) and `docsterm/solid-v1` the same component for Solid 1 (1.8.2 and later 1.x, SolidStart). Props, notifications, handle and host attributes are the same; the supported versions and the runs behind them, the wrong-pair errors and the SolidStart recipe are in [the embedding guide](./embedding.md#solid).
+
+```sh
+npm install docsterm @xterm/xterm solid-js @solidjs/web
+```
+
+For Solid 1 install `solid-js` only and import from `docsterm/solid-v1`.
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { createSignal } from 'solid-js'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/solid'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial() {
+  const backend = createShellBackend({ cwd: '/project' })
+  const [dark, setDark] = createSignal(false)
+  let terminal: DocsTerminalHandle | undefined
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal?.run('ls -la')}>
+        list files
+      </button>
+      <button type="button" onClick={() => setDark(!dark())}>
+        switch theme
+      </button>
+      <DocsTerminal
+        ref={(handle) => {
+          terminal = handle
+        }}
+        backend={backend}
+        theme={dark() ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style={{ height: '320px' }}
+      />
+    </>
+  )
+}
+```
+
+| Prop | Type | Notes |
+| --- | --- | --- |
+| `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value and may be a store; the terminal receives a plain copy. |
+| `welcome` | `string` | Read at mount. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. |
+| `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (and `classList` in `docsterm/solid-v1`) | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
+
+| Notification | Called with | When |
+| --- | --- | --- |
+| `onReady(terminal)` | the `DocsTerminal` | The first prompt is shown. |
+| `onError(error)` | the reason | A mount fails; without it the error goes to `console.error`. |
+| `onEvent(event)` | a `DocsTerminalEvent`, see [Control API](#control-api) | Each event. |
+
+All three are read when they are called, so the newest function runs and replacing one does not touch the terminal.
+
+| Handle | Notes |
+| --- | --- |
+| `run(text)` | Returns `Promise<RunReport>`; rejects with an `AbortError` after the component is disposed. |
+| `insert(text)`, `focus()`, `clear()` | Do what the [control API](#control-api) says; ignored after the component is disposed. |
+| `element` | Read-only: the terminal's element, else the host `div` once it is on the page, `null` before and after. |
+
+Calls made before the terminal exists, for example from the `ref` callback or while `backend` is `undefined`, wait for it in order.
+
+- Importing `docsterm/solid` on the server touches no DOM, and rendering gives only the empty host `<div>`; the terminal mounts in the browser after hydration, and `clientOnly` is not needed.
+- Do not destructure `props` in a wrapper component, and keep the backend in the component body or at module level: the body runs once, and a new `backend` object remounts the terminal.
 
 ## Preact
 
-`docsterm/preact` exports a Preact component with the same props and handle as the React component.
+`docsterm/preact` is a component for Preact 10.7.2 and later 10.x and for Preact 11 (supported versions and the runs behind them: [the embedding guide](./embedding.md#preact)), with the same props and handle as [the React component](#react); the guide has the recipes, including Astro.
+
+```sh
+npm install docsterm @xterm/xterm preact
+```
+
+```tsx
+import '@xterm/xterm/css/xterm.css'
+import { useRef, useState } from 'preact/hooks'
+import type { DocsTerminalEvent } from 'docsterm'
+import { DocsTerminal, type DocsTerminalHandle } from 'docsterm/preact'
+import { createShellBackend } from 'docsterm/shell'
+
+export function ShellTutorial({ dark }: { dark: boolean }) {
+  const [backend] = useState(() => createShellBackend({ cwd: '/project' }))
+  const terminal = useRef<DocsTerminalHandle | null>(null)
+  const track = (event: DocsTerminalEvent) => {
+    if (event.type === 'error') console.warn(event.message)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void terminal.current?.run('ls -la')}>
+        list files
+      </button>
+      <DocsTerminal
+        ref={terminal}
+        backend={backend}
+        theme={dark ? 'dark' : 'light'}
+        aria-label="Project shell"
+        onEvent={track}
+        style="height: 320px"
+      />
+    </>
+  )
+}
+```
+
+| Prop | Type | Notes |
+| --- | --- | --- |
+| `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. |
+| `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value, so inline objects are fine. |
+| `welcome` | `string` | Read at mount. |
+| `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function, on both majors; a function receives `null` on unmount, a ref object is set to `null` on Preact 11 only. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: Preact 10 adds `px` to a number and Preact 11 does not. |
+
+| Notification | Called with | When |
+| --- | --- | --- |
+| `onReady(terminal)` | the `DocsTerminal` | The first prompt is shown. |
+| `onError(error)` | the reason | A mount fails; without it the error goes to `console.error`. |
+| `onEvent(event)` | a `DocsTerminalEvent`, see [Control API](#control-api) | Each event. |
+
+All three are read when they are called, so the newest function runs and an inline arrow does not touch the terminal.
+
+| Handle | Notes |
+| --- | --- |
+| `run(text)` | Returns `Promise<RunReport>`; rejects with an `AbortError` after unmount. |
+| `insert(text)`, `focus()`, `clear()` | Do what the [control API](#control-api) says; ignored after unmount. |
+| `element` | Read-only: the terminal's element, else the host `div`, `null` after unmount. |
+
+Calls made before the terminal exists, for example from a parent's layout effect or while `backend` is `undefined`, wait for it in order.
+
+- Importing `docsterm/preact` on the server touches no DOM, and `preact-render-to-string` renders only the empty host `<div>`; the terminal mounts when the component hydrates.
+- The component is a class component, so the same code serves Preact 10 and 11: the `ref` value is the component instance (Preact 10 binds it, Preact 11 passes it as a prop and docsterm binds it). It imports only `preact`: no `forwardRef`, no `preact/compat`, no alias.
 
 ## Angular
 
