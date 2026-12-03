@@ -326,15 +326,25 @@ export function usageImports(source) {
   return found
 }
 
+export function namedImportProgram(specifier, names) {
+  return [
+    ...(PRELOAD[specifier] ?? []).map((name) => `import ${JSON.stringify(name)}`),
+    `import { ${names.join(', ')} } from '${specifier}'`,
+    "process.stdout.write('ok')",
+    '',
+  ].join('\n')
+}
+
 async function checkUsageImports(dir, consumer, wanted = () => true) {
   let count = 0
   for (const usage of usageFiles().filter((name) => !name.endsWith('.d.ts') && wanted(name))) {
     for (const { specifier, names } of usageImports(readFileSync(join(USAGE_DIR, usage), 'utf8'))) {
       count += 1
       const file = `names-${count}.mjs`
-      writeFileSync(join(dir, file), `import { ${names.join(', ')} } from '${specifier}'\nprocess.stdout.write('ok')\n`)
+      writeFileSync(join(dir, file), namedImportProgram(specifier, names))
       const result = await run(process.execPath, [file], dir)
-      record(`node import { ${names.join(', ')} } from ${specifier}`, consumer, result.ok, result.ok ? `as usage/${usage}` : firstError(result.stderr))
+      const preloaded = PRELOAD[specifier] ? `, after importing ${PRELOAD[specifier].join(', ')}` : ''
+      record(`node import { ${names.join(', ')} } from ${specifier}`, consumer, result.ok, result.ok ? `as usage/${usage}${preloaded}` : firstError(result.stderr))
     }
   }
 }
@@ -411,7 +421,6 @@ async function checkTypes(dir, consumer, entries, wanted = () => true) {
   const found = (await run(process.execPath, [tsc, '--version'], dir)).stdout.trim()
   const ignored = ignoredUsageFiles()
   if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
-  const version = usageSummary(found, usages, ignored)
   const unresolved = await unresolvedUnderNode10(dir, tsc, entries)
   for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
     const checked = checkedBy(mode, entries, usages, unresolved)
@@ -432,7 +441,7 @@ async function checkTypes(dir, consumer, entries, wanted = () => true) {
     writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
     const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)
     const errors = result.stdout.split('\n').filter((line) => line.includes('error TS'))
-    const detail = result.ok ? `${version}${droppedNote(checked.dropped)}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
+    const detail = result.ok ? `${usageSummary(found, checked.usages, ignored)}${droppedNote(checked.dropped)}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
     record(`tsc --noEmit moduleResolution=${mode}`, consumer, result.ok, detail)
   }
 }
@@ -517,7 +526,7 @@ async function main(argv) {
     return SIGNAL_EXIT_CODES[stopSignal]
   }
   console.log(`docsterm pack probe: dist ${displayPath(dist)}`)
-  console.log(`A = tarball only, B = tarball + ${PEERS.join(', ')} + ${TOOLS.join(', ')}\n`)
+  console.log(`A = tarball only, B = tarball + ${PEERS.join(', ')} + ${TOOLS.join(', ')}, C = tarball + ${SOLID_1_PEER} + ${TOOLS[0]}\n`)
   printTable()
   return results.every((row) => row.ok) ? 0 : 1
 }

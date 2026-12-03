@@ -18,6 +18,7 @@ import {
   ignoredUsageFiles,
   importVerdict,
   isStub,
+  namedImportProgram,
   orphanFiles,
   PEERS,
   prepackProblems,
@@ -313,6 +314,17 @@ test('pack-probe: the names a usage file imports from an entry are the value nam
     { specifier: 'docsterm/vue', names: ['alpha', 'beta'] },
   ])
   assert.deepEqual(usageImports(''), [])
+})
+
+test('pack-probe: the names of a usage file are imported after the modules that its entry needs loaded first', () => {
+  assert.equal(
+    namedImportProgram('docsterm/angular', ['DocsTerminalComponent']),
+    ['import "@angular/compiler"', "import { DocsTerminalComponent } from 'docsterm/angular'", "process.stdout.write('ok')", ''].join('\n'),
+  )
+  assert.equal(
+    namedImportProgram('docsterm/svelte', ['DocsTerminal', 'docsTerminal']),
+    ["import { DocsTerminal, docsTerminal } from 'docsterm/svelte'", "process.stdout.write('ok')", ''].join('\n'),
+  )
 })
 
 test('pack-probe: a usage file that imports only types asks nothing of the shipped module', () => {
