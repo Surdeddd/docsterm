@@ -8,6 +8,8 @@ export interface PreactStrings {
   runStatus: string
   remount: string
   mounts: string
+  reportNone: string
+  report: string
   notificationNone: string
   notification: string
   notificationReady: string
@@ -24,6 +26,8 @@ const en: PreactStrings = {
   runStatus: 'run orbit status through the handle',
   remount: 'unmount and mount again',
   mounts: 'mounts: {count}',
+  reportNone: 'last report: none yet',
+  report: 'last report: exit {exitCode} · {firstLine}',
   notificationNone: 'last notification: none yet',
   notification: 'last notification: {text}',
   notificationReady: 'ready',
@@ -40,6 +44,8 @@ const ru: PreactStrings = {
   runStatus: 'запустить orbit status через ref',
   remount: 'убрать и смонтировать снова',
   mounts: 'монтирований: {count}',
+  reportNone: 'последний отчёт: пока нет',
+  report: 'последний отчёт: код {exitCode} · {firstLine}',
   notificationNone: 'последнее уведомление: пока нет',
   notification: 'последнее уведомление: {text}',
   notificationReady: 'готов',

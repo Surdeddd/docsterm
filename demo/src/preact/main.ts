@@ -28,6 +28,7 @@ function App() {
   const [mounted, setMounted] = useState(true)
   const [mounts, setMounts] = useState(1)
   const [notification, setNotification] = useState<string | undefined>()
+  const [report, setReport] = useState<string | undefined>()
   const backend = useMemo(() => createOrbitBackend(page.shellBanner), [mounts])
   const terminal = useRef<DocsTerminalHandle | null>(null)
 
@@ -40,7 +41,12 @@ function App() {
 
   const runStatus = () => {
     terminal.current?.focus()
-    terminal.current?.run('orbit status').catch(() => undefined)
+    terminal.current
+      ?.run('orbit status')
+      .then(({ exitCode, output }) =>
+        setReport(fill(strings.report, { exitCode, firstLine: output.split('\n')[0] ?? '' })),
+      )
+      .catch(() => undefined)
   }
 
   const remount = () => {
@@ -71,6 +77,7 @@ function App() {
       'p',
       { class: 'react-stats' },
       h('span', { id: 'preact-mounts', 'data-count': mounts }, fill(strings.mounts, { count: mounts })),
+      h('span', { id: 'preact-report' }, report ?? strings.reportNone),
       h(
         'span',
         { id: 'preact-notification' },
