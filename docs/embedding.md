@@ -671,7 +671,7 @@ export class ShellComponent {
 
 ## The `<docs-terminal>` element
 
-`docsterm/element` defines a custom element for Vue, Svelte, Astro, VitePress, Starlight, Hugo or plain HTML. It uses light DOM, so the page's `xterm.css` and fonts apply.
+`docsterm/element` defines a custom element for the pages that have no component of their own: frameworks without a ready component ([Astro and Starlight](#astro-and-starlight), [Lit](#lit), [Qwik](#qwik), any static site generator), older versions of the frameworks that have one (the section of each says which versions its component supports), and plain HTML. A project on a supported version of [React](#react), [Vue](#vue), [Svelte](#svelte), [Solid](#solid), [Preact](#preact) or [Angular](#angular) is better served by that component. The element uses light DOM, so the page's `xterm.css` and fonts apply.
 
 ```ts
 import '@xterm/xterm/css/xterm.css'

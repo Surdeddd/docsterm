@@ -1023,7 +1023,7 @@ if (element) {
 - События `docsterm-ready`, `docsterm-error` и `docsterm-event` — это `CustomEvent` с [событием](#управляющий-api) в `detail`; они всплывают и проходят сквозь теневые корни. `docsterm-error` приходит для ошибок любой фазы, так что сбои запуска отбирайте по `detail.phase === 'init'`. `addEventListener` типизирован для этих событий, а `document.querySelector('docs-terminal')` возвращает `DocsTerminalElement`.
 - Элемент живёт в light DOM: подключите на странице `@xterm/xterm/css/xterm.css` и задайте элементу высоту. Он получает `display: block`, если ваш CSS не задал другое значение.
 
-Полный справочник и рецепты для Vue, Astro/Starlight и обычного HTML — в [docs/embedding.ru.md](./embedding.ru.md#элемент-docs-terminal).
+Полный справочник и рецепты для Astro/Starlight, Lit, Qwik и обычного HTML — в [docs/embedding.ru.md](./embedding.ru.md#элемент-docs-terminal).
 
 ## Опции виджета
 

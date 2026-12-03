@@ -671,7 +671,7 @@ export class ShellComponent {
 
 ## Элемент `<docs-terminal>`
 
-`docsterm/element` регистрирует пользовательский элемент для Vue, Svelte, Astro, VitePress, Starlight, Hugo или обычного HTML. Он живёт в light DOM, поэтому `xterm.css` и шрифты страницы к нему применяются.
+`docsterm/element` регистрирует пользовательский элемент для страниц, у которых нет собственного компонента: фреймворков без готового компонента ([Astro и Starlight](#astro-и-starlight), [Lit](#lit), [Qwik](#qwik), любой генератор статических сайтов), старых версий фреймворков, у которых компонент есть (в разделе каждого сказано, какие версии поддерживает его компонент), и обычного HTML. Проекту на поддерживаемой версии [React](#react), [Vue](#vue), [Svelte](#svelte), [Solid](#solid), [Preact](#preact) или [Angular](#angular) лучше подойдёт соответствующий компонент. Элемент живёт в light DOM, поэтому `xterm.css` и шрифты страницы к нему применяются.
 
 ```ts
 import '@xterm/xterm/css/xterm.css'
