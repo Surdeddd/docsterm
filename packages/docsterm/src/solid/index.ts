@@ -12,8 +12,10 @@ import {
 } from 'solid-js'
 import { dynamic, isServer, type JSX } from '@solidjs/web'
 import {
+  COMPARED_BY_VALUE,
   createTerminalBinding,
   OPTION_NAMES,
+  PROP_OPTION_NAMES,
   terminalHandle,
   type TerminalBindingCallbacks,
   type TerminalBindingOptions,
@@ -42,20 +44,18 @@ export interface DocsTerminalProps
   onEvent?: (event: DocsTerminalEvent) => void
 }
 
-const COMPARED_BY_VALUE = new Set<string>(['theme', 'pageContext'])
+const BY_VALUE: ReadonlySet<string> = new Set(COMPARED_BY_VALUE)
 
 const NOT_FOR_HOST: readonly string[] = [...OPTION_NAMES, 'onReady', 'onError', 'ref', 'aria-label']
-
-const OPTIONS_IN_PROPS = OPTION_NAMES.filter((name) => name !== 'onEvent')
 
 const Host = dynamic(() => 'div', { static: true })
 
 function optionsOf(props: DocsTerminalProps): TerminalBindingOptions {
   const source = props as Record<string, unknown>
   const options: Record<string, unknown> = {}
-  for (const name of OPTIONS_IN_PROPS) {
+  for (const name of PROP_OPTION_NAMES) {
     const value = source[name]
-    options[name] = COMPARED_BY_VALUE.has(name) && isWrappable(value) ? deep(value) : value
+    options[name] = BY_VALUE.has(name) && isWrappable(value) ? deep(value) : value
   }
   options.ariaLabel ??= props['aria-label']
   return options as TerminalBindingOptions

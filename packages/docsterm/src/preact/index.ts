@@ -2,7 +2,7 @@ import { Component, h, type FunctionComponent, type JSX, type Ref } from 'preact
 import {
   CONTROL_NAMES,
   createTerminalBinding,
-  OPTION_NAMES,
+  PROP_OPTION_NAMES,
   terminalHandle,
   type TerminalBinding,
   type TerminalBindingCallbacks,
@@ -34,8 +34,6 @@ export interface DocsTerminalProps
   onEvent?: (event: DocsTerminalEvent) => void
 }
 
-const OPTIONS_IN_PROPS = OPTION_NAMES.filter((name) => name !== 'onEvent')
-
 const HOST_ATTRIBUTES = new Set(['id', 'title', 'role', 'class', 'className', 'style'])
 
 const isHostAttribute = (name: string): boolean =>
@@ -48,7 +46,7 @@ function splitProps(props: DocsTerminalProps) {
     if (name !== 'aria-label' && isHostAttribute(name)) host[name] = value
   }
   const options: Record<string, unknown> = {}
-  for (const name of OPTIONS_IN_PROPS) options[name] = source[name]
+  for (const name of PROP_OPTION_NAMES) options[name] = source[name]
   options.ariaLabel ??= props['aria-label']
   return { host, options: options as TerminalBindingOptions }
 }

@@ -12,7 +12,7 @@ import {
   type DoCheck,
   type OnDestroy,
 } from '@angular/core'
-import { createTerminalBinding, OPTION_NAMES, type TerminalBindingOptions } from '../binding.js'
+import { createTerminalBinding, PROP_OPTION_NAMES, type TerminalBindingOptions } from '../binding.js'
 import type { DocsTerminal } from '../index.js'
 import type {
   AIProvider,
@@ -32,11 +32,7 @@ export interface DocsTerminalHandle {
   clear(): void
 }
 
-type InputName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
-
 const hasListener = (emitter: EventEmitter<unknown>): boolean => emitter.observed ?? emitter.observers.length > 0
-
-const INPUT_NAMES = OPTION_NAMES.filter((name): name is InputName => name !== 'onEvent')
 
 @Component({
   selector: 'docsterm-terminal',
@@ -114,7 +110,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
 
   private options(): TerminalBindingOptions {
     const options: Record<string, unknown> = {}
-    for (const name of INPUT_NAMES) {
+    for (const name of PROP_OPTION_NAMES) {
       if (this[name] !== undefined) options[name] = this[name]
     }
     if (options.ariaLabel === undefined && this.ariaLabelAttribute !== undefined) {

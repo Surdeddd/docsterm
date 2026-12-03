@@ -69,10 +69,12 @@ vi.mock('../src/index', async (importOriginal) => {
 })
 
 import {
+  COMPARED_BY_VALUE,
   CONTROL_NAMES,
   createTerminalBinding,
   LIVE_OPTIONS,
   OPTION_NAMES,
+  PROP_OPTION_NAMES,
   terminalHandle,
   type TerminalBinding,
   type TerminalHandle,
@@ -681,6 +683,26 @@ describe('createTerminalBinding', () => {
       9,
       11,
       ['run', 'insert', 'focus', 'clear'],
+    ])
+  })
+
+  it('shares the options compared by value and the options an adapter takes as props', () => {
+    expectTypeOf<(typeof COMPARED_BY_VALUE)[number]>().toExtend<(typeof LIVE_OPTIONS)[number]>()
+    expectTypeOf<(typeof PROP_OPTION_NAMES)[number]>().toEqualTypeOf<Exclude<keyof DocsTerminalOptions, 'onEvent'>>()
+    expect([[...COMPARED_BY_VALUE], [...PROP_OPTION_NAMES]]).toEqual([
+      ['theme', 'pageContext'],
+      [
+        'backend',
+        'ai',
+        'locale',
+        'theme',
+        'fontFamily',
+        'fontSize',
+        'pageContext',
+        'welcome',
+        'ariaLabel',
+        'screenReaderMode',
+      ],
     ])
   })
 })
