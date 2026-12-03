@@ -214,6 +214,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   const localeFor = (locale?: Locale): Locale => locale ?? host?.locale ?? 'en'
   const messagesFor = (locale?: Locale): Messages => getMessages(localeFor(locale))
   const supports = (feature: string): boolean => features.has(feature)
+  const currentPrompt = (): string => serverPrompt ?? options.prompt ?? '$ '
 
   const send = (message: ClientMessage): boolean => {
     if (keys !== '') flushKeys()
@@ -292,7 +293,11 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
   const exit = (id: number | undefined, code: number, prompt: string | undefined): void => {
     const index = abandonedIndex(id)
     const run = index === -1 ? owner(id) : null
-    if (prompt !== undefined && supports('prompt') && (index !== -1 || run)) serverPrompt = promptOf(prompt)
+    if (prompt !== undefined && supports('prompt') && (index !== -1 || run)) {
+      const shown = currentPrompt()
+      serverPrompt = promptOf(prompt)
+      if (active === null && currentPrompt() !== shown) host?.promptChanged?.()
+    }
     if (index !== -1) {
       abandoned.splice(index, 1)
       return
@@ -510,7 +515,7 @@ export function createWebSocketBackend(options: WebSocketBackendOptions): Backen
     continuationPrompt: '> ',
 
     get prompt(): string {
-      return serverPrompt ?? options.prompt ?? '$ '
+      return currentPrompt()
     },
 
     init(backendHost: BackendHost): Promise<void> {
