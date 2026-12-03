@@ -86,6 +86,7 @@ export function PythonPlayground({ locale }: { locale: 'en' | 'ru' }) {
 }
 ```
 
+- **Supported versions.** React 18 and newer. `react` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the React version you have, an older one included; the component is not promised below React 18, and a page on an older React can use the [`<docs-terminal>` element](#the-docs-terminal-element).
 - **Keep the backend stable.** `useState(() => createXBackend())` creates it once per component; module scope also works. The component remounts the terminal whenever the `backend` prop is a different object, so `backend={createPyodideBackend()}` inline would restart Python on every re-render.
 - **StrictMode** mounts, unmounts and mounts again in development. The result is one working terminal; the backend is disposed and started again when needed.
 - **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update the running terminal. `theme` and `pageContext` objects are compared by value, so inline objects are fine; an inline `onEvent` arrow costs one cheap update per render. `welcome` is read only at mount.
@@ -1124,7 +1125,7 @@ No build step: an import map tells the browser where docsterm and its dependenci
 
 ## An AI settings form
 
-Readers bring their own keys. Store a key where the provider reads it, then give the terminal a new provider; no reload is needed.
+Readers bring their own keys. Store a key where the provider reads it, then give the terminal a new provider; no reload is needed. `docsterm/anthropic` needs `@anthropic-ai/sdk` 0.50.1 or newer, which you install yourself: it is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the SDK version you have.
 
 ```ts
 import { keyStore, type DocsTerminal } from 'docsterm'

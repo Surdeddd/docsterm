@@ -407,7 +407,7 @@ Both providers build the same prompts, with bounded input: the page title is cut
 
 ### Anthropic
 
-`createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request.
+`createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request. Supported: `@anthropic-ai/sdk` 0.50.1 and newer, which you install yourself. The peer dependency is optional with the range `*`, so installing docsterm never conflicts with the SDK version you have.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -619,6 +619,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 }
 ```
 
+- Supported versions: React 18 and newer. `react` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the React version you have, an older one included; the component is not promised below React 18, and a page on an older React can use [the element](#the-docs-terminal-element).
 - Props are the [widget options](#widget-options) plus `onReady(terminal)`, `onError(error)` and the container attributes `id`, `title`, `role`, `className`, `style`, `aria-*` and `data-*`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. A backend created inline in render remounts on every re-render.
 - `backend` may be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
