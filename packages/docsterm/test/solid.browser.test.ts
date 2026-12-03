@@ -242,6 +242,17 @@ describe('DocsTerminal solid component', () => {
     expect(warnings).toEqual([])
   })
 
+  it('does not turn onReady and onError into listeners of the host div', async () => {
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const { host } = mountTerminal({ backend, onReady, onError })
+    host?.dispatchEvent(new Event('ready'))
+    host?.dispatchEvent(new Event('error'))
+    host?.dispatchEvent(new CustomEvent('ready', { detail: 1 }))
+    await settle()
+    expect([onReady.mock.calls, onError.mock.calls]).toEqual([[], []])
+  })
+
   it('applies host attributes that change later and drops the ones that are removed', () => {
     const [title, setTitle] = createSignal<string | undefined>('first')
     const [active, setActive] = createSignal(false)
