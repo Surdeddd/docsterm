@@ -40,8 +40,8 @@ test('tooling: every Vitest configuration file of a package is in the root type-
   )
 })
 
-test('tooling: the docsterm package has no test script of its own, so tests run from the root with every project', () => {
+test('tooling: the test script of the docsterm package runs the root suite, so no project is left out', () => {
   const manifest = JSON.parse(readFileSync(join(PACKAGES, 'docsterm/package.json'), 'utf8'))
-  assert.equal(manifest.scripts.test, undefined)
+  assert.equal(manifest.scripts.test, 'pnpm -w run test')
   assert.equal(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts.test, 'vitest run')
 })

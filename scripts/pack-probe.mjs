@@ -422,9 +422,10 @@ async function checkTypes(dir, consumer, entries, wanted = () => true) {
   const ignored = ignoredUsageFiles()
   if (ignored.length > 0) progress(`not type-checked, only .ts usage files are: ${ignored.join(', ')}`)
   const unresolved = await unresolvedUnderNode10(dir, tsc, entries)
-  for (const [mode, resolution] of Object.entries(RESOLUTIONS)) {
+  const compile = async (mode, resolution, exact) => {
     const checked = checkedBy(mode, entries, usages, unresolved)
-    const check = `check.${mode}.ts`
+    const name = exact ? `${mode}.exact` : mode
+    const check = `check.${name}.ts`
     writeFileSync(join(dir, check), typeCheckSource(checked.entries))
     const config = {
       compilerOptions: {
@@ -433,18 +434,20 @@ async function checkTypes(dir, consumer, entries, wanted = () => true) {
         lib: ['es2022', 'dom', 'dom.iterable'],
         types: [],
         strict: true,
-        exactOptionalPropertyTypes: true,
+        exactOptionalPropertyTypes: exact,
         skipLibCheck: false,
         noEmit: true,
       },
       files: [check, ...checked.usages.map((name) => `usage/${name}`)],
     }
-    writeFileSync(join(dir, `tsconfig.${mode}.json`), `${JSON.stringify(config, null, 2)}\n`)
-    const result = await run(process.execPath, [tsc, '-p', `tsconfig.${mode}.json`], dir)
+    writeFileSync(join(dir, `tsconfig.${name}.json`), `${JSON.stringify(config, null, 2)}\n`)
+    const result = await run(process.execPath, [tsc, '-p', `tsconfig.${name}.json`], dir)
     const errors = result.stdout.split('\n').filter((line) => line.includes('error TS'))
     const detail = result.ok ? `${usageSummary(found, checked.usages, ignored)}${droppedNote(checked.dropped)}` : `${errors.length} errors, first: ${firstError(result.stdout + result.stderr)}`
-    record(`tsc --noEmit moduleResolution=${mode}`, consumer, result.ok, detail)
+    record(`tsc --noEmit moduleResolution=${mode}${exact ? ' exactOptionalPropertyTypes' : ''}`, consumer, result.ok, detail)
   }
+  for (const [mode, resolution] of Object.entries(RESOLUTIONS)) await compile(mode, resolution, false)
+  await compile('nodenext', RESOLUTIONS.nodenext, true)
 }
 
 async function probe(dist, temp, manifest) {
