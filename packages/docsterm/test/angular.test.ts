@@ -2,6 +2,7 @@
 import '@angular/compiler'
 import {
   Component,
+  EventEmitter,
   NgZone,
   provideZonelessChangeDetection,
   reflectComponentType,
@@ -406,6 +407,13 @@ describe('DocsTerminalComponent', () => {
     ])
     expect(mirror?.selector).toBe('docsterm-terminal')
     expect(mirror?.isStandalone).toBe(true)
+  })
+})
+
+describe('the RxJS under the tests', () => {
+  it('is the one the project names: Subject#observed exists from RxJS 7.2 on, not in RxJS 6', () => {
+    const six = process.env.DOCSTERM_RXJS_MAJOR === '6'
+    expect('observed' in new EventEmitter()).toBe(!six)
   })
 })
 
