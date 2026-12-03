@@ -754,7 +754,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value, so inline objects are fine. |
 | `welcome` | `string` | Read at mount. |
 | `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function, on both majors; a function receives `null` on unmount, a ref object is set to `null` on Preact 11 without `preact/compat` only. |
-| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: Preact 10 adds `px` to a number and Preact 11 does not. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: in the browser Preact 10 adds `px` to a number and Preact 11 does not, and the server renderer adds it on both. |
 
 | Notification | Called with | When |
 | --- | --- | --- |

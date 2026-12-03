@@ -754,7 +754,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | [опции виджета](#опции-виджета) | Обновляют работающий терминал. `theme` и `pageContext` сравниваются по значению, поэтому встроенные объекты подходят. |
 | `welcome` | `string` | Читается при монтировании. |
 | `ref` | `Ref<DocsTerminalHandle>` | Ref-объект или функция, на обеих версиях; функция получает `null` при размонтировании, ref-объект получает `null` только на Preact 11 без `preact/compat`. |
-| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Длину в `style` пишите строкой: Preact 10 добавляет `px` к числу, а Preact 11 нет. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | типы атрибутов Preact | Попадают на хост-`<div>`. `aria-label` подписывает сам терминал, если не задан `ariaLabel`. Длину в `style` пишите строкой: в браузере Preact 10 добавляет `px` к числу, а Preact 11 нет, серверный рендерер добавляет на обеих версиях. |
 
 | Уведомление | Получает | Когда |
 | --- | --- | --- |
