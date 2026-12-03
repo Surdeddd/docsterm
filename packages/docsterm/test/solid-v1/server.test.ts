@@ -77,4 +77,28 @@ describe('DocsTerminal solid-v1 component on the server', () => {
     )
     expect(handle?.element).toBeNull()
   })
+
+  it('leaves a run made inside the ref callback pending, without a rejection', async () => {
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => void rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    let waiting: Promise<unknown> | undefined
+    renderToString(() =>
+      createComponent(DocsTerminal, {
+        backend: trackedBackend(),
+        ref: (value) => {
+          waiting = value.run('ls')
+        },
+      }),
+    )
+    const outcome = await Promise.race([
+      (waiting as Promise<unknown>).then(
+        () => 'resolved',
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => setTimeout(resolve, 50, 'pending')),
+    ])
+    process.off('unhandledRejection', onRejection)
+    expect([outcome, rejections]).toEqual(['pending', []])
+  })
 })

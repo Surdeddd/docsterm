@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { hydrate, isDev, render } from '@solidjs/web'
 import * as xterm from '@xterm/xterm'
-import { createComponent, createSignal, createStore, flush, type Component } from 'solid-js'
+import { createComponent, createMemo, createSignal, createStore, flush, Loading, Show, type Component } from 'solid-js'
 import { types } from 'node:util'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { TerminalHandle } from '../src/binding.js'
@@ -848,6 +848,57 @@ describe('DocsTerminal solid component', () => {
     handle.focus()
     handle.clear()
     expect(instances[0]?.calls).toEqual([['dispose', undefined]])
+  })
+
+  it('rejects a waiting run with an AbortError when the component is disposed while its boundary is still pending', async () => {
+    let handle!: DocsTerminalHandle
+    const [show, setShow] = createSignal(true)
+    const Pending = () => createMemo(() => new Promise<string>(() => {})) as unknown as string
+    disposers.push(
+      render(
+        () =>
+          createComponent(Show, {
+            get when() {
+              return show()
+            },
+            get children() {
+              return createComponent(Loading, {
+                fallback: 'loading',
+                get children() {
+                  return [
+                    createComponent(DocsTerminal, {
+                      backend,
+                      ref: (value) => {
+                        handle = value
+                      },
+                    }),
+                    createComponent(Pending, {}),
+                  ]
+                },
+              }) as never
+            },
+          }),
+        root,
+      ),
+    )
+    flush()
+    await settle()
+    expect(root.textContent).toBe('loading')
+    expect(instances).toHaveLength(0)
+    const waiting = handle.run('ls')
+    setShow(false)
+    flush()
+    const outcome = await Promise.race([
+      waiting.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      ),
+      sleep(200).then(() => 'still pending'),
+    ])
+    expect(outcome).toMatchObject({ name: 'AbortError', message: 'DocsTerminal is not mounted' })
+    expect(instances).toHaveLength(0)
+    expect(unhandled).toEqual([])
+    expect(warnings).toEqual([])
   })
 
   it('points the handle at the new widget after a remount', async () => {
