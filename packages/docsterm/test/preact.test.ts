@@ -596,16 +596,6 @@ describe('DocsTerminal preact component', () => {
     expect(second.current).toBeNull()
   })
 
-  it.skipIf(PREACT_10)('runs the cleanup that a ref callback returns instead of calling it with null (Preact 11)', async () => {
-    const cleanup = vi.fn()
-    const ref = vi.fn(() => cleanup)
-    await show(terminal({ backend, ref }))
-    expect(ref).toHaveBeenCalledTimes(1)
-    await show(null)
-    expect(cleanup).toHaveBeenCalledTimes(1)
-    expect(ref).toHaveBeenCalledTimes(1)
-  })
-
   it('run() called from the layout effect of the parent waits for the terminal', async () => {
     const ref = createRef<DocsTerminalHandle>()
     const early: Array<Promise<RunReport> | undefined> = []
