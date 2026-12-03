@@ -899,7 +899,7 @@ import Terminal from '../../components/Terminal.astro'
 
 ## Обычный HTML с import map
 
-Без сборки: import map сообщает браузеру, где лежат docsterm и его зависимости. Фиксируйте точные версии.
+Без сборки: import map сообщает браузеру, где лежат docsterm и его зависимости. Фиксируйте точные версии. 2026-12-03 эту страницу открывали в Chromium ровно как написано, один раз с упакованным пакетом вместо `docsterm@0.8.0` и один раз с опубликованным `docsterm@0.8.0` с jsDelivr: терминал монтируется, кнопка запуска выполняет `ls /project`, и в её выводе есть `notes.txt`, `run()` завершается с кодом 0, смена атрибута `theme` доходит до терминала без перемонтирования, удаление элемента освобождает его, а консоль остаётся пустой.
 
 ```html
 <!doctype html>
@@ -944,7 +944,7 @@ import Terminal from '../../components/Terminal.astro'
 
 - Собственные модули docsterm импортируют друг друга по относительным путям, поэтому записи нужны только «голым» именам: всегда `@xterm/xterm`, `@xterm/addon-fit` и `@xterm/addon-unicode11`, а для бэкенда JavaScript ещё `acorn`. Встроенные бэкенды из атрибута `backend="…"` загружают свои модули относительно `dist/element/index.js` и записей не требуют.
 - Бэкенд Python загружает среду с jsDelivr по URL, ему запись тоже не нужна.
-- Для `docsterm/react` и `docsterm/anthropic` нужно сопоставить `react` и `@anthropic-ai/sdk` с их сборками в виде ES-модулей; для них лучше взять сборщик.
+- `docsterm/anthropic` и компоненты (`docsterm/react`, `docsterm/vue`, `docsterm/svelte`, `docsterm/solid`, `docsterm/solid-v1`, `docsterm/preact` и `docsterm/angular`) импортируют `@anthropic-ai/sdk` и свой фреймворк по «голому» имени (`react`, `vue`, `svelte`, `solid-js`, `preact`, `@angular/core`), так что каждому понадобились бы записи с их сборками в виде ES-модулей; для них лучше взять сборщик.
 
 ## Форма настроек AI
 

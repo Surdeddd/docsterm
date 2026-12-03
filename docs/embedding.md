@@ -899,7 +899,7 @@ With Astro's client-side router, run this code in an `astro:page-load` listener 
 
 ## Plain HTML with an import map
 
-No build step: an import map tells the browser where docsterm and its dependencies live. Pin exact versions.
+No build step: an import map tells the browser where docsterm and its dependencies live. Pin exact versions. On 2026-12-03 this page was opened in Chromium exactly as written, once with the packed package served in place of `docsterm@0.8.0` and once with the published `docsterm@0.8.0` from jsDelivr: the terminal mounts, the Run button runs `ls /project` and its output lists `notes.txt`, `run()` resolves with exit code 0, a change of the `theme` attribute reaches the terminal without a remount, removing the element disposes it, and the console stays empty.
 
 ```html
 <!doctype html>
@@ -944,7 +944,7 @@ No build step: an import map tells the browser where docsterm and its dependenci
 
 - docsterm's own modules import each other by relative paths, so only the bare names need entries: `@xterm/xterm`, `@xterm/addon-fit` and `@xterm/addon-unicode11` always, `acorn` for the JavaScript backend. The built-in `backend="…"` attributes load their modules relative to `dist/element/index.js` and need no entry.
 - The Python backend loads its runtime from jsDelivr by URL, so it needs no entry either.
-- `docsterm/react` and `docsterm/anthropic` need `react` and `@anthropic-ai/sdk` mapped to ES module builds; prefer a bundler for those.
+- `docsterm/anthropic` and the components (`docsterm/react`, `docsterm/vue`, `docsterm/svelte`, `docsterm/solid`, `docsterm/solid-v1`, `docsterm/preact` and `docsterm/angular`) import `@anthropic-ai/sdk` and their framework by its bare name (`react`, `vue`, `svelte`, `solid-js`, `preact`, `@angular/core`), so each would need entries mapped to ES module builds; prefer a bundler for those.
 
 ## An AI settings form
 
