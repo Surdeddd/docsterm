@@ -20,6 +20,9 @@ for (const [variant, url] of VARIANTS) {
       expect(await page.evaluate(() => 'Zone' in window)).toBe(variant === 'with zone.js')
       await expect(page.locator(`${SLOT} .xterm`)).toHaveCount(1)
       expect(screen.rows.filter((row) => row === BANNER)).toHaveLength(1)
+      await expect(page.locator(`${SLOT} [role="region"]`)).toHaveAttribute('aria-label', 'Orbit shell')
+      await expect(page.locator(`${SLOT} textarea.xterm-helper-textarea`)).toHaveAttribute('aria-label', 'Orbit shell')
+      await expect(page.locator(SLOT)).not.toHaveAttribute('aria-label')
 
       expect(await runCommand(page, SLOT, 'export FOO=bar')).toEqual([])
       expect(await runCommand(page, SLOT, 'echo $FOO')).toEqual(['bar'])
@@ -94,6 +97,7 @@ test.describe('angular page', () => {
     await expect(page.locator('#angular-theme')).toHaveText('сменить тему')
     const screen = await waitForPrompt(page, SLOT, SHELL)
     expect(screen.rows.join(' ')).toContain('docsterm готов')
+    await expect(page.locator(`${SLOT} [role="region"]`)).toHaveAttribute('aria-label', 'Оболочка Orbit')
     await expect(page.locator('#angular-last-notification')).toContainText('последнее уведомление: ')
     await page.locator('#angular-run').click()
     await expect(page.locator('#angular-report')).toHaveText(

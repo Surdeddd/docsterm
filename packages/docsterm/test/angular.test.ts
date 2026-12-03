@@ -2,6 +2,7 @@
 import '@angular/compiler'
 import {
   Component,
+  EventEmitter,
   NgZone,
   provideZonelessChangeDetection,
   reflectComponentType,
@@ -409,6 +410,13 @@ describe('DocsTerminalComponent', () => {
   })
 })
 
+describe('the RxJS under the tests', () => {
+  it('is the one the project names: Subject#observed exists from RxJS 7.2 on, not in RxJS 6', () => {
+    const six = process.env.DOCSTERM_RXJS_MAJOR === '6'
+    expect('observed' in new EventEmitter()).toBe(!six)
+  })
+})
+
 describe('DocsTerminalComponent notifications', () => {
   it('emits terminalReady once, with the widget, when the mount resolves', async () => {
     const view = mount(undefined, { backend })
@@ -471,7 +479,29 @@ describe('DocsTerminalComponent handle', () => {
       Omit<TerminalHandle, 'element'>
     >()
     expectTypeOf<DocsTerminalComponent['element']>().toEqualTypeOf<TerminalHandle['element']>()
-    expectTypeOf<'ariaLabelAttribute'>().not.toExtend<keyof DocsTerminalComponent>()
+    expectTypeOf<keyof DocsTerminalComponent>().toEqualTypeOf<
+      | 'backend'
+      | 'ai'
+      | 'locale'
+      | 'theme'
+      | 'fontFamily'
+      | 'fontSize'
+      | 'pageContext'
+      | 'welcome'
+      | 'ariaLabel'
+      | 'screenReaderMode'
+      | 'ariaLabelAttribute'
+      | 'terminalReady'
+      | 'terminalError'
+      | 'terminalEvent'
+      | 'element'
+      | 'run'
+      | 'insert'
+      | 'focus'
+      | 'clear'
+      | 'ngDoCheck'
+      | 'ngOnDestroy'
+    >()
   })
 
   it('is reachable through a template reference variable', async () => {

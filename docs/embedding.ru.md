@@ -618,6 +618,7 @@ import { createShellBackend } from 'docsterm/shell'
 
 @Component({
   selector: 'app-shell',
+  standalone: true,
   imports: [DocsTerminalComponent],
   template: `
     <button type="button" (click)="listFiles()">list files</button>
@@ -648,7 +649,7 @@ export class ShellComponent {
 - **Уведомления.** `(terminalReady)` получает `DocsTerminal`, когда показано первое приглашение, `(terminalError)` получает ошибки монтирования (без подписчика они уходят в `console.error`), `(terminalEvent)` получает каждое [событие](./reference.ru.md#управляющий-api). Префикс в названиях сделан намеренно: `error` — ещё и имя DOM-события, а `(event)="log($event)"` читается плохо. Входа `onEvent` нет: его заменяет `(terminalEvent)`.
 - **Входы на лету.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel` и `screenReaderMode` меняют работающий терминал. Объекты `theme` и `pageContext` сравниваются по значению, так что встроенный объект допустим, а изменённый на месте уходит в терминал, когда родительский вид проверяется в следующий раз (после события, изменения сигнала или `markForCheck()`, как и для любого изменения на месте); `welcome` читается только при монтировании.
 - **Хост-элемент.** Терминал монтируется внутрь самого `<docsterm-terminal>`, поэтому `id`, `class`, `style`, `title`, `role`, `aria-*` и `data-*` остаются там, где вы их написали. Элемент имеет `display: block`, пока ваш CSS не скажет иначе; задайте ему высоту. Атрибут `aria-label` или привязка `[aria-label]` подписывает сам терминал, а не хост-элемент, если не задан `ariaLabel` (как в React-компоненте); `[attr.aria-label]` не читается: он лишь задаёт атрибут хост-элемента.
-- **Зона и бесзональный режим.** Терминал создаётся и вызывается вне зоны Angular, поэтому нажатия клавиш, изменение размера и вывод команд не запускают change detection; три выхода вызываются внутри зоны, так что слушатель в шаблоне обновляет вид и с `provideZoneChangeDetection()` (с zone.js), и с `provideZonelessChangeDetection()`. Angular 21 и новее по умолчанию работают без zone.js; в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`.
+- **Зона и бесзональный режим.** Терминал создаётся и вызывается вне зоны Angular, поэтому нажатия клавиш, изменение размера и вывод команд не запускают change detection; три выхода вызываются внутри зоны, так что слушатель в шаблоне обновляет вид и с `provideZoneChangeDetection()` (с zone.js), и с `provideZonelessChangeDetection()`. Angular 21 и новее по умолчанию работают без zone.js; в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`. В Angular 18 компонент с `imports` или `schemas` нужно объявлять с `standalone: true`, как в примерах здесь; в Angular 19 это стало значением по умолчанию.
 - **Серверный рендеринг.** При SSR Angular (`ng add @angular/ssr`) сервер рисует пустой элемент `<docsterm-terminal>` с его атрибутами и больше ничего: компонент не трогает DOM на сервере и монтирует терминал в браузере после первого рендера. Проверка `isPlatformBrowser` в вашем коде не нужна.
 - **Линковка.** Модуль собран в частичном режиме (partial) Angular, и ваша сборка (Angular CLI или любой сборщик с линкером Angular) линкует его как любую другую библиотеку. Скрипт, который импортирует `docsterm/angular` в чистом Node без сборки, должен сначала загрузить `@angular/compiler` (`import '@angular/compiler'`); приложению это не нужно.
 
@@ -663,6 +664,7 @@ defineDocsTerminal()
 
 @Component({
   selector: 'app-shell',
+  standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: '<docs-terminal [backend]="backend" theme="auto" style="height: 320px"></docs-terminal>',
 })

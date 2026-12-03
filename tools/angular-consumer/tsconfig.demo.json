@@ -11,6 +11,7 @@
   "files": ["../../demo/src/angular/main.ts"],
   "angularCompilerOptions": {
     "compilationMode": "full",
-    "strictTemplates": true
+    "strictTemplates": true,
+    "strictInputAccessModifiers": true
   }
 }

@@ -34,6 +34,8 @@ export interface DocsTerminalHandle {
 
 type InputName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
 
+const hasListener = (emitter: EventEmitter<unknown>): boolean => emitter.observed ?? emitter.observers.length > 0
+
 const INPUT_NAMES = OPTION_NAMES.filter((name): name is InputName => name !== 'onEvent')
 
 @Component({
@@ -53,7 +55,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
   @Input() welcome?: string
   @Input() ariaLabel?: string
   @Input() screenReaderMode?: boolean
-  @Input('aria-label') protected ariaLabelAttribute?: string
+  @Input('aria-label') ariaLabelAttribute?: string
 
   @Output() readonly terminalReady = new EventEmitter<DocsTerminal>()
   @Output() readonly terminalError = new EventEmitter<unknown>()
@@ -67,7 +69,7 @@ export class DocsTerminalComponent implements DocsTerminalHandle, DoCheck, OnDes
       onReady: (terminal) => this.zone.run(() => this.terminalReady.emit(terminal)),
       onEvent: (event) => this.zone.run(() => this.terminalEvent.emit(event)),
       onError: (error) => {
-        if (this.terminalError.observed) this.zone.run(() => this.terminalError.emit(error))
+        if (hasListener(this.terminalError)) this.zone.run(() => this.terminalError.emit(error))
         else console.error(error)
       },
     },
