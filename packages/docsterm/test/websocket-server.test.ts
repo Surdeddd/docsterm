@@ -1601,6 +1601,25 @@ describe('websocket reference server: sessions', () => {
       }
     }, 5 * 20_000)
 
+    it('writes its interrupt a second time halfway through the grace while the command still runs', async () => {
+      const again = await startServer({ READY_WAIT_MS: '1000', CANCEL_GRACE_MS: '2000' })
+      try {
+        const client = await connectReady(again.url)
+        const counting = `perl -e '$| = 1; $SIG{INT} = sub { print "int" . ++$n . " " }; print "ready "; sleep 1 while 1'`
+        const run = client.start(1, counting, {}, 20_000)
+        await run.waitFor('ready')
+        run.cancel()
+        const result = await run.done
+        expect({
+          code: result.code,
+          interrupts: result.output.match(/int\d+/g),
+          killedForeground: again.logs().includes(' kill-foreground '),
+        }).toEqual({ code: 130, interrupts: ['int1', 'int2'], killedForeground: true })
+      } finally {
+        await again.stop()
+      }
+    }, 30_000)
+
     it('delivers every character around a Ctrl+C the reader types, in order, to a program that reads it as data', async () => {
       const typing = await startServer({ READY_WAIT_MS: '1000' })
       try {

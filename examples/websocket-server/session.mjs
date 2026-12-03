@@ -98,6 +98,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
 
   const clearRunTimers = (run) => {
     clearTimeout(run.timeout)
+    clearTimeout(run.again)
     clearTimeout(run.escalation)
     clearTimeout(run.reset)
     clearTimeout(run.holdTimer)
@@ -235,6 +236,7 @@ export function createSession({ config, send, close, log, authenticated, verifyT
       startTimer: undefined,
       reason: null,
       timeout: undefined,
+      again: undefined,
       escalation: undefined,
       reset: undefined,
     }
@@ -337,6 +339,12 @@ export function createSession({ config, send, close, log, authenticated, verifyT
     if (shell === 'running') {
       sandbox.interrupt(INTERRUPT)
       holdKeys(run)
+      run.again = setTimeout(() => {
+        if (active !== run || shell !== 'running') return
+        log('interrupt-again', { id: run.id })
+        sandbox.interrupt(INTERRUPT)
+        holdKeys(run)
+      }, Math.floor(config.cancelGraceMs / 2))
     }
     run.escalation = setTimeout(async () => {
       if (active !== run || !sandbox) return
