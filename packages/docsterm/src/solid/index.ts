@@ -5,6 +5,7 @@ import {
   isWrappable,
   merge,
   omit,
+  onCleanup,
   onSettled,
   type Component,
   type Ref,
@@ -79,9 +80,9 @@ export const DocsTerminal: Component<DocsTerminalProps> = (props) => {
       binding.update(options, callbacks)
     },
   )
+  onCleanup(() => binding.detach())
   onSettled(() => {
     binding.attach(element as HTMLElement)
-    return () => binding.detach()
   })
   const host = merge(omit(props as Record<string, unknown>, ...NOT_FOR_HOST), {
     ref: (value: HTMLElement) => {
