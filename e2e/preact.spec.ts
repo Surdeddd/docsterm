@@ -22,6 +22,7 @@ test.describe('preact page', () => {
     await page.goto('/preact.html')
     await waitForPrompt(page, SLOT, SHELL)
     await expect(page.locator('#preact-notification')).toHaveText(/^last notification: ready$/)
+    await expect(page.locator('#preact-report')).toHaveText('last report: none yet')
     await page.locator('#preact-run').click()
     expect(await waitForOutput(page, SLOT, `${SHELL}orbit status`, SHELL)).toEqual([
       'status: RUNNING',
@@ -31,6 +32,7 @@ test.describe('preact page', () => {
     await expect(page.locator('#preact-notification')).toHaveText(
       /^last notification: orbit status · api · exit 0 · \d+ ms$/,
     )
+    await expect(page.locator('#preact-report')).toHaveText('last report: exit 0 · status: RUNNING')
   })
 
   test('a theme changed through the prop is applied without a remount', async ({ page }) => {
@@ -80,5 +82,8 @@ test.describe('preact page', () => {
     await expect(page.locator('#preact-remount')).toHaveText('убрать и смонтировать снова')
     const screen = await waitForPrompt(page, SLOT, SHELL)
     expect(screen.rows.join(' ')).toContain('docsterm готов')
+    await expect(page.locator('#preact-report')).toHaveText('последний отчёт: пока нет')
+    await page.locator('#preact-run').click()
+    await expect(page.locator('#preact-report')).toHaveText('последний отчёт: код 0 · status: RUNNING')
   })
 })

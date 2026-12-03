@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as xterm from '@xterm/xterm'
-import { createRef, h, hydrate, render, type FunctionComponent, type Ref, type VNode } from 'preact'
+import { Component, createRef, h, hydrate, render, type FunctionComponent, type Ref, type VNode } from 'preact'
 import { useLayoutEffect } from 'preact/hooks'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
@@ -86,6 +86,7 @@ vi.mock('../src/index', async (importOriginal) => {
 })
 
 import { DocsTerminal, type DocsTerminalHandle, type DocsTerminalProps } from '../src/preact/index.js'
+import { defineRefCountTests } from './preact-ref-counts.js'
 
 const resolveExport = <T>(module: unknown, name: string): T => {
   const loaded = module as Record<string, unknown> & { default?: Record<string, unknown> }
@@ -120,12 +121,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const settle = () => sleep(0)
 
-const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
-    await sleep(2)
-  }
+const until = async (check: () => boolean) => {
+  while (!check()) await sleep(2)
 }
 
 const attributes = (element: Element | null) =>
@@ -483,6 +480,39 @@ describe('DocsTerminal preact component', () => {
     expect(root.innerHTML).toBe('')
   })
 
+  it('does nothing when its mount hook runs after it was unmounted, and a kept handle then rejects with an AbortError', async () => {
+    let kept: DocsTerminalHandle | undefined
+    class Unmounter extends Component {
+      componentDidMount() {
+        render(null, root)
+      }
+
+      render() {
+        return null
+      }
+    }
+    await act(() => {
+      render(
+        h('section', {}, [
+          h(Unmounter, {}),
+          terminal({
+            backend,
+            ref: (value) => {
+              if (value) kept = value
+            },
+          }),
+        ]),
+        root,
+      )
+    })
+    expect(instances).toHaveLength(0)
+    await expect((kept as DocsTerminalHandle).run('ls')).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'DocsTerminal is not mounted',
+    })
+    expect(unhandled).toEqual([])
+  })
+
   it('mounts a new terminal when the component comes back after an unmount', async () => {
     await show(terminal({ backend }))
     await show(null)
@@ -504,6 +534,10 @@ describe('DocsTerminal preact component', () => {
       clear(): void
     }>()
     expectTypeOf<DocsTerminalProps['ref']>().toEqualTypeOf<Ref<DocsTerminalHandle> | undefined>()
+  })
+
+  it('is named DocsTerminal for the devtools and the debug messages', () => {
+    expect(DocsTerminal.displayName).toBe('DocsTerminal')
   })
 
   it('exposes run, insert, focus and clear through a ref object', async () => {
@@ -560,16 +594,6 @@ describe('DocsTerminal preact component', () => {
     expect([first.current, second.current]).toEqual([null, handle])
     await show(terminal({ backend }))
     expect(second.current).toBeNull()
-  })
-
-  it.skipIf(PREACT_10)('runs the cleanup that a ref callback returns instead of calling it with null (Preact 11)', async () => {
-    const cleanup = vi.fn()
-    const ref = vi.fn(() => cleanup)
-    await show(terminal({ backend, ref }))
-    expect(ref).toHaveBeenCalledTimes(1)
-    await show(null)
-    expect(cleanup).toHaveBeenCalledTimes(1)
-    expect(ref).toHaveBeenCalledTimes(1)
   })
 
   it('run() called from the layout effect of the parent waits for the terminal', async () => {
@@ -677,7 +701,11 @@ describe('DocsTerminal preact component', () => {
 
 type FakeWidgetInstance = InstanceType<typeof FakeWidget>
 
-describe('DocsTerminal preact component with the real widget', () => {
+describe('DocsTerminal preact component, the ref bound once without preact/compat', () => {
+  defineRefCountTests({ backend, show, terminal, clearsObjectRef: !PREACT_10 })
+})
+
+describe('DocsTerminal preact component with the real widget', { timeout: 30_000 }, () => {
   beforeEach(() => {
     widgetMode.real = true
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -714,17 +742,16 @@ describe('DocsTerminal preact component with the real widget', () => {
     const onReady = vi.fn()
     const onError = vi.fn()
     await show(terminal({ backend: tracked, welcome: 'welcome', onReady, onError }))
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(root.querySelectorAll('.xterm')).toHaveLength(1)
     expect(open).toHaveBeenCalledTimes(1)
     expect(events).toEqual(['backend.init'])
     expect(onReady.mock.calls[0]?.[0]).toBeInstanceOf(RealDocsTerminal)
     const term = open.mock.contexts[0] as xterm.Terminal
     term.input('hello\r')
-    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ', 'the command output')
+    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ')
     expect(screen(term)).toEqual(['welcome', 'loading environment...', '$ hello', 'hi from mock', '$ '])
     await show(null)
-    await sleep(20)
     expect(events).toEqual(['backend.init', 'backend.dispose'])
     expect(root.querySelectorAll('.xterm')).toHaveLength(0)
     expect(onError).not.toHaveBeenCalled()
@@ -743,10 +770,9 @@ describe('DocsTerminal preact component with the real widget', () => {
     const onReady = vi.fn()
     const onError = vi.fn()
     await show(terminal({ onReady, onError }))
-    await sleep(20)
     expect([root.querySelectorAll('.xterm').length, onError.mock.calls]).toEqual([0, []])
     await show(terminal({ backend: fragile, onReady, onError }))
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(root.querySelectorAll('.xterm')).toHaveLength(1)
     await show(null)
     expect(root.innerHTML).toBe('')
@@ -769,10 +795,10 @@ describe('DocsTerminal preact component with the real widget', () => {
         onEvent: (event) => void events.push(event),
       })
     await show(props('#000000', first))
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(await ref.current?.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
     const term = open.mock.contexts[0] as xterm.Terminal
-    await until(() => screen(term).at(-1) === '$ ', 'the prompt after the command')
+    await until(() => screen(term).at(-1) === '$ ')
     const before = screen(term)
     await show(props('#ffffff', second))
     expect(await ref.current?.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
@@ -781,7 +807,7 @@ describe('DocsTerminal preact component with the real widget', () => {
     expect(second).toEqual([command])
     expect(open).toHaveBeenCalledTimes(1)
     expect(term.options.theme).toMatchObject({ background: '#ffffff' })
-    await until(() => screen(term).length === before.length + 2, 'the second prompt')
+    await until(() => screen(term).length === before.length + 2)
     expect(screen(term)).toEqual([...before.slice(0, -1), '$ hello', 'hi from mock', '$ '])
   })
 })

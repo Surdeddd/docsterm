@@ -826,10 +826,10 @@ export function ShellTutorial() {
 
 | Prop | Type | Notes |
 | --- | --- | --- |
-| `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal. |
+| `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal. A backend held in a store arrives as the store's proxy; in `docsterm/solid-v1` `setState('backend', next)` merges into the stored object and remounts nothing, so keep a backend that you replace in a signal. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value and may be a store; the terminal receives a plain copy. |
 | `welcome` | `string` | Read at mount. |
-| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. |
+| `ref` | `(handle: DocsTerminalHandle) => void` | Receives the handle when the component is created. `docsterm/solid` also takes an array of such functions. |
 | `id`, `title`, `class`, `style`, `role`, `aria-*`, `data-*` (and `classList` in `docsterm/solid-v1`) | Solid's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. |
 
 | Notification | Called with | When |
@@ -895,8 +895,8 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 | `backend` | `Backend` | May be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives, and a value that goes back to `undefined` disposes the terminal. A new object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. |
 | `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` | the [widget options](#widget-options) | Update the running terminal. `theme` and `pageContext` are compared by value, so inline objects are fine. |
 | `welcome` | `string` | Read at mount. |
-| `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function, on both majors; a function receives `null` on unmount, a ref object is set to `null` on Preact 11 only. |
-| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: Preact 10 adds `px` to a number and Preact 11 does not. |
+| `ref` | `Ref<DocsTerminalHandle>` | A ref object or a function, on both majors; a function receives `null` on unmount, a ref object is set to `null` on Preact 11 without `preact/compat` only. |
+| `id`, `title`, `role`, `class`, `className`, `style`, `aria-*`, `data-*` | Preact's attribute types | Go to the host `<div>`. `aria-label` labels the terminal itself unless `ariaLabel` is set. Use a string for a length in `style`: in the browser Preact 10 adds `px` to a number and Preact 11 does not, and the server renderer adds it on both. |
 
 | Notification | Called with | When |
 | --- | --- | --- |

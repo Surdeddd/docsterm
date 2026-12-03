@@ -76,6 +76,8 @@ function lend(ref: DocsTerminalProps['ref'], handle: DocsTerminalHandle): Releas
 }
 
 class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandle {
+  static displayName = 'DocsTerminal'
+
   declare run: DocsTerminalHandle['run']
   declare insert: DocsTerminalHandle['insert']
   declare focus: DocsTerminalHandle['focus']
@@ -84,6 +86,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   private container: HTMLDivElement | null = null
   private lent: DocsTerminalProps['ref']
   private release: Release = null
+  private destroyed = false
 
   constructor(props: DocsTerminalProps) {
     super(props)
@@ -97,7 +100,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   }
 
   componentDidMount(): void {
-    this.binding.attach(this.container as HTMLDivElement)
+    if (!this.destroyed) this.binding.attach(this.container as HTMLDivElement)
   }
 
   componentDidUpdate(): void {
@@ -106,13 +109,14 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   }
 
   componentWillUnmount(): void {
+    this.destroyed = true
     this.binding.detach()
     this.release?.()
     this.release = null
   }
 
   private lendHandle(): void {
-    const { ref } = this.props
+    const ref = Object.prototype.propertyIsEnumerable.call(this.props, 'ref') ? this.props.ref : undefined
     if (ref === this.lent) return
     this.release?.()
     this.lent = ref

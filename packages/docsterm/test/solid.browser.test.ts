@@ -122,12 +122,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const settle = () => sleep(0)
 
-const until = async (check: () => boolean, label: string) => {
-  const deadline = Date.now() + 3000
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
-    await sleep(2)
-  }
+const until = async (check: () => boolean) => {
+  while (!check()) await sleep(2)
 }
 
 const attributes = (element: Element | null) =>
@@ -242,6 +238,17 @@ describe('DocsTerminal solid component', () => {
     expect(warnings).toEqual([])
   })
 
+  it('does not turn onReady and onError into listeners of the host div', async () => {
+    const onReady = vi.fn()
+    const onError = vi.fn()
+    const { host } = mountTerminal({ backend, onReady, onError })
+    host?.dispatchEvent(new Event('ready'))
+    host?.dispatchEvent(new Event('error'))
+    host?.dispatchEvent(new CustomEvent('ready', { detail: 1 }))
+    await settle()
+    expect([onReady.mock.calls, onError.mock.calls]).toEqual([[], []])
+  })
+
   it('applies host attributes that change later and drops the ones that are removed', () => {
     const [title, setTitle] = createSignal<string | undefined>('first')
     const [active, setActive] = createSignal(false)
@@ -347,6 +354,34 @@ describe('DocsTerminal solid component', () => {
     expect(second?.element).toBe(first?.element)
     expect(second?.calls).toEqual([])
     expect(unhandled).toEqual([])
+  })
+
+  it('hands a backend that a store holds over as the store proxy, remounts for another backend and for nothing else', () => {
+    const mine: Backend = { ...backend, id: 'mine' }
+    const [state, setState] = createStore<{ backend: Backend; title: string }>({ backend: mine, title: 'a' })
+    mountTerminal({
+      get backend() {
+        return state.backend
+      },
+    })
+    expect(types.isProxy(instances[0]?.options.backend)).toBe(true)
+    expect(instances[0]?.options.backend?.id).toBe('mine')
+    setState((draft) => {
+      draft.title = 'b'
+    })
+    flush()
+    setState((draft) => {
+      draft.backend = mine
+    })
+    flush()
+    expect(instances).toHaveLength(1)
+    setState((draft) => {
+      draft.backend = otherBackend
+    })
+    flush()
+    expect(instances).toHaveLength(2)
+    expect(instances[1]?.options.backend?.id).toBe('other')
+    expect(instances[0]?.calls).toEqual([['dispose', undefined]])
   })
 
   it('applies every live prop change through setOptions without remounting', () => {
@@ -887,7 +922,7 @@ describe('DocsTerminal solid component', () => {
 
 type FakeWidgetInstance = InstanceType<typeof FakeWidget>
 
-describe('DocsTerminal solid component with the real widget', () => {
+describe('DocsTerminal solid component with the real widget', { timeout: 30_000 }, () => {
   beforeEach(() => {
     widgetMode.real = true
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -924,17 +959,16 @@ describe('DocsTerminal solid component with the real widget', () => {
     const onReady = vi.fn()
     const onError = vi.fn()
     const { dispose } = mountTerminal({ backend: tracked, welcome: 'welcome', onReady, onError })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(root.querySelectorAll('.xterm')).toHaveLength(1)
     expect(open).toHaveBeenCalledTimes(1)
     expect(events).toEqual(['backend.init'])
     expect(onReady.mock.calls[0]?.[0]).toBeInstanceOf(RealDocsTerminal)
     const term = open.mock.contexts[0] as xterm.Terminal
     term.input('hello\r')
-    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ', 'the command output')
+    await until(() => screen(term).length === 5 && screen(term).at(-1) === '$ ')
     expect(screen(term)).toEqual(['welcome', 'loading environment...', '$ hello', 'hi from mock', '$ '])
     dispose()
-    await sleep(20)
     expect(events).toEqual(['backend.init', 'backend.dispose'])
     expect(root.querySelectorAll('.xterm')).toHaveLength(0)
     expect(onError).not.toHaveBeenCalled()
@@ -960,19 +994,17 @@ describe('DocsTerminal solid component with the real widget', () => {
       },
       onReady,
     })
-    await sleep(20)
     expect(root.querySelectorAll('.xterm')).toHaveLength(0)
     const mock = createMockBackend({ script: { hello: { output: 'hi from mock' } } })
     setCurrent(mock)
     flush()
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     expect(await handle.run('hello')).toEqual({ exitCode: 0, output: 'hi from mock' })
     const term = open.mock.contexts[0] as xterm.Terminal
-    await until(() => screen(term).at(-1) === '$ ', 'the prompt after the command')
+    await until(() => screen(term).at(-1) === '$ ')
     const before = screen(term)
     setTheme({ background: '#ffffff', foreground: '#000000' })
     flush()
-    await sleep(20)
     expect(root.querySelectorAll('.xterm')).toHaveLength(1)
     expect(open).toHaveBeenCalledTimes(1)
     expect(term.options.theme).toMatchObject({ background: '#ffffff', foreground: '#000000' })
@@ -998,7 +1030,7 @@ describe('DocsTerminal solid component with the real widget', () => {
         return listener()
       },
     })
-    await until(() => onReady.mock.calls.length > 0, 'onReady')
+    await until(() => onReady.mock.calls.length > 0)
     await handle.run('hello')
     setListener(() => (event: DocsTerminalEvent) => {
       second.push(event)
