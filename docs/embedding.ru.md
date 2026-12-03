@@ -193,7 +193,7 @@ Project initialized.`}</code></pre>
 | Solid 1 (1.8.2 и более поздние 1.x), SolidStart | `docsterm/solid-v1` | `solid-js` |
 | Solid 2 | `docsterm/solid` | `solid-js` и `@solidjs/web` |
 
-Пакет объявляет `solid-js` и `@solidjs/web` необязательными peer-пакетами с диапазоном `*`, поэтому установка docsterm никогда не отказывает из-за вашего Solid; значение имеют заявления о поддержке ниже. Неверная пара ломается при импорте входа: в проекте на Solid 1 `docsterm/solid` останавливается с `Cannot find package '@solidjs/web'` (TypeScript: `Cannot find module '@solidjs/web'`), а в проекте на Solid 2 `docsterm/solid-v1` — с `Package subpath './store' is not defined by "exports"` в `package.json` пакета `solid-js` (TypeScript: `Module '"solid-js"' has no exported member 'JSX'`).
+Пакет объявляет `solid-js` и `@solidjs/web` необязательными peer-пакетами с диапазоном `*`, поэтому установка docsterm никогда не отказывает из-за вашего Solid; значение имеют заявления о поддержке ниже. Неверная пара ломается при импорте входа: в проекте на Solid 1 `docsterm/solid` останавливается в Node с `Cannot find package '@solidjs/web'` (TypeScript: `Cannot find module '@solidjs/web'`; Vite: `[MISSING_EXPORT] "deep" is not exported by "node_modules/solid-js/dist/solid.js"`, первое из пяти недостающих имён), а в проекте на Solid 2 `docsterm/solid-v1` — в Node с `Package subpath './store' is not defined by "exports"` в `package.json` пакета `solid-js` (TypeScript: `Module '"solid-js"' has no exported member 'JSX'`; Vite: `"./store"` или `"./web"` (какой встретится первым, зависит от версии Vite) `is not exported under the conditions [...] from package` и дальше путь к `solid-js`).
 
 ### Solid 1 и SolidStart
 
