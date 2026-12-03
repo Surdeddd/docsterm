@@ -49,7 +49,7 @@ npm install docsterm @xterm/xterm
 | `docsterm/angular` | Standalone-компонент `DocsTerminalComponent` для Angular, [руководство](docs/embedding.ru.md#angular) | `@angular/core` (>= 18) |
 | `docsterm/element` | Пользовательский элемент `<docs-terminal>` для фреймворков без компонента и обычного HTML, [руководство](docs/embedding.ru.md#элемент-docs-terminal) | — |
 
-Любой вход импортируется в Node без DOM (серверная сборка Docusaurus, Next.js, VitePress и Astro), у пакета `"sideEffects": false`. Типы находятся при разрешении модулей `bundler`, `nodenext` и `node10`; типам React нужен TypeScript 4.4 или новее.
+Любой вход импортируется в Node без DOM (серверная сборка Docusaurus, Next.js, VitePress и Astro), кроме `docsterm/angular` в чистом Node-скрипте: ему сначала нужен `import '@angular/compiler'` (сборка Angular линкует его сама, и ей ничего не нужно, см. [Angular](docs/embedding.ru.md#angular)). У пакета `"sideEffects": false`. Типы находятся при разрешении модулей `bundler`, `nodenext` и `node10`, кроме `docsterm/solid` и `docsterm/angular` под `node10` с `skipLibCheck: false`: типы Solid 2 и Angular не находятся внутри собственных пакетов этих фреймворков (см. [Solid 2](docs/embedding.ru.md#solid-2) и [Angular](docs/embedding.ru.md#angular)). Типам React нужен TypeScript 4.4 или новее.
 
 ## Быстрый старт
 
@@ -160,7 +160,7 @@ node scripts/sync-readme.mjs        # заново создаёт packages/docst
 
 Демо понимает `?ai=mock` (AI без сети), `?locale=en` или `?locale=ru`, `?theme=light` или `?theme=dark` и `?isolated`: с ним серверы разработки и предпросмотра отдают заголовки межсайтовой изоляции, и Python сохраняет переменные после Ctrl+C; `/react.html` — проверочная страница для React. Набор e2e запускает Python без сети из `node_modules/pyodide`; сеть (`cdn.jsdelivr.net`, `pypi.org`) нужна только тесту `pip install`.
 
-Репозиторию нужен Node.js 22.22.2+, 24.15+ или 26 и pnpm 11.22. У сервера-образца для WebSocket свой [README](./examples/websocket-server/README.ru.md).
+Репозиторию нужен Node.js 22.22.3+, 24.15+ или 26 и pnpm 11.22. У сервера-образца для WebSocket свой [README](./examples/websocket-server/README.ru.md).
 
 ## Планы
 

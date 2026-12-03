@@ -49,7 +49,7 @@ One package, seventeen entry points. Import only what you use; an optional peer 
 | `docsterm/angular` | The standalone `DocsTerminalComponent` for Angular, [guide](docs/embedding.md#angular) | `@angular/core` (>= 18) |
 | `docsterm/element` | The `<docs-terminal>` custom element for frameworks without a component and plain HTML, [guide](docs/embedding.md#the-docs-terminal-element) | — |
 
-Every entry imports cleanly in Node without a DOM (server-side builds of Docusaurus, Next.js, VitePress and Astro), and the package has `"sideEffects": false`. Types resolve under the `bundler`, `nodenext` and `node10` module resolutions; the React types need TypeScript 4.4 or newer.
+Every entry imports cleanly in Node without a DOM (server-side builds of Docusaurus, Next.js, VitePress and Astro), except `docsterm/angular` in a plain Node script, which needs `import '@angular/compiler'` first (an Angular build links it and needs nothing, see [Angular](docs/embedding.md#angular)). The package has `"sideEffects": false`. Types resolve under the `bundler`, `nodenext` and `node10` module resolutions, except `docsterm/solid` and `docsterm/angular` under `node10` with `skipLibCheck: false`: the typings of Solid 2 and of Angular do not resolve inside those frameworks' own packages (see [Solid 2](docs/embedding.md#solid-2) and [Angular](docs/embedding.md#angular)). The React types need TypeScript 4.4 or newer.
 
 ## Quick start
 
@@ -160,7 +160,7 @@ node scripts/sync-readme.mjs        # regenerates packages/docsterm/README.md fr
 
 The demo understands `?ai=mock` (the AI flow offline), `?locale=en` or `?locale=ru`, `?theme=light` or `?theme=dark`, and `?isolated`, which makes the dev and preview servers send the cross-origin isolation headers so Python keeps its variables on Ctrl+C; `/react.html` is the React check page. The e2e suite runs Python offline from `node_modules/pyodide`; only the `pip install` test needs the network (`cdn.jsdelivr.net`, `pypi.org`).
 
-The repository needs Node.js 22.22.2+, 24.15+ or 26 and pnpm 11.22. The reference WebSocket server has its own [README](./examples/websocket-server/README.md).
+The repository needs Node.js 22.22.3+, 24.15+ or 26 and pnpm 11.22. The reference WebSocket server has its own [README](./examples/websocket-server/README.md).
 
 ## Roadmap
 

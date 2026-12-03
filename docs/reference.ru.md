@@ -994,6 +994,7 @@ export class TutorialComponent {
 - Терминал создаётся, вызывается и освобождается вне зоны Angular; выходы вызываются внутри неё. Компонент работает с `provideZonelessChangeDetection()` и с zone.js.
 - На сервере компонент рисует пустой хост-элемент и не трогает DOM; терминал монтируется в браузере после первого рендера.
 - `import 'docsterm/angular'` в чистом Node, без линкера Angular, падает, пока не загружен `@angular/compiler`: сначала `import '@angular/compiler'`. Сборке через Angular CLI или другой сборщик с линкером ничего не нужно.
+- Типы находятся при `nodenext` и `bundler`. С `moduleResolution: node10` и `skipLibCheck: false` TypeScript выдаёт ошибки внутри собственных типов Angular (`Cannot find module '@angular/core/primitives/di'` в `@angular/core` 22.3.0, на TypeScript 5.9.3); docsterm своих ошибок не добавляет, а с `skipLibCheck: true` всё проходит.
 - Названия входов совпадают с опциями; у выходов есть префикс `terminal`, потому что `error` — ещё и имя DOM-события.
 
 ## Элемент `<docs-terminal>`

@@ -994,6 +994,7 @@ The handle, as public methods of the component:
 - The terminal is created, called and disposed outside the Angular zone; the outputs are emitted inside it. The component works with `provideZonelessChangeDetection()` and with zone.js.
 - On the server the component renders the empty host element and touches no DOM; the terminal mounts after the first render in the browser.
 - `import 'docsterm/angular'` in plain Node, without Angular's linker, throws until `@angular/compiler` is loaded: `import '@angular/compiler'` first. A build with the Angular CLI or another bundler that runs the linker needs nothing.
+- Types resolve under `nodenext` and `bundler`. With `moduleResolution: node10` and `skipLibCheck: false` TypeScript reports errors inside Angular's own typings (`Cannot find module '@angular/core/primitives/di'` in `@angular/core` 22.3.0, with TypeScript 5.9.3); docsterm adds none, and `skipLibCheck: true` passes.
 - Inputs and outputs are named after the options; the outputs carry the `terminal` prefix because `error` is also a DOM event name.
 
 ## The `<docs-terminal>` element
