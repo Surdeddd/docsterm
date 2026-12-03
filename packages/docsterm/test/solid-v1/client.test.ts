@@ -981,4 +981,30 @@ describe('DocsTerminal solid component with the real widget', { timeout: 30_000 
     expect(first).toEqual([{ type: 'ready' }, command])
     expect(second).toEqual([command])
   })
+
+  it('does not subscribe the component to what the widget and the backend read while the options are applied', async () => {
+    const [tick, setTick] = createSignal(0)
+    const [current, setCurrent] = createSignal<Backend>({
+      ...createMockBackend({ script: {} }),
+      dispose: () => void tick(),
+    })
+    let reads = 0
+    const onReady = vi.fn()
+    mountTerminal({
+      get backend() {
+        return current()
+      },
+      get theme() {
+        reads += 1
+        return 'dark' as const
+      },
+      onReady,
+    })
+    await until(() => onReady.mock.calls.length > 0)
+    setCurrent(createMockBackend({ script: {} }))
+    const afterSwap = reads
+    expect(afterSwap).toBeGreaterThan(1)
+    setTick(1)
+    expect(reads).toBe(afterSwap)
+  })
 })
