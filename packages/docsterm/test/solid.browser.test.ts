@@ -875,7 +875,7 @@ describe('DocsTerminal solid component', () => {
                     createComponent(Pending, {}),
                   ]
                 },
-              })
+              }) as never
             },
           }),
         root,

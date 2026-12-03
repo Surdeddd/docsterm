@@ -835,7 +835,7 @@ describe('DocsTerminal solid component', () => {
                 },
               })
             },
-          }),
+          } as never),
         root,
       ),
     )
