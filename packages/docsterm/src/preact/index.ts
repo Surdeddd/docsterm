@@ -84,6 +84,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   private container: HTMLDivElement | null = null
   private lent: DocsTerminalProps['ref']
   private release: Release = null
+  private destroyed = false
 
   constructor(props: DocsTerminalProps) {
     super(props)
@@ -97,7 +98,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   }
 
   componentDidMount(): void {
-    this.binding.attach(this.container as HTMLDivElement)
+    if (!this.destroyed) this.binding.attach(this.container as HTMLDivElement)
   }
 
   componentDidUpdate(): void {
@@ -106,6 +107,7 @@ class Terminal extends Component<DocsTerminalProps> implements DocsTerminalHandl
   }
 
   componentWillUnmount(): void {
+    this.destroyed = true
     this.binding.detach()
     this.release?.()
     this.release = null

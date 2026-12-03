@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as xterm from '@xterm/xterm'
-import { createRef, h, hydrate, render, type FunctionComponent, type Ref, type VNode } from 'preact'
+import { Component, createRef, h, hydrate, render, type FunctionComponent, type Ref, type VNode } from 'preact'
 import { useLayoutEffect } from 'preact/hooks'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
@@ -482,6 +482,39 @@ describe('DocsTerminal preact component', () => {
     await expect(show(null)).resolves.toBeUndefined()
     expect(consoleError.mock.calls).toEqual([[failure]])
     expect(root.innerHTML).toBe('')
+  })
+
+  it('does nothing when its mount hook runs after it was unmounted, and a kept handle then rejects with an AbortError', async () => {
+    let kept: DocsTerminalHandle | undefined
+    class Unmounter extends Component {
+      componentDidMount() {
+        render(null, root)
+      }
+
+      render() {
+        return null
+      }
+    }
+    await act(() => {
+      render(
+        h('section', {}, [
+          h(Unmounter, {}),
+          terminal({
+            backend,
+            ref: (value) => {
+              if (value) kept = value
+            },
+          }),
+        ]),
+        root,
+      )
+    })
+    expect(instances).toHaveLength(0)
+    await expect((kept as DocsTerminalHandle).run('ls')).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'DocsTerminal is not mounted',
+    })
+    expect(unhandled).toEqual([])
   })
 
   it('mounts a new terminal when the component comes back after an unmount', async () => {
