@@ -30,7 +30,7 @@ English version: [embedding.md](./embedding.md)
 - **Таблица стилей.** Импортируйте `@xterm/xterm/css/xterm.css` один раз, в своём приложении. docsterm сам её не подключает.
 - **Высота.** Задайте высоту контейнеру (или элементу `<docs-terminal>`). Терминал заполняет его и подстраивается при изменении размера и после загрузки веб-шрифтов.
 - **Один бэкенд на терминал.** Объект бэкенда хранит сеанс (файлы, переменные, среду Python). Создайте его один раз на терминал и не пересоздавайте: новый объект — новый сеанс. После `dispose()` бэкенд можно запустить снова, это и нужно StrictMode в React и перемонтированию.
-- **Серверный рендеринг.** Любой вход импортируется в Node без DOM, поэтому сборки Docusaurus, Next.js, VitePress и Astro работают. Сам терминал монтируется только в браузере: React-компонент рисует на сервере пустой `<div>`, а `defineDocsTerminal()` в Node ничего не делает.
+- **Серверный рендеринг.** Любой вход импортируется в Node без DOM, кроме `docsterm/angular` в чистом Node-скрипте: ему сначала нужен загруженный `@angular/compiler` (сборка Angular линкует его сама, и ей ничего не нужно, см. [Angular](#angular)), поэтому сборки Docusaurus, Next.js, VitePress и Astro работают. Сам терминал монтируется только в браузере: React-компонент рисует на сервере пустой `<div>`, а `defineDocsTerminal()` в Node ничего не делает.
 - **Content-Security-Policy.** См. [таблицу в справочнике](./reference.ru.md#content-security-policy); коротко: xterm.js нужен `style-src 'unsafe-inline'`, а бэкендам JavaScript, Python и WASI — воркеры и WebAssembly или eval.
 
 ## Чистый JavaScript и Vite
@@ -86,6 +86,7 @@ export function PythonPlayground({ locale }: { locale: 'en' | 'ru' }) {
 }
 ```
 
+- **Поддерживаемые версии.** React 18 и новее. `react` — необязательная peer-зависимость с диапазоном `*`, так что установка docsterm никогда не конфликтует с вашей версией React, в том числе старой; ниже React 18 компонент не обещан, а странице на старом React подойдёт [элемент `<docs-terminal>`](#элемент-docs-terminal).
 - **Постоянный бэкенд.** `useState(() => createXBackend())` создаёт его один раз на компонент; подойдёт и уровень модуля. Компонент перемонтирует терминал, как только проп `backend` становится другим объектом, так что `backend={createPyodideBackend()}` прямо в разметке перезапускал бы Python при каждой перерисовке.
 - **StrictMode** в режиме разработки монтирует, размонтирует и монтирует снова. В итоге остаётся один рабочий терминал; бэкенд при необходимости освобождается и запускается заново.
 - **Пропсы на лету.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` и `onEvent` меняют работающий терминал. Объекты `theme` и `pageContext` сравниваются по значению, так что встроенные объекты допустимы; встроенная стрелочная функция в `onEvent` стоит одного дешёвого обновления на каждую перерисовку. `welcome` читается только при монтировании.
@@ -303,7 +304,10 @@ Svelte 4 слушает события вместо колбэк-пропсов:
   {backend}
   theme="auto"
   on:ready={(event) => event.detail.focus()}
-  on:error={(event) => console.error(event.detail)}
+  on:error={(event) => {
+    event.preventDefault()
+    console.error(event.detail)
+  }}
   style="height: 320px"
 />
 ```
@@ -602,7 +606,7 @@ import Shell from '../components/Shell.tsx'
 `docsterm/angular` экспортирует standalone-компонент `DocsTerminalComponent` (селектор `docsterm-terminal`): опции — это входы (inputs), три уведомления — выходы (outputs), а хэндл — публичные методы. Поддерживаются Angular 18.0 и новее (с 18 по 22), с zone.js и без него, и серверный рендеринг Angular; что и когда запускали, сказано в [справочнике](./reference.ru.md#angular). Peer-зависимость `@angular/core` необязательна, с диапазоном `*`, так что приложение на более старом Angular всё равно может установить docsterm, например ради элемента `<docs-terminal>`.
 
 ```sh
-npm install docsterm
+npm install docsterm @xterm/xterm
 ```
 
 Подключите таблицу стилей xterm один раз на всё приложение: в массиве `styles` файла `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) или в начале `src/styles.css`:
@@ -652,6 +656,7 @@ export class ShellComponent {
 - **Зона и бесзональный режим.** Терминал создаётся и вызывается вне зоны Angular, поэтому нажатия клавиш, изменение размера и вывод команд не запускают change detection; три выхода вызываются внутри зоны, так что слушатель в шаблоне обновляет вид и с `provideZoneChangeDetection()` (с zone.js), и с `provideZonelessChangeDetection()`. Angular 21 и новее по умолчанию работают без zone.js; в Angular 18 и 19 бесзональный провайдер называется `provideExperimentalZonelessChangeDetection`. В Angular 18 компонент с `imports` или `schemas` нужно объявлять с `standalone: true`, как в примерах здесь; в Angular 19 это стало значением по умолчанию.
 - **Серверный рендеринг.** При SSR Angular (`ng add @angular/ssr`) сервер рисует пустой элемент `<docsterm-terminal>` с его атрибутами и больше ничего: компонент не трогает DOM на сервере и монтирует терминал в браузере после первого рендера. Проверка `isPlatformBrowser` в вашем коде не нужна.
 - **Линковка.** Модуль собран в частичном режиме (partial) Angular, и ваша сборка (Angular CLI или любой сборщик с линкером Angular) линкует его как любую другую библиотеку. Скрипт, который импортирует `docsterm/angular` в чистом Node без сборки, должен сначала загрузить `@angular/compiler` (`import '@angular/compiler'`); приложению это не нужно.
+- **Типы.** `nodenext` и `bundler` чистые. С `moduleResolution: node10` и `skipLibCheck: false` TypeScript выдаёт ошибки внутри собственных типов Angular (`Cannot find module '@angular/core/primitives/di'` в `@angular/core` 22.3.0, на TypeScript 5.9.3); docsterm своих ошибок не добавляет, а с `skipLibCheck: true` всё проходит.
 
 Если вам удобнее пользовательский элемент, `<docs-terminal>` работает в Angular с `CUSTOM_ELEMENTS_SCHEMA`. Определите его один раз в браузере, передайте бэкенд как свойство и читайте события через `(docsterm-ready)` и `(docsterm-error)`:
 
@@ -1124,7 +1129,7 @@ export default component$(() => (
 
 ## Форма настроек AI
 
-Ключи приносят читатели. Сохраните ключ туда, откуда его читает провайдер, и дайте терминалу новый провайдер — перезагружать страницу не нужно.
+Ключи приносят читатели. Сохраните ключ туда, откуда его читает провайдер, и дайте терминалу новый провайдер — перезагружать страницу не нужно. `docsterm/anthropic` требует `@anthropic-ai/sdk` 0.50.1 или новее, который вы ставите сами: это необязательная peer-зависимость с диапазоном `*`, так что установка docsterm никогда не конфликтует с вашей версией SDK.
 
 ```ts
 import { keyStore, type DocsTerminal } from 'docsterm'

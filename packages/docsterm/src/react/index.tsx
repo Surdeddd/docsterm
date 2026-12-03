@@ -11,7 +11,7 @@ type HostAttributes = Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'title' | 'rol
 
 export interface DocsTerminalProps
   extends Omit<DocsTerminalOptions, 'backend'>, HostAttributes, AriaAttributes, DataAttributes {
-  backend?: Backend
+  backend?: Backend | undefined
   onReady?: (terminal: DocsTerminalWidget) => void
   onError?: (error: unknown) => void
 }

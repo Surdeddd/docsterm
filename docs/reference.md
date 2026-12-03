@@ -407,7 +407,7 @@ Both providers build the same prompts, with bounded input: the page title is cut
 
 ### Anthropic
 
-`createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request.
+`createAnthropicProvider(options)` uses the official SDK in browser mode; the SDK loads on the first request. Supported: `@anthropic-ai/sdk` 0.50.1 and newer, which you install yourself. The peer dependency is optional with the range `*`, so installing docsterm never conflicts with the SDK version you have.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -619,6 +619,7 @@ export function ShellTutorial({ dark }: { dark: boolean }) {
 }
 ```
 
+- Supported versions: React 18 and newer. `react` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the React version you have, an older one included; the component is not promised below React 18, and a page on an older React can use [the element](#the-docs-terminal-element).
 - Props are the [widget options](#widget-options) plus `onReady(terminal)`, `onError(error)` and the container attributes `id`, `title`, `role`, `className`, `style`, `aria-*` and `data-*`. `aria-label` labels the terminal itself unless `ariaLabel` is set.
 - A new `backend` object remounts the terminal and wipes the session, so create it once: `useState(() => createXBackend())` or module scope. A backend created inline in render remounts on every re-render.
 - `backend` may be `undefined`, for example while it loads through `import()`: nothing mounts until it arrives. An error thrown by a backend's `dispose()` is logged with `console.error` and never unmounts your page.
@@ -993,6 +994,7 @@ The handle, as public methods of the component:
 - The terminal is created, called and disposed outside the Angular zone; the outputs are emitted inside it. The component works with `provideZonelessChangeDetection()` and with zone.js.
 - On the server the component renders the empty host element and touches no DOM; the terminal mounts after the first render in the browser.
 - `import 'docsterm/angular'` in plain Node, without Angular's linker, throws until `@angular/compiler` is loaded: `import '@angular/compiler'` first. A build with the Angular CLI or another bundler that runs the linker needs nothing.
+- Types resolve under `nodenext` and `bundler`. With `moduleResolution: node10` and `skipLibCheck: false` TypeScript reports errors inside Angular's own typings (`Cannot find module '@angular/core/primitives/di'` in `@angular/core` 22.3.0, with TypeScript 5.9.3); docsterm adds none, and `skipLibCheck: true` passes.
 - Inputs and outputs are named after the options; the outputs carry the `terminal` prefix because `error` is also a DOM event name.
 
 ## The `<docs-terminal>` element
@@ -1028,11 +1030,11 @@ The full reference and the Astro/Starlight, Lit, Qwik and plain-HTML recipes are
 
 ## Widget options
 
-`new DocsTerminal(options)` and the React component take:
+`new DocsTerminal(options)` and the framework components (props, inputs in Angular) take:
 
 | Option | Type | Default | Live |
 | --- | --- | --- | --- |
-| `backend` | `Backend` | required | no: create a new terminal (React and the element remount) |
+| `backend` | `Backend` | required | no: create a new terminal (the framework components and the element remount) |
 | `ai` | `AIProvider` | none: `#` lines go to the backend and `explain` is unavailable | yes |
 | `locale` | `'en'` or `'ru'` | the browser language (`ru*` gives Russian, anything else English) | yes |
 | `theme` | `'light'`, `'dark'`, `'auto'` or a `TerminalTheme` | `'auto'` | yes |

@@ -49,7 +49,7 @@ npm install docsterm @xterm/xterm
 | `docsterm/angular` | Standalone-компонент `DocsTerminalComponent` для Angular, [руководство](docs/embedding.ru.md#angular) | `@angular/core` (>= 18) |
 | `docsterm/element` | Пользовательский элемент `<docs-terminal>` для фреймворков без компонента и обычного HTML, [руководство](docs/embedding.ru.md#элемент-docs-terminal) | — |
 
-Любой вход импортируется в Node без DOM (серверная сборка Docusaurus, Next.js, VitePress и Astro), у пакета `"sideEffects": false`. Типы находятся при разрешении модулей `bundler`, `nodenext` и `node10`; типам React нужен TypeScript 4.4 или новее.
+Любой вход импортируется в Node без DOM (серверная сборка Docusaurus, Next.js, VitePress и Astro), кроме `docsterm/angular` в чистом Node-скрипте: ему сначала нужен `import '@angular/compiler'` (сборка Angular линкует его сама, и ей ничего не нужно, см. [Angular](docs/embedding.ru.md#angular)). У пакета `"sideEffects": false`. Типы находятся при разрешении модулей `bundler`, `nodenext` и `node10`, кроме `docsterm/solid` и `docsterm/angular` под `node10` с `skipLibCheck: false`: типы Solid 2 и Angular не находятся внутри собственных пакетов этих фреймворков (см. [Solid 2](docs/embedding.ru.md#solid-2) и [Angular](docs/embedding.ru.md#angular)). Типам React нужен TypeScript 4.4 или новее.
 
 ## Быстрый старт
 
@@ -124,6 +124,11 @@ defineDocsTerminal()
 - [Управляющий API](docs/reference.ru.md#управляющий-api) — Методы, события и отчёты о запусках терминала
 - [Кнопки запуска](docs/reference.ru.md#кнопки-запуска) — Превратить блоки кода страницы в кнопки запуска
 - [React](docs/reference.ru.md#react) — Компонент `<DocsTerminal>` и стабильный бэкенд
+- [Vue](docs/reference.ru.md#vue) — Компонент `<DocsTerminal>` для Vue 3: пропсы, события и ref шаблона
+- [Svelte](docs/reference.ru.md#svelte) — Компонент `DocsTerminal` и действие `docsTerminal` для Svelte 4 и 5
+- [Solid](docs/reference.ru.md#solid) — Компоненты для Solid 2 и для Solid 1 и SolidStart
+- [Preact](docs/reference.ru.md#preact) — Компонент `<DocsTerminal>` для Preact 10 и 11
+- [Angular](docs/reference.ru.md#angular) — Standalone-компонент `DocsTerminalComponent`: входы, выходы и хэндл
 - [Элемент `<docs-terminal>`](docs/reference.ru.md#элемент-docs-terminal) — Пользовательский элемент для любого фреймворка и обычного HTML
 - [Опции виджета](docs/reference.ru.md#опции-виджета) — Все опции виджета
 - [Свой бэкенд](docs/reference.ru.md#свой-бэкенд) — Контракт `Backend`, интерактивные программы
@@ -158,9 +163,9 @@ pnpm probe                          # пакует библиотеку и пр�
 node scripts/sync-readme.mjs        # заново создаёт packages/docsterm/README.md из README.md
 ```
 
-Демо понимает `?ai=mock` (AI без сети), `?locale=en` или `?locale=ru`, `?theme=light` или `?theme=dark` и `?isolated`: с ним серверы разработки и предпросмотра отдают заголовки межсайтовой изоляции, и Python сохраняет переменные после Ctrl+C; `/react.html` — проверочная страница для React. Набор e2e запускает Python без сети из `node_modules/pyodide`; сеть (`cdn.jsdelivr.net`, `pypi.org`) нужна только тесту `pip install`.
+Демо понимает `?ai=mock` (AI без сети), `?locale=en` или `?locale=ru`, `?theme=light` или `?theme=dark` и `?isolated`: с ним серверы разработки и предпросмотра отдают заголовки межсайтовой изоляции, и Python сохраняет переменные после Ctrl+C; `/react.html`, `/vue.html`, `/svelte.html`, `/solid.html`, `/preact.html` и `/angular.html` — проверочные страницы компонентов для React, Vue, Svelte, Solid 2, Preact и Angular (у `docsterm/solid-v1` её нет). Набор e2e запускает Python без сети из `node_modules/pyodide`; сеть (`cdn.jsdelivr.net`, `pypi.org`) нужна только тесту `pip install`.
 
-Репозиторию нужен Node.js 22.22.2+, 24.15+ или 26 и pnpm 11.22. У сервера-образца для WebSocket свой [README](./examples/websocket-server/README.ru.md).
+Репозиторию нужен Node.js 22.22.3+, 24.15+ или 26 и pnpm 11.22. У сервера-образца для WebSocket свой [README](./examples/websocket-server/README.ru.md).
 
 ## Планы
 

@@ -30,7 +30,7 @@ Recipes for putting a terminal into a documentation site. The API itself is desc
 - **Stylesheet.** Import `@xterm/xterm/css/xterm.css` once, in your app. docsterm never injects it.
 - **Height.** Give the container (or the `<docs-terminal>` element) a height. The terminal fills it and refits when it resizes or when web fonts finish loading.
 - **One backend per terminal.** A backend object holds the session (files, variables, the Python runtime). Create it once per terminal and keep it; a new object means a new session. Backends can start again after `dispose()`, which is what React StrictMode and remounts need.
-- **Server-side rendering.** Every entry imports in Node without a DOM, so Docusaurus, Next.js, VitePress and Astro builds work. The terminal itself mounts only in the browser: the React component renders an empty `<div>` on the server, and `defineDocsTerminal()` does nothing in Node.
+- **Server-side rendering.** Every entry imports in Node without a DOM, except `docsterm/angular` in a plain Node script, which needs `@angular/compiler` loaded first (an Angular build links it and needs nothing, see [Angular](#angular)), so Docusaurus, Next.js, VitePress and Astro builds work. The terminal itself mounts only in the browser: the React component renders an empty `<div>` on the server, and `defineDocsTerminal()` does nothing in Node.
 - **Content-Security-Policy.** See the [table in the reference](./reference.md#content-security-policy); in short, xterm.js needs `style-src 'unsafe-inline'`, and the JavaScript, Python and WASI backends need workers and WebAssembly or eval.
 
 ## Vanilla JavaScript and Vite
@@ -86,6 +86,7 @@ export function PythonPlayground({ locale }: { locale: 'en' | 'ru' }) {
 }
 ```
 
+- **Supported versions.** React 18 and newer. `react` is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the React version you have, an older one included; the component is not promised below React 18, and a page on an older React can use the [`<docs-terminal>` element](#the-docs-terminal-element).
 - **Keep the backend stable.** `useState(() => createXBackend())` creates it once per component; module scope also works. The component remounts the terminal whenever the `backend` prop is a different object, so `backend={createPyodideBackend()}` inline would restart Python on every re-render.
 - **StrictMode** mounts, unmounts and mounts again in development. The result is one working terminal; the backend is disposed and started again when needed.
 - **Live props.** `theme`, `locale`, `ai`, `pageContext`, `fontFamily`, `fontSize`, `ariaLabel`, `screenReaderMode` and `onEvent` update the running terminal. `theme` and `pageContext` objects are compared by value, so inline objects are fine; an inline `onEvent` arrow costs one cheap update per render. `welcome` is read only at mount.
@@ -303,7 +304,10 @@ Svelte 4 listens with events instead of callback props:
   {backend}
   theme="auto"
   on:ready={(event) => event.detail.focus()}
-  on:error={(event) => console.error(event.detail)}
+  on:error={(event) => {
+    event.preventDefault()
+    console.error(event.detail)
+  }}
   style="height: 320px"
 />
 ```
@@ -602,7 +606,7 @@ import Shell from '../components/Shell.tsx'
 `docsterm/angular` exports the standalone `DocsTerminalComponent` (selector `docsterm-terminal`): the options are inputs, the three notifications are outputs, and the handle is public methods. Supported: Angular 18.0 and newer (18 to 22), with and without zone.js, and with Angular's server-side rendering; the [reference](./reference.md#angular) says what was run and when. The peer dependency `@angular/core` is optional with the range `*`, so an application on an older Angular can still install docsterm, for example for its `<docs-terminal>` element.
 
 ```sh
-npm install docsterm
+npm install docsterm @xterm/xterm
 ```
 
 Load the xterm stylesheet once for the whole application, in the `styles` array of `angular.json` (`"node_modules/@xterm/xterm/css/xterm.css"`) or at the top of `src/styles.css`:
@@ -652,6 +656,7 @@ export class ShellComponent {
 - **Zone and zoneless.** The terminal is created and called outside the Angular zone, so keystrokes, resizes and command output start no change detection; the three outputs are emitted inside it, so a template listener refreshes the view with `provideZoneChangeDetection()` (with zone.js) and with `provideZonelessChangeDetection()` alike. Angular 21 and later run without zone.js by default; Angular 18 and 19 name the zoneless provider `provideExperimentalZonelessChangeDetection`. On Angular 18 a component that uses `imports` or `schemas` must be declared with `standalone: true`, as the examples here do; Angular 19 made it the default.
 - **Server-side rendering.** With Angular's SSR (`ng add @angular/ssr`) the server renders the empty `<docsterm-terminal>` element with its attributes and nothing else: the component touches no DOM there and mounts the terminal after the first render in the browser. No `isPlatformBrowser` check is needed in your code.
 - **Linking.** The entry is compiled in Angular's partial mode, and your build (the Angular CLI, or any bundler with Angular's linker) links it like any other library. A script that imports `docsterm/angular` in plain Node, without a build, must load `@angular/compiler` first (`import '@angular/compiler'`); an application never needs to.
+- **Types.** `nodenext` and `bundler` are clean. With `moduleResolution: node10` and `skipLibCheck: false` TypeScript reports errors inside Angular's own typings (`Cannot find module '@angular/core/primitives/di'` in `@angular/core` 22.3.0, with TypeScript 5.9.3); docsterm adds none, and `skipLibCheck: true` passes.
 
 If you prefer the custom element, `<docs-terminal>` works in Angular with `CUSTOM_ELEMENTS_SCHEMA`. Define it once in the browser, bind the backend as a property, and read its events with `(docsterm-ready)` and `(docsterm-error)`:
 
@@ -1124,7 +1129,7 @@ No build step: an import map tells the browser where docsterm and its dependenci
 
 ## An AI settings form
 
-Readers bring their own keys. Store a key where the provider reads it, then give the terminal a new provider; no reload is needed.
+Readers bring their own keys. Store a key where the provider reads it, then give the terminal a new provider; no reload is needed. `docsterm/anthropic` needs `@anthropic-ai/sdk` 0.50.1 or newer, which you install yourself: it is an optional peer dependency with the range `*`, so installing docsterm never conflicts with the SDK version you have.
 
 ```ts
 import { keyStore, type DocsTerminal } from 'docsterm'

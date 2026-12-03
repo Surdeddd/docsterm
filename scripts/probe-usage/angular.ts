@@ -1,4 +1,5 @@
 import { Component, viewChild } from '@angular/core'
+import type { Backend } from 'docsterm'
 import { DocsTerminalComponent, type DocsTerminalHandle } from 'docsterm/angular'
 import { createShellBackend } from 'docsterm/shell'
 
@@ -11,6 +12,10 @@ export class DocsPage {
   readonly backend = createShellBackend({ cwd: '/project' })
   readonly terminal = viewChild.required(DocsTerminalComponent)
   failure: unknown = null
+
+  useLateBackend(late: Backend | undefined): void {
+    this.terminal().backend = late
+  }
 
   async listFiles(): Promise<number> {
     const handle: DocsTerminalHandle = this.terminal()

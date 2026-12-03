@@ -8,7 +8,7 @@ export interface TerminalBindingCallbacks {
   onEvent?(event: DocsTerminalEvent): void
 }
 
-export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend }
+export type TerminalBindingOptions = Omit<DocsTerminalOptions, 'backend'> & { backend?: Backend | undefined }
 
 type ControlKind = 'result' | 'queued' | 'ready'
 
@@ -54,6 +54,16 @@ export const OPTION_NAMES = [
   'onEvent',
 ] as const satisfies ReadonlyArray<keyof DocsTerminalOptions>
 
+export type PropOptionName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
+
+export const PROP_OPTION_NAMES: readonly PropOptionName[] = OPTION_NAMES.filter(
+  (name): name is PropOptionName => name !== 'onEvent',
+)
+
+export const COMPARED_BY_VALUE = ['theme', 'pageContext'] as const satisfies ReadonlyArray<
+  (typeof LIVE_OPTIONS)[number]
+>
+
 export interface TerminalHandle extends Pick<DocsTerminal, ControlName> {
   readonly element: HTMLElement | null
 }
@@ -72,7 +82,7 @@ interface Waiting {
 
 type Method = (...args: unknown[]) => unknown
 
-const COMPARED_BY_VALUE = new Set<keyof DocsTerminalLiveOptions>(['theme', 'pageContext'])
+const comparedByValue: ReadonlySet<string> = new Set(COMPARED_BY_VALUE)
 
 const notMounted = () => new DOMException('DocsTerminal is not mounted', 'AbortError')
 
@@ -93,7 +103,7 @@ const valueKey = (value: unknown): unknown =>
 
 const baselineOf = (options: TerminalBindingOptions): Baseline =>
   Object.fromEntries(
-    LIVE_OPTIONS.map((name) => [name, COMPARED_BY_VALUE.has(name) ? valueKey(options[name]) : options[name]]),
+    LIVE_OPTIONS.map((name) => [name, comparedByValue.has(name) ? valueKey(options[name]) : options[name]]),
   )
 
 function changedOptions(

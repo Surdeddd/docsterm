@@ -15,7 +15,14 @@ import {
   type PropType,
   type VNodeProps,
 } from 'vue'
-import { OPTION_NAMES, createTerminalBinding, terminalHandle, type TerminalBindingOptions } from '../binding.js'
+import {
+  COMPARED_BY_VALUE,
+  PROP_OPTION_NAMES,
+  createTerminalBinding,
+  terminalHandle,
+  type PropOptionName,
+  type TerminalBindingOptions,
+} from '../binding.js'
 import type { DocsTerminal as DocsTerminalWidget } from '../index.js'
 import type {
   AIProvider,
@@ -37,7 +44,7 @@ export interface DocsTerminalHandle {
 }
 
 export interface DocsTerminalProps extends Omit<DocsTerminalOptions, 'backend' | 'onEvent'> {
-  backend?: Backend
+  backend?: Backend | undefined
 }
 
 export interface DocsTerminalComponent {
@@ -53,8 +60,6 @@ export interface DocsTerminalComponent {
     }
 }
 
-type PropName = Exclude<(typeof OPTION_NAMES)[number], 'onEvent'>
-
 const terminalProps = {
   backend: { type: Object as PropType<Backend> },
   ai: { type: Object as PropType<AIProvider> },
@@ -66,15 +71,13 @@ const terminalProps = {
   welcome: { type: String },
   ariaLabel: { type: String },
   screenReaderMode: { type: Boolean, default: undefined },
-} satisfies Record<PropName, object>
-
-const PROP_NAMES = OPTION_NAMES.filter((name): name is PropName => name !== 'onEvent')
+} satisfies Record<PropOptionName, object>
 
 type RawProps = Record<string, unknown>
 
-function optionsOf(props: Record<PropName, unknown>, written: RawProps): TerminalBindingOptions {
+function optionsOf(props: Record<PropOptionName, unknown>, written: RawProps): TerminalBindingOptions {
   const options: Record<string, unknown> = {}
-  for (const name of PROP_NAMES) {
+  for (const name of PROP_OPTION_NAMES) {
     const value = toRaw(name === 'ariaLabel' ? (written.ariaLabel ?? written['aria-label']) : props[name])
     if (value !== undefined) options[name] = value
   }
@@ -110,7 +113,7 @@ export const DocsTerminal = defineComponent({
       host = element as HTMLElement | null
     }
     const update = () => binding.update(optionsOf(props, written()))
-    watch(() => [props.theme, props.pageContext], update, { deep: true })
+    watch(() => COMPARED_BY_VALUE.map((name) => props[name]), update, { deep: true })
     onBeforeUpdate(update)
     onMounted(() => binding.attach(host as HTMLElement))
     onBeforeUnmount(() => binding.detach())

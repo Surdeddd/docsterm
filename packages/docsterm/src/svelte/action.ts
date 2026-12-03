@@ -11,7 +11,7 @@ export interface DocsTerminalHandle {
 }
 
 export interface DocsTerminalActionParams extends Omit<DocsTerminalOptions, 'backend' | 'onEvent'> {
-  backend?: Backend
+  backend?: Backend | undefined
   onReady?: (terminal: DocsTerminalWidget) => void
   onError?: (error: unknown) => void
   onEvent?: (event: DocsTerminalEvent) => void

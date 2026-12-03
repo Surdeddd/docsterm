@@ -1,5 +1,12 @@
+import type { Backend } from 'docsterm'
 import { createShellBackend } from 'docsterm/shell'
-import { DocsTerminal, docsTerminal, type DocsTerminalHandle } from 'docsterm/svelte'
+import { DocsTerminal, docsTerminal, type DocsTerminalHandle, type DocsTerminalProps } from 'docsterm/svelte'
+
+declare const late: Backend | undefined
+
+export const lateProps: DocsTerminalProps = { backend: late }
+
+export const lateAction = (node: HTMLElement) => docsTerminal(node, { backend: late })
 
 let handle: DocsTerminalHandle | null = null
 
